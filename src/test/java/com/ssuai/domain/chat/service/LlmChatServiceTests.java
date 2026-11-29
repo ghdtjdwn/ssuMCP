@@ -1297,33 +1297,29 @@ class LlmChatServiceTests {
         );
     }
 
-    private static McpSchema.Tool canonicalTool(String name, String description, McpSchema.JsonSchema schema) {
+    private static McpSchema.Tool canonicalTool(String name, String description, Map<String, Object> schema) {
         return new McpSchema.Tool(name, null, description, schema, null, null, null);
     }
 
-    private static McpSchema.JsonSchema emptyObjectSchema() {
-        return new McpSchema.JsonSchema("object", Map.of(), List.of(), Boolean.FALSE, null, null);
+    private static Map<String, Object> emptyObjectSchema() {
+        return Map.of("type", "object", "properties", Map.of(), "required", List.of(), "additionalProperties", Boolean.FALSE);
     }
 
-    private static McpSchema.JsonSchema requiredStringSchema(String property, String description) {
-        return new McpSchema.JsonSchema(
-                "object",
-                Map.of(property, Map.of("type", "string", "description", description)),
-                List.of(property),
-                Boolean.FALSE,
-                null,
-                null
+    private static Map<String, Object> requiredStringSchema(String property, String description) {
+        return Map.of(
+                "type", "object",
+                "properties", Map.of(property, Map.of("type", "string", "description", description)),
+                "required", List.of(property),
+                "additionalProperties", Boolean.FALSE
         );
     }
 
-    private static McpSchema.JsonSchema requiredIntegerSchema(String property, String description) {
-        return new McpSchema.JsonSchema(
-                "object",
-                Map.of(property, Map.of("type", "integer", "description", description)),
-                List.of(property),
-                Boolean.FALSE,
-                null,
-                null
+    private static Map<String, Object> requiredIntegerSchema(String property, String description) {
+        return Map.of(
+                "type", "object",
+                "properties", Map.of(property, Map.of("type", "integer", "description", description)),
+                "required", List.of(property),
+                "additionalProperties", Boolean.FALSE
         );
     }
 

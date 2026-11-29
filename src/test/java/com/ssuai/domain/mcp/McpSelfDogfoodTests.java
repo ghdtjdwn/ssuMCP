@@ -119,6 +119,47 @@ class McpSelfDogfoodTests {
                             "list_academic_policy_sources",
                             "evaluate_graduation_with_policy"
                     );
+            // Annotations and the schema shape are served by McpServerConfig's public-API
+            // tool specifications, not by the default Spring AI converter.
+            assertThat(result.tools()).allSatisfy(tool -> {
+                assertThat(tool.annotations()).as(tool.name()).isNotNull();
+                assertThat(tool.annotations().title()).isEqualTo(tool.name().replace('_', ' '));
+                assertThat(tool.annotations().openWorldHint()).isTrue();
+                assertThat(tool.inputSchema()).as(tool.name()).doesNotContainKey("$schema");
+            });
+            McpSchema.Tool logoutAll = result.tools().stream()
+                    .filter(tool -> tool.name().equals("logout_all")).findFirst().orElseThrow();
+            assertThat(logoutAll.annotations().readOnlyHint()).isFalse();
+            assertThat(logoutAll.annotations().destructiveHint()).isTrue();
+            McpSchema.Tool todayMeal = result.tools().stream()
+                    .filter(tool -> tool.name().equals("get_today_meal")).findFirst().orElseThrow();
+            assertThat(todayMeal.annotations().readOnlyHint()).isTrue();
+            assertThat(todayMeal.annotations().destructiveHint()).isFalse();
+        }
+    }
+
+    @Test
+    void authRequiredAndToolOwnedArgumentChecksStayNonErrorOverMcp() throws Exception {
+        try (McpSyncClient client = openClient()) {
+            client.initialize();
+
+            McpSchema.CallToolResult started = client.callTool(
+                    new McpSchema.CallToolRequest("start_auth", Map.of("provider", "SAINT")));
+            assertThat(started.isError()).isNotEqualTo(Boolean.TRUE);
+            String sessionId = objectMapper.readTree(extractText(started)).path("mcpSessionId").asText();
+            assertThat(sessionId).isNotBlank();
+
+            McpSchema.CallToolResult authRequired = client.callTool(
+                    new McpSchema.CallToolRequest("get_my_grades", Map.of("mcp_session_id", sessionId)));
+            assertThat(authRequired.isError()).isNotEqualTo(Boolean.TRUE);
+            assertThat(extractText(authRequired)).contains("\"AUTH_REQUIRED\"").contains("\"loginUrl\"");
+
+            // SDK 2.x input validation is disabled: a wrongly typed argument still reaches the
+            // tool, which answers with its own status envelope instead of an SDK isError.
+            McpSchema.CallToolResult wrongType = client.callTool(
+                    new McpSchema.CallToolRequest("get_my_grades", Map.of("mcp_session_id", 123)));
+            assertThat(wrongType.isError()).isNotEqualTo(Boolean.TRUE);
+            assertThat(extractText(wrongType)).contains("\"INVALID_SESSION\"");
         }
     }
 

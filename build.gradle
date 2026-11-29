@@ -26,7 +26,11 @@ repositories {
 
 dependencyManagement {
     imports {
-        mavenBom 'org.springframework.ai:spring-ai-bom:1.1.8'
+        // Spring AI 2.1 is built against Boot 4.2 and manages the MCP SDK itself
+        // (io.modelcontextprotocol.sdk:mcp 2.2.0; the WebMVC transport moved to
+        // org.springframework.ai:mcp-spring-webmvc). Both are past the GHSA-hv2w-8mjj-jw22
+        // fix (0.18.x SSE ACAO leak) that the removed 0.18.5 constraints existed for.
+        mavenBom 'org.springframework.ai:spring-ai-bom:2.1.0'
         // Pin the Testcontainers module versions (junit-jupiter, postgresql). The Spring Boot
         // platform does not manage these standalone Testcontainers artifacts, so without
         // this BOM they resolve to an empty version. Kept in the 1.x line that
@@ -47,18 +51,6 @@ ext['tomcat.version'] = '11.0.22'
 ext['postgresql.version'] = '42.7.11'
 
 dependencies {
-    // Keep the MCP SDK above the version affected by GHSA-hv2w-8mjj-jw22
-    // (Access-Control-Allow-Origin: * on SSE responses can leak the session id cross-origin).
-    // Managed by the Spring AI BOM (spring-ai-mcp -> mcp-core/mcp/mcp-json-jackson2/mcp-spring-webmvc),
-    // so override every SDK artifact in the graph via constraints to avoid a split-version SDK.
-    // The SSE/transport fix lives in mcp-spring-webmvc, not mcp-core, so all four must move.
-    constraints {
-        implementation 'io.modelcontextprotocol.sdk:mcp-core:0.18.5'
-        implementation 'io.modelcontextprotocol.sdk:mcp:0.18.5'
-        implementation 'io.modelcontextprotocol.sdk:mcp-json-jackson2:0.18.5'
-        implementation 'io.modelcontextprotocol.sdk:mcp-spring-webmvc:0.18.5'
-    }
-
     implementation 'org.springframework.boot:spring-boot-starter-web'
     implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
     implementation 'org.springframework.boot:spring-boot-starter-validation'

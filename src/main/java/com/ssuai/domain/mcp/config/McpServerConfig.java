@@ -1,24 +1,23 @@
 package com.ssuai.domain.mcp.config;
 
-import java.lang.reflect.Field;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
-import java.util.stream.Collectors;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.ai.mcp.customizer.McpSyncServerCustomizer;
+import org.springframework.ai.mcp.McpToolUtils;
+import org.springframework.ai.mcp.customizer.McpServerCustomizer;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Primary;
 
 import com.ssuai.domain.mcp.tool.AcademicPolicyMcpTools;
 import com.ssuai.domain.mcp.tool.CampusMcpTools;
@@ -55,8 +54,6 @@ import io.modelcontextprotocol.spec.McpSchema;
 
 @Configuration
 class McpServerConfig {
-
-    private static final Logger log = LoggerFactory.getLogger(McpServerConfig.class);
 
     /**
      * Tools that write/modify state: auth session creation and logout.
@@ -178,12 +175,14 @@ class McpServerConfig {
     }
 
     /**
-     * Adds MCP tool annotations (readOnlyHint, destructiveHint) to all registered tools
-     * so that Claude and other MCP clients can group tools visually into
-     * "Read-only tools" and "Write/delete tools" sections.
+     * Converts the selected tool callbacks into MCP tool specifications and adds MCP tool
+     * annotations (readOnlyHint, destructiveHint) so that Claude and other MCP clients can
+     * group tools visually into "Read-only tools" and "Write/delete tools" sections.
      *
-     * <p>Also sets immediateExecution(true) which is normally handled by the auto-configured
-     * servletMcpSyncServerCustomizer — this bean replaces that one as {@code @Primary}.
+     * <p>Spring AI's own ToolCallbackProvider converter is disabled
+     * ({@code spring.ai.mcp.server.tool-callback-converter=false}) so this list is the only
+     * tool registration, built with public SDK/Spring AI API instead of rewriting the
+     * server builder's private tool list.
      *
      * <p>Annotation semantics:
      * <ul>
@@ -191,36 +190,26 @@ class McpServerConfig {
      *   <li>destructiveHint=true — tool deletes or invalidates state (logout operations)</li>
      * </ul>
      */
-    @Primary
     @Bean
-    McpSyncServerCustomizer ssuaiToolAnnotationsCustomizer(ObjectProvider<ToolCallEventProducer> producerProvider) {
+    List<McpServerFeatures.SyncToolSpecification> ssuaiMcpToolSpecifications(
+            @Qualifier("ssuaiMcpTools") ToolCallbackProvider ssuaiMcpTools,
+            ObjectProvider<ToolCallEventProducer> producerProvider) {
         ToolCallEventProducer producer = producerProvider.getIfAvailable();
+        return Arrays.stream(ssuaiMcpTools.getToolCallbacks())
+                .map(McpToolUtils::toSyncToolSpecification)
+                .map(tool -> withAnnotations(tool, producer))
+                .toList();
+    }
+
+    @Bean
+    McpServerCustomizer<McpServer.SyncSpecification<?>> ssuaiMcpServerCustomizer() {
         return spec -> {
             // WebMVC servlet mode requires immediate (non-deferred) execution.
-            // This mirrors what the auto-configured servletMcpSyncServerCustomizer does.
             spec.immediateExecution(true);
-
-            // Access the package-private `tools` list via reflection to rebuild each
-            // McpSchema.Tool with the appropriate ToolAnnotations.
-            try {
-                Field toolsField = McpServer.SyncSpecification.class.getDeclaredField("tools");
-                toolsField.setAccessible(true);
-
-                @SuppressWarnings("unchecked")
-                List<McpServerFeatures.SyncToolSpecification> tools =
-                        (List<McpServerFeatures.SyncToolSpecification>) toolsField.get(spec);
-
-                List<McpServerFeatures.SyncToolSpecification> annotated = tools.stream()
-                        .map(tool -> withAnnotations(tool, producer))
-                        .collect(Collectors.toList());
-
-                tools.clear();
-                tools.addAll(annotated);
-
-                log.debug("Applied MCP tool annotations to {} tools", annotated.size());
-            } catch (NoSuchFieldException | IllegalAccessException e) {
-                log.warn("Could not apply MCP tool annotations — tool grouping will be unavailable", e);
-            }
+            // MCP SDK 2.x validates tool arguments against the input schema by default and
+            // answers isError=true itself. Keep the 0.18 contract: tools receive the
+            // arguments and return their own status envelopes (e.g. INVALID_SESSION).
+            spec.validateToolInputs(false);
         };
     }
 
@@ -241,10 +230,9 @@ class McpServerConfig {
                 null         // returnDirect
         );
 
-        McpSchema.Tool annotatedTool = McpSchema.Tool.builder()
-                .name(original.tool().name())
+        McpSchema.Tool annotatedTool = McpSchema.Tool.builder(
+                        original.tool().name(), withoutSchemaDialect(original.tool().inputSchema()))
                 .description(original.tool().description())
-                .inputSchema(original.tool().inputSchema())
                 .annotations(annotations)
                 .build();
 
@@ -252,6 +240,14 @@ class McpServerConfig {
                 .tool(annotatedTool)
                 .callHandler(producer == null ? original.callHandler() : wrapCallHandler(original, producer))
                 .build();
+    }
+
+    // SDK 0.18 dropped the generator's "$schema" key; SDK 2.x keeps the raw map. Strip it so the
+    // tools/list schema stays byte-for-byte what existing clients and LLM bridges already accept.
+    private static Map<String, Object> withoutSchemaDialect(Map<String, Object> inputSchema) {
+        Map<String, Object> schema = new LinkedHashMap<>(inputSchema);
+        schema.remove("$schema");
+        return schema;
     }
 
     private static String displayTitle(String toolName) {

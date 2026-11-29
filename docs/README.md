@@ -20,6 +20,7 @@
 | [audits/2026-07-14-live-tool-hardening.md](audits/2026-07-14-live-tool-hardening.md) | 52-tool live-audit remediation record: scope, fixed contracts, regression evidence, limits, and safe smoke checklist |
 | [adr/0099-crash-reconciled-library-actions.md](adr/0099-crash-reconciled-library-actions.md) | Durable MCP action phases and read-after-write reconciliation after process loss |
 | [adr/0100-production-security-boundaries.md](adr/0100-production-security-boundaries.md) | Refresh revocation, MCP throttling, internal management port, and mock-free prod startup |
+| [adr/0102-spring-ai-2-mcp-sdk-2-migration.md](adr/0102-spring-ai-2-mcp-sdk-2-migration.md) | Spring AI 2.1 / MCP SDK 2.2 migration: public-API tool registration, SDK input validation off, unchanged tool contract |
 | [security-consistency.md](security-consistency.md) | Session ownership, `prepare_* → confirm_action` write contract, and consistency boundaries |
 | [security-followups.md](security-followups.md) | Decision log for post-audit security follow-ups (adopted, rejected, superseded) |
 | [failure-scenarios.md](failure-scenarios.md) | Upstream latency, 429, and concurrent-reservation failure modes with the mitigations in place |

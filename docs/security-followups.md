@@ -24,8 +24,8 @@
 | R5 | ssu-ai-service `/v1/embeddings` 인증 | ✅ **완료·prod 배포**(Bearer 헤더 이동 + 인바운드 `X-API-Key` fail-closed + 에러 비반사; 2026-07-03 Let's Encrypt ingress로 외부 개통, 무키 401 실측) | ssu-ai-service README |
 | R6 | 대형 클래스 리팩터 (#31) | **기각** — ADR 0051/0052에서 dispatcher/evaluator 책임 분리를 이미 적용했다. 같은 패턴을 다시 적용하면 동작 이점 없이 대규모 diff와 회귀 위험만 늘어난다. | 2026-06-30 결정 |
 | R7 | cosmetic 응답 포맷 | **기각** — 기술적 근거 없음 + 클라 계약 변경 위험. 의미 있는 빈-결과 신호는 ADR 0053으로 이미 처리 | 2026-06-30 결정 |
-| R8 | spring-ai 2.0 / MCP SDK 2.0 (#113) | **NO-GO·PR 닫음(2026-07-03)** — 실측 스파이크에서 SDK 2.0이 `AUTH_REQUIRED`(정상 결과)를 `CallToolResult.isError=true`로 매핑하는 wire 회귀 확인(인증 도구 ~15종 영향) + annotation 주입이 package-private 리플렉션 의존 + 기능 이득 0. 재시도 게이트: ① AUTH_REQUIRED non-error 복원 ② annotation 주입을 2.0 공개 API로 이관 ③ `McpSelfDogfoodTests`에 annotation-served 단언 추가 후 전체 green + prod smoke | 2026-07-02 스파이크 · PR #113 코멘트 |
-| R9 | MCP SDK 2.0 단독 bump (#111/#112/#114) | **superseded 닫음** — `spring-ai-bom 1.1.7`이 고정하는 SDK 1.x와 충돌 | — |
+| R8 | spring-ai 2.0 / MCP SDK 2.0 (#113) | ✅ **완료(2026-11-29)** — 2026-07-03 NO-GO의 세 게이트를 충족해 `spring-ai-bom 2.1.0`(SDK 2.2.0)으로 전환했다. ① `AUTH_REQUIRED`·`NO_SESSION`·`INVALID_SESSION`은 `isError=false` 유지, SDK 기본 입력 검증은 꺼서 도구 자체 envelope 계약을 보존 ② annotation 주입을 리플렉션에서 공개 API(`List<SyncToolSpecification>` bean)로 이관 ③ `McpSelfDogfoodTests`가 wire annotation·`$schema` 부재·`AUTH_REQUIRED` non-error를 단언. 이전 기록: 2026-07-02 스파이크 · PR #113 코멘트 | [ADR 0102](adr/0102-spring-ai-2-mcp-sdk-2-migration.md) |
+| R9 | MCP SDK 2.0 단독 bump (#111/#112/#114) | **superseded 닫음** — `spring-ai-bom 1.1.7`이 고정하는 SDK 0.18.x와 충돌. 2026-11-29 R8 전환으로 SDK 버전은 Spring AI BOM이 관리한다 | [ADR 0102](adr/0102-spring-ai-2-mcp-sdk-2-migration.md) |
 | R10 | ssuAgent `/agent` opt-in 인증 | ✅ **활성화·3중 검증**(익명 401 / 유효키 422 / Vercel 프록시 E2E 일치) | ssuAgent ADR 0009 |
 | R11 | ssuAgent thread 인증 바인딩 (S4) | ✅ **완료** — `thread_owners` claim 바인딩, prod IDOR 실측 403. ssuAI는 로그아웃 시 thread id 초기화(2026-07-03 `useSaintAuth.logout()`으로 이동해 탭 무관 보장) | ssuAgent ADR 0010 |
 | R12 | `get_notice_detail` SSRF allowlist (M1) | ✅ **완료** — host allowlist + 수동 hop 루프 리다이렉트 재검증(fetch 전 검증, ≤5 hop) | 2026-06-30 · 2026-07-02 |

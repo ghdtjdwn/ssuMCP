@@ -409,7 +409,7 @@ public class LlmChatService implements ChatService {
         );
     }
 
-    private static Map<String, Object> mapInputSchema(McpSchema.JsonSchema schema) {
+    private static Map<String, Object> mapInputSchema(Map<String, Object> schema) {
         Map<String, Object> mapped = new LinkedHashMap<>();
         if (schema == null) {
             mapped.put("type", "object");
@@ -417,13 +417,13 @@ public class LlmChatService implements ChatService {
             mapped.put("additionalProperties", false);
             return mapped;
         }
-        mapped.put("type", schema.type() == null ? "object" : schema.type());
-        mapped.put("properties", schema.properties() == null ? Map.of() : schema.properties());
-        if (schema.required() != null && !schema.required().isEmpty()) {
-            mapped.put("required", schema.required());
+        mapped.put("type", schema.getOrDefault("type", "object"));
+        mapped.put("properties", schema.get("properties") == null ? Map.of() : schema.get("properties"));
+        if (schema.get("required") instanceof List<?> required && !required.isEmpty()) {
+            mapped.put("required", required);
         }
         mapped.put("additionalProperties",
-                schema.additionalProperties() == null ? Boolean.FALSE : schema.additionalProperties());
+                schema.get("additionalProperties") == null ? Boolean.FALSE : schema.get("additionalProperties"));
         return mapped;
     }
 

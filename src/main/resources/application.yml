@@ -39,6 +39,8 @@ spring:
         version: 0.2.0
         type: SYNC
         protocol: STREAMABLE
+        # McpServerConfig registers the annotated tool specifications itself.
+        tool-callback-converter: false
         instructions: >
           숭실대학교 캠퍼스 데이터를 제공하는 비공식 MCP 서버(ssuMCP)입니다.
           학교 공식 서비스가 아니며, 공개 데이터와 사용자 본인 인증 기반 개인 데이터만 다룹니다.
