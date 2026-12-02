@@ -20,6 +20,9 @@ import com.ssuai.domain.library.reservation.intent.LibraryReservationWaitRequest
 @Component
 public class LibraryWaitMcpTool {
 
+    // A wait is same-day by nature; an unbounded value used to register intents that lived for months.
+    private static final int MAX_EXPIRES_IN_MINUTES = 24 * 60;
+
     private static final Logger log = LoggerFactory.getLogger(LibraryWaitMcpTool.class);
 
     private final LibraryReservationIntentTransactions transactions;
@@ -53,7 +56,7 @@ public class LibraryWaitMcpTool {
             String seat_attributes,
             @ToolParam(required = false, description = "가용 시 예약할 고정 Pyxis 좌석 ID.")
             String target_seat_id,
-            @ToolParam(required = false, description = "대기 만료 시간(분). 기본 120분.")
+            @ToolParam(required = false, description = "대기 만료 시간(분). 기본 120분, 최대 1440분(24시간).")
             Integer expires_in_minutes
     ) {
         return authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LIBRARY)
@@ -213,8 +216,9 @@ public class LibraryWaitMcpTool {
         if (expiresInMinutes == null) {
             return null;
         }
-        if (expiresInMinutes <= 0) {
-            throw new IllegalArgumentException("expires_in_minutes must be positive.");
+        if (expiresInMinutes <= 0 || expiresInMinutes > MAX_EXPIRES_IN_MINUTES) {
+            throw new IllegalArgumentException(
+                    "expires_in_minutes: 1 이상 " + MAX_EXPIRES_IN_MINUTES + " 이하(최대 24시간)로 입력해 주세요.");
         }
         return Duration.ofMinutes(expiresInMinutes);
     }

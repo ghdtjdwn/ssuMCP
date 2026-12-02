@@ -348,7 +348,13 @@ public class LibraryReservationWorker {
             transactions.succeed(intent.intentId(), seatId, successMessage(result));
             seatEventPublisher.reserve(result.roomId(), result.seatId() == null ? seatId : result.seatId());
         } catch (LibrarySeatNotAvailableException exception) {
-            transactions.failRace(intent.intentId(), seatId, "Seat was already taken upstream.");
+            // Pyxis also refuses a free seat outside the room's reservable hours; calling that
+            // "already taken" sends the user looking for another seat in the same closed room.
+            String code = exception.getPyxisCode();
+            transactions.failRace(intent.intentId(), seatId,
+                    code != null && code.contains("notAvailablePeriod")
+                            ? "Seat cannot be reserved right now: outside the room's reservable hours."
+                            : "Seat was already taken upstream.");
         } catch (LibraryAuthRequiredException exception) {
             transactions.failAuth(intent.intentId(), "Library session was rejected by upstream.");
         } catch (ConnectorTimeoutException exception) {

@@ -1,6 +1,7 @@
 package com.ssuai.domain.mcp.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -54,6 +55,18 @@ class LibraryWaitMcpToolTests {
                 tool.waitForLibrarySeat(null, null, null, null, null, null);
 
         assertThat(response.status()).isEqualTo("AUTH_REQUIRED");
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void rejectsAWaitLongerThanADay() {
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+
+        assertThatThrownBy(
+                        () -> tool.waitForLibrarySeat(SESSION_ID, "6F", null, null, null, 100000))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expires_in_minutes");
         verifyNoInteractions(transactions);
     }
 

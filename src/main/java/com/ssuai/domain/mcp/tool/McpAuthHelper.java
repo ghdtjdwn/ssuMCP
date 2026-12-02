@@ -147,6 +147,18 @@ public class McpAuthHelper {
     }
 
     /**
+     * AUTH_REQUIRED for a library token the upstream just rejected (needLogin). The dead token is
+     * unlinked first, so get_auth_status stops reporting LIBRARY as linked until the user signs in again.
+     */
+    public <T> McpPrivateToolResponse<T> buildLibraryReauthRequired(String idValue) {
+        Resolution resolution = sessionResolver.resolve(idValue, OperationContext.ORDINARY);
+        if (resolution.code() == Code.OK && resolution.session() != null) {
+            mcpAuthService.unlinkProvider(resolution.session().id(), McpProviderType.LIBRARY);
+        }
+        return buildAuthRequired(idValue, McpProviderType.LIBRARY);
+    }
+
+    /**
      * Binds the current request's transport session id to the given auth session.
      * Call this immediately after {@code start_auth} creates or reuses a session
      * so that the transport fallback path works for all subsequent tool calls.

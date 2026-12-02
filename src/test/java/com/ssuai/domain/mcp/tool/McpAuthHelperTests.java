@@ -182,4 +182,29 @@ class McpAuthHelperTests {
         // An ordinary tool must not start a new attempt: that would cancel a login in progress.
         verify(mcpAuthService, never()).generateState(any(), any());
     }
+
+    @Test
+    void buildLibraryReauthRequired_unlinksTheRejectedTokenBeforeAskingForLogin() {
+        McpAuthSession session = new McpAuthSession(SESSION_ID, NOW, EXPIRES, Map.of());
+        McpAuthStateEntry state = new McpAuthStateEntry("state-token", SESSION_ID, McpProviderType.LIBRARY, EXPIRES);
+        when(mcpAuthService.find(SESSION_ID.value())).thenReturn(Optional.of(session));
+        when(mcpAuthService.pendingOrNewState(SESSION_ID, McpProviderType.LIBRARY)).thenReturn(state);
+        when(urlFactory.buildLoginUrl(McpProviderType.LIBRARY, "state-token")).thenReturn("https://login.example/library");
+
+        McpPrivateToolResponse<Object> response = helper.buildLibraryReauthRequired(SESSION_ID.value());
+
+        assertThat(response.status()).isEqualTo("AUTH_REQUIRED");
+        verify(mcpAuthService).unlinkProvider(SESSION_ID, McpProviderType.LIBRARY);
+    }
+
+    @Test
+    void buildLibraryReauthRequired_withUnknownSessionUnlinksNothing() {
+        when(mcpAuthService.find("ffffffff-1111-2222-3333-444444444444")).thenReturn(Optional.empty());
+
+        McpPrivateToolResponse<Object> response =
+                helper.buildLibraryReauthRequired("ffffffff-1111-2222-3333-444444444444");
+
+        assertThat(response.status()).isEqualTo("INVALID_SESSION");
+        verify(mcpAuthService, never()).unlinkProvider(any(), any());
+    }
 }

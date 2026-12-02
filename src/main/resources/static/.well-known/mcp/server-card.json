@@ -827,7 +827,7 @@
           },
           "expires_in_minutes": {
             "type": "integer",
-            "description": "대기 만료 시간(분, 선택)"
+            "description": "대기 만료 시간(분, 선택). 기본 120, 최대 1440"
           }
         }
       }

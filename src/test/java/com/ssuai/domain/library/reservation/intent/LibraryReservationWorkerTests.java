@@ -3,6 +3,7 @@ package com.ssuai.domain.library.reservation.intent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -34,6 +35,7 @@ import com.ssuai.domain.library.redis.LibraryRedisProperties;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryReservationRequest;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
+import com.ssuai.global.exception.LibrarySeatNotAvailableException;
 
 class LibraryReservationWorkerTests {
 
@@ -155,6 +157,38 @@ class LibraryReservationWorkerTests {
                 eq("credential-generation"), any());
         verify(connector).reserve(TOKEN, new LibraryReservationRequest(SEAT_ID));
         verify(transactions).succeed(eq(100L), eq(SEAT_ID), any());
+    }
+
+    @Test
+    void reservationRefusedOutsideReservableHoursIsNotReportedAsTaken() {
+        McpAuthService authService = mock(McpAuthService.class);
+        LibraryReservationWorker securedWorker = new LibraryReservationWorker(
+                transactions, seatSelector, sessionStore, connector, seatEventPublisher,
+                LibraryDistributedLockClient.noop(),
+                new LibraryRedisMetrics(new SimpleMeterRegistry()),
+                new LibraryRedisProperties(),
+                authService);
+        LibraryReservationIntent intent = LibraryReservationIntent.immediateReservationForMcp(
+                "owner-session", "credential-generation", SEAT_ID, 77L,
+                NOW, NOW.plus(Duration.ofHours(1)));
+        intent.claimForReservation(NOW, Duration.ofSeconds(30));
+        ReflectionTestUtils.setField(intent, "id", 100L);
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(authService.ownsProviderCredential(
+                "owner-session", McpProviderType.LIBRARY, "credential-generation"))
+                .thenReturn(true);
+        doAnswer(invocation -> ((Supplier<?>) invocation.getArgument(3)).get())
+                .when(authService)
+                .executeWhileProviderCredentialCurrent(
+                        eq("owner-session"), eq(McpProviderType.LIBRARY),
+                        eq("credential-generation"), any());
+        when(sessionStore.token("credential-generation")).thenReturn(Optional.of(TOKEN));
+        when(connector.reserve(TOKEN, new LibraryReservationRequest(SEAT_ID)))
+                .thenThrow(new LibrarySeatNotAvailableException("warning.seat.notAvailablePeriod"));
+
+        securedWorker.wake();
+
+        verify(transactions).failRace(eq(100L), eq(SEAT_ID), contains("reservable hours"));
     }
 
     @Test
