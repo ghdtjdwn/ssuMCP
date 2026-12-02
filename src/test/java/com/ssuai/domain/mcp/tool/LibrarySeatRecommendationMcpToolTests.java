@@ -93,6 +93,15 @@ class LibrarySeatRecommendationMcpToolTests {
     }
 
     @Test
+    void rejectsMissingFloorBeforeAuthentication() {
+        assertThatThrownBy(() ->
+                tool.recommendLibrarySeats(null, null, null, null, null, null, null, null, null, SESSION_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+        verify(authHelper, never()).principalKey(any(), any());
+    }
+
+    @Test
     void rejectsUnsupportedFloorBeforeAuthentication() {
         assertThatThrownBy(() ->
                 tool.recommendLibrarySeats(4, null, null, null, null, null, null, null, null, SESSION_ID))
