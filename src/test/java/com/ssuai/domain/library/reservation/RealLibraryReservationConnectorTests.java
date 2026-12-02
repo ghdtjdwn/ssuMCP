@@ -162,8 +162,8 @@ class RealLibraryReservationConnectorTests {
                 .andRespond(withSuccess("""
                         {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
                         """, MediaType.APPLICATION_JSON));
-        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC"))
-                .andExpect(method(HttpMethod.DELETE))
+        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC&_method=delete"))
+                .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Pyxis-Auth-Token", TOKEN))
                 .andRespond(withSuccess("""
                         {"success": true, "code": "success.cancel", "message": "취소되었습니다."}
@@ -189,8 +189,8 @@ class RealLibraryReservationConnectorTests {
                 .andRespond(withSuccess("""
                         {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
                         """, MediaType.APPLICATION_JSON));
-        upstream.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC"))
-                .andExpect(method(HttpMethod.DELETE))
+        upstream.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC&_method=delete"))
+                .andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("""
                         {"success": true, "code": "success.cancel", "message": "취소되었습니다."}
                         """, MediaType.APPLICATION_JSON));
@@ -207,8 +207,8 @@ class RealLibraryReservationConnectorTests {
                 .andRespond(withSuccess("""
                         {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
                         """, MediaType.APPLICATION_JSON));
-        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC"))
-                .andExpect(method(HttpMethod.DELETE))
+        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC&_method=delete"))
+                .andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("""
                         {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
                         """, MediaType.APPLICATION_JSON));
