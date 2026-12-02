@@ -63,6 +63,7 @@ class McpServerConfigTests {
                         "get_lms_dashboard",
                         "get_my_lms_courses",
                         "get_my_lms_materials",
+                        "read_lms_material",
                         "prepare_lms_material_export",
                         "confirm_lms_material_export",
                         "export_all_lms_materials",

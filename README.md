@@ -43,16 +43,16 @@
 `/mcp`는 POST 전용이라 브라우저로 열면 400 또는 404가 정상이다. 서버가 살아 있는지는 공개
 엔드포인트로 바로 확인할 수 있다.
 
-- [`/.well-known/mcp/server-card.json`](https://ssumcp.duckdns.org/.well-known/mcp/server-card.json) — 52개 도구의 이름·입력 스키마·인증 안내
+- [`/.well-known/mcp/server-card.json`](https://ssumcp.duckdns.org/.well-known/mcp/server-card.json) — 53개 도구의 이름·입력 스키마·인증 안내
 - [`/api/meals/today`](https://ssumcp.duckdns.org/api/meals/today) — 같은 Service 계층을 쓰는 REST 공개 조회
 
-### 도구 구성 — 공개 21 · 인증 관리 4 · 개인 27 = 52
+### 도구 구성 — 공개 21 · 인증 관리 4 · 개인 28 = 53
 
 | 구분 | 도구 | 예시 |
 | --- | --- | --- |
 | 공개 (인증 불필요) | 학식·기숙사 식단, 캠퍼스 시설, 도서 검색, 좌석 카탈로그·층별 좌석 집계, 학사일정, 학칙·졸업·장학 근거 검색, 공지사항 6종 | `get_today_meal`, `search_academic_policy_sources`, `get_library_seat_status` |
 | 인증 관리 | provider별 로그인 URL 발급, 세션 상태 조회, 해제 | `start_auth`, `get_auth_status`, `logout_all` |
-| 개인 (u-SAINT · LMS · 도서관 로그인) | 시간표·성적·GPA 시뮬레이션·졸업요건·장학금, LMS 과제·대시보드·자료 내보내기, 좌석 실시간 조회·추천·예약·대기·반납 | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
+| 개인 (u-SAINT · LMS · 도서관 로그인) | 시간표·성적·GPA 시뮬레이션·졸업요건·장학금, LMS 과제·대시보드·강의자료 본문 읽기·자료 내보내기, 좌석 실시간 조회·추천·예약·대기·반납 | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
 
 개인 도구는 세션이 있어도 provider 로그인 전이면 `AUTH_REQUIRED`와 로그인 URL을, 세션이 없으면
 `NO_SESSION`을 돌려준다. 좌석 조회·추천(`recommend_library_seats` 등)도 도서관 로그인이 필요하다.
@@ -133,7 +133,7 @@ ssuAI REST/BFF 또는 MCP client
 
 | 문제 | 구현과 검증 근거 |
 | --- | --- |
-| MCP 도구와 정적 server card의 계약 drift | [52-tool inventory/schema parity test](src/test/java/com/ssuai/domain/mcp/config/McpToolContractInventoryTests.java) · [live tool audit](docs/audits/2026-07-14-live-tool-hardening.md) |
+| MCP 도구와 정적 server card의 계약 drift | [53-tool inventory/schema parity test](src/test/java/com/ssuai/domain/mcp/config/McpToolContractInventoryTests.java) · [live tool audit](docs/audits/2026-07-14-live-tool-hardening.md) |
 | 사용자별 세션 혼선과 승인 없는 쓰기 | [authoritative session resolution](docs/adr/0098-authoritative-mcp-session-resolution.md) · [scoped confirm contract](docs/adr/0086-confirm-action-async-and-scoped-supersede.md) |
 | 외부 API 지연·429·동시 예약 | [failure scenarios](docs/failure-scenarios.md) · [reservation concurrency integration test](src/test/java/com/ssuai/domain/library/reservation/intent/LibraryReservationIntentConcurrencyIT.java) |
 | upstream write 뒤 프로세스 중단 | durable action phase + current-charge reconciliation — [ADR 0099](docs/adr/0099-crash-reconciled-library-actions.md) |
