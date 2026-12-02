@@ -34,10 +34,13 @@ public class LibrarySeatMcpTool {
     )
     public Object getLibrarySeatStatus(
             @ToolParam(description = "조회할 도서관 층 코드. 가능한 값: 2 (2층), 5 (5층), 6 (6층).")
-            int floor,
+            Integer floor,
             @ToolParam(description = "compact=true: 전체/가용/예약 수치만 반환 (층 요약). compact=false(기본): 구역별 상세 포함.", required = false)
             Boolean compact
     ) {
+        if (floor == null) {
+            throw new IllegalArgumentException("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+        }
         LibraryFloor target = LibraryFloor.fromCode(floor);
         boolean isCompact = Boolean.TRUE.equals(compact);
         log.debug("get_library_seat_status: fetching public seat aggregate");

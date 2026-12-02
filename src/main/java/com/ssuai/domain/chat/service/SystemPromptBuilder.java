@@ -39,7 +39,7 @@ public class SystemPromptBuilder {
             - get_recent_notices / search_notices / get_active_notices
               / get_department_notices / get_notice_detail : 학교 공지.
               트리거: "공지", "공고", "학사일정", "장학 공지", "채용", "행사".
-              학과 공지 → get_department_notices. 상세 내용 → get_notice_detail.
+              학과 공지(예: 컴퓨터학부) → get_department_notices. 장학 공지 → category 장학. 상세 내용 → get_notice_detail.
 
             ## u-SAINT 로그인 필요 도구
             - get_my_schedule : 학기별 강의 (요일·교시·과목명·강의실).

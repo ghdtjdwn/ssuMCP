@@ -63,7 +63,7 @@ public class NoticeController {
     @Operation(summary = "특정 학과/부서 공지사항 조회")
     public ApiResponse<NoticeListResponse> getDepartmentNotices(
             @RequestParam
-            @Parameter(description = "학과/부서 이름 (예: 컴퓨터학부, 장학팀)", required = true, example = "컴퓨터학부")
+            @Parameter(description = "학과/부서 이름 (예: 컴퓨터학부, 학생처)", required = true, example = "컴퓨터학부")
             String department,
             @RequestParam(required = false, defaultValue = "1")
             @Parameter(description = "페이지 번호 (1부터)", example = "1")

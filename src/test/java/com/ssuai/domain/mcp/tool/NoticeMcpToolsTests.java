@@ -6,11 +6,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ssuai.domain.notice.connector.SsufidDepartmentNoticeConnector;
 import com.ssuai.domain.notice.dto.Notice;
 import com.ssuai.domain.notice.dto.NoticeCompactListResponse;
 import com.ssuai.domain.notice.dto.NoticeListResponse;
@@ -26,6 +29,28 @@ class NoticeMcpToolsTests {
     void setUp() {
         noticeService = mock(NoticeService.class);
         tools = new NoticeMcpTools(noticeService);
+    }
+
+    @Test
+    void departmentExamplesInAdvertisedDescriptionsAreSupportedByProductionConnector() throws Exception {
+        var method = NoticeMcpTools.class.getMethod("getDepartmentNotices", String.class, Integer.class);
+        String toolDescription = method.getAnnotation(org.springframework.ai.tool.annotation.Tool.class).description();
+        String paramDescription = method.getParameters()[0]
+                .getAnnotation(org.springframework.ai.tool.annotation.ToolParam.class).description();
+        List<String> supported = new SsufidDepartmentNoticeConnector("http://localhost", objectMapper)
+                .listDepartments();
+
+        Matcher quoted = Pattern.compile("'([^']+)'").matcher(toolDescription.substring(0, toolDescription.indexOf("장학 공지")));
+        List<String> examples = new java.util.ArrayList<>();
+        while (quoted.find()) {
+            examples.add(quoted.group(1));
+        }
+        for (String name : paramDescription.substring(paramDescription.indexOf("예: ") + 3).replace(".", "").split(", ")) {
+            examples.add(name.trim());
+        }
+
+        assertThat(examples).hasSizeGreaterThanOrEqualTo(6);
+        assertThat(supported).containsAll(examples);
     }
 
     @Test

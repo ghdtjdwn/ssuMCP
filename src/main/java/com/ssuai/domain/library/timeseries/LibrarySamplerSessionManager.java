@@ -1,6 +1,7 @@
 package com.ssuai.domain.library.timeseries;
 
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,7 @@ public class LibrarySamplerSessionManager {
 
     private static final Logger log = LoggerFactory.getLogger(LibrarySamplerSessionManager.class);
 
+    private final AtomicBoolean credentialsWarningLogged = new AtomicBoolean();
     private final LibrarySessionStore sessionStore;
     private final LibraryCredentialLoginService credentialLoginService;
     private final LibraryPasswordEncryptor passwordEncryptor;
@@ -51,7 +53,12 @@ public class LibrarySamplerSessionManager {
 
     public Optional<String> loginForRun() {
         if (!hasCredentials()) {
-            log.warn("library seat sampler login skipped: service credentials are not configured");
+            // Called per public seat-status request too, so warn once only.
+            if (credentialsWarningLogged.compareAndSet(false, true)) {
+                log.warn("library seat sampler login skipped: service credentials are not configured");
+            } else {
+                log.debug("library seat sampler login skipped: service credentials are not configured");
+            }
             return Optional.empty();
         }
         try {
