@@ -1,6 +1,7 @@
 package com.ssuai.domain.library.reservation.web;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -36,9 +37,12 @@ import com.ssuai.domain.library.auth.LibrarySessionKeyResolver;
 import com.ssuai.domain.library.auth.LibrarySessionProperties;
 import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.library.events.LibrarySeatEventPublisher;
+import com.ssuai.domain.library.dto.PyxisSeatInfo;
+import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
 import com.ssuai.domain.library.recommendation.LibrarySeatRecommendationResponse;
 import com.ssuai.domain.library.recommendation.LibrarySeatRecommendationService;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
 import com.ssuai.domain.library.reservation.LibraryReservationRequest;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
 import com.ssuai.domain.library.reservation.LibrarySwapRequest;
@@ -82,6 +86,12 @@ class LibraryReservationWebControllerTests {
     @MockitoBean
     private LibraryIntentSseRegistry intentSseRegistry;
 
+    @MockitoBean
+    private LibraryAvailableSeatsService availableSeatsService;
+
+    @MockitoBean
+    private LibrarySeatCatalogService catalogService;
+
     @Autowired
     private LibraryReservationWebController controller;
 
@@ -94,6 +104,24 @@ class LibraryReservationWebControllerTests {
     void setUp() {
         when(librarySessionStore.has(anyString())).thenReturn(true);
         when(librarySessionStore.token(anyString())).thenReturn(Optional.of(TOKEN));
+        when(availableSeatsService.findSeat(anyLong(), anyString(), any()))
+                .thenAnswer(invocation -> Optional.of(new LibraryAvailableSeatsService.LiveSeatLocation(
+                        57, "마루열람실(6F)",
+                        new PyxisSeatInfo(((Long) invocation.getArgument(0)).intValue(), "1", "일반용",
+                                "available", 0, 0))));
+    }
+
+    @Test
+    void prepare_rejectsSeatThatIsNotInTheLiveSeatList() throws Exception {
+        when(availableSeatsService.findSeat(eq(99999999L), anyString(), any())).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/library/reservations/prepare")
+                        .cookie(LIBRARY_COOKIE)
+                        .contentType("application/json")
+                        .content("{\"type\":\"RESERVE\",\"seatId\":99999999}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(actionService);
     }
 
     @Test

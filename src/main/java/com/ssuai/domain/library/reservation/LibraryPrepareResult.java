@@ -18,4 +18,12 @@ public record LibraryPrepareResult(Long actionId, String code, String message) {
     public static LibraryPrepareResult conflict(String message) {
         return new LibraryPrepareResult(null, "ACTION_CONFLICT", message);
     }
+
+    public static LibraryPrepareResult seatNotFound(String message) {
+        return new LibraryPrepareResult(null, "SEAT_NOT_FOUND", message);
+    }
+
+    public static LibraryPrepareResult seatUnavailable(String message) {
+        return new LibraryPrepareResult(null, "SEAT_UNAVAILABLE", message);
+    }
 }

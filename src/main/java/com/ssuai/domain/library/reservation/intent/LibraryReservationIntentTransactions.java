@@ -312,10 +312,15 @@ public class LibraryReservationIntentTransactions {
 
     @Transactional
     public LibraryReservationIntentView returnToWaiting(Long intentId) {
+        return returnToWaiting(intentId, "No matching seat is available yet.");
+    }
+
+    @Transactional
+    public LibraryReservationIntentView returnToWaiting(Long intentId, String message) {
         LibraryReservationIntent intent = lock(intentId);
         Instant now = clock.instant();
         Duration backoff = properties.backoffForAttempt(intent.getAttemptCount() + 1);
-        intent.returnToWaiting(now, backoff, "No matching seat is available yet.");
+        intent.returnToWaiting(now, backoff, message);
         metrics.countTransition(intent.getStatus(), intent.getOutcomeCode());
         return LibraryReservationIntentView.from(intent);
     }

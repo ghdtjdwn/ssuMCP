@@ -1,7 +1,12 @@
 # ssuMCP 아키텍처
 
 > 패키지명은 `com.ssuai` 로 유지 (ssuAI 모노레포에서 분리됨, 리네임 예정 없음).
-> 현재 아키텍처 스냅샷 기준일: 2026-11-09. 운영은 2026-10-15부터 단일 VM Docker Compose에서 백엔드 컨테이너 1개로 실행한다(Kafka event backbone, 서버 타이머 pull 반영 — [ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). 이관 때 k3s 2–3 pod HA·GitOps(ArgoCD)와 Prometheus·Tempo·Loki·Grafana 모니터링 스택은 가져가지 않았고 n8n은 꺼 두었다. 과거 설계 결정은 `docs/adr/`에 기록으로만 남아 있고 현재 운영하지 않는다.
+> 현재 아키텍처 스냅샷 기준일: 2026-11-09. 운영은 2026-10-15부터 단일 VM Docker Compose에서 백엔드 컨테이너 1개로 실행한다(서버 타이머 pull 반영 — [ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). 이관 때 k3s 2–3 pod HA·GitOps(ArgoCD)와 자체 Prometheus·Tempo·Loki·Grafana 모니터링 스택은 가져가지 않았고 n8n은 꺼 두었다. 과거 설계 결정은 `docs/adr/`에 기록으로만 남아 있고 현재 운영하지 않는다.
+>
+> 2026-12 갱신:
+> - Kafka는 선택 기능이며 운영에서는 2026-12부터 끈다(`SSUAI_KAFKA_ENABLED=false`, Kafka 컨테이너 없음). 도구 감사 로그와 사용량 메트릭은 Kafka와 무관하게 남는다([ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
+> - 운영 관측은 같은 VM의 Grafana Alloy가 메트릭과 로그를 Grafana Cloud로 보낸다.
+> - 접속 기록은 `access_events`에 남긴다([ADR 0107](adr/0107-access-events.md)).
 
 ## 이 문서의 목적
 
@@ -59,9 +64,9 @@ flowchart TD
             BH[Bulkhead]
         end
         subgraph Storage["저장소"]
-            PG[(Postgres + Flyway)]
+            PG[(Postgres + Flyway · access_events)]
             REDIS[(Redis · EPIC 4/5)]
-            KAFKA[(Kafka · durable events)]
+            KAFKA[(Kafka · 선택, 운영에서 끔)]
         end
     end
 
@@ -72,9 +77,11 @@ flowchart TD
         MEAL_S[학식 scatch]
     end
 
-    subgraph Ops["운영 신호 (ADR 0101 · 모니터링 스택 미운영)"]
+    subgraph Ops["운영 신호 (ADR 0101)"]
         HC[Docker healthcheck · 8081 readiness]
-        LOGS[JSON stdout · docker logs]
+        LOGS[JSON stdout · 가명 접속 기록 줄]
+        ALLOY[Grafana Alloy]
+        GC[(Grafana Cloud · 메트릭·로그)]
     end
 
     STU -->|HTTPS| ssuAI
@@ -89,7 +96,7 @@ flowchart TD
     SVC --> CONN
     SVC --> PG
     SVC -->|EPIC 4/5| REDIS
-    SVC -->|tool + intent events| KAFKA
+    SVC -.->|선택: intent events| KAFKA
     CONN --> Resilience
     Resilience --> PYXIS
     CONN --> SAINT
@@ -97,6 +104,9 @@ flowchart TD
     CONN --> MEAL_S
     ssuMCP -->|컨테이너 내부| HC
     ssuMCP -->|json-file 로그| LOGS
+    LOGS --> ALLOY
+    ssuMCP -->|8081 /actuator/prometheus| ALLOY
+    ALLOY --> GC
     ssuAgent --> CKPT
 ```
 
@@ -121,7 +131,7 @@ flowchart LR
     subgraph LocalState["상태 저장소"]
         DB[(Postgres + Flyway)]
         REDIS[(Redis · cache/locks/limits)]
-        KAFKA[(Kafka · durable events)]
+        KAFKA[(Kafka · 선택, 운영에서 끔)]
     end
 
     subgraph School["숭실대 시스템"]
@@ -140,7 +150,7 @@ flowchart LR
     SVC --> CONN
     REPO --> DB
     SVC --> REDIS
-    SVC --> KAFKA
+    SVC -.-> KAFKA
     CONN --> MEAL
     CONN --> LIB
     CONN --> LMS
@@ -163,7 +173,7 @@ ssuMCP 컨테이너는 **하나의 Spring Boot 프로세스**로 다음 두 표�
 - 웹 대시보드와 챗봇 UI를 위한 REST API.
 - 외부 클라이언트를 위한 MCP 서버 (Spring AI Streamable HTTP `/mcp`).
 
-두 표면은 **동일한 Service 레이어**, 커넥터, repository, cache·session 정책을 공유한다. REST와 MCP 사이에 중복된 비즈니스 로직이 없다. PostgreSQL은 durable source of truth이고 Redis는 cache·lock·rate-limit·rollback pub/sub, Kafka는 영속 event fan-out을 담당한다.
+두 표면은 **동일한 Service 레이어**, 커넥터, repository, cache·session 정책을 공유한다. REST와 MCP 사이에 중복된 비즈니스 로직이 없다. PostgreSQL은 durable source of truth이고 Redis는 cache·lock·rate-limit·rollback pub/sub를 맡는다. Kafka는 켰을 때 영속 event fan-out을 맡는 선택 기능이며 운영에서는 끈다. 그래서 예약 상태 fan-out은 Redisson topic을 쓰고, 도구 감사 로그는 wrapper가 직접 쓴다([ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
 
 ```
 ┌────────────────────────────────────────────┐
@@ -182,10 +192,10 @@ ssuMCP 컨테이너는 **하나의 Spring Boot 프로세스**로 다음 두 표�
 └───────┬──────────────────────────┬─────────┘
         ▼                          ▼
  JPA/PostgreSQL              외부 학교 시스템
- Redis · Kafka
+ Redis · (Kafka, 선택)
 ```
 
-**컨테이너 안에서 단일 프로세스인 이유:** REST와 MCP가 같은 도메인 규칙과 transaction을 사용하므로 하나의 배포 단위와 설정 표면이 중복을 줄인다. scale-out이 필요하면 이 프로세스를 복제하고 PostgreSQL·Redis·Kafka가 인스턴스 간 상태와 이벤트를 조정한다(k3s 시절 2–3 replica로 검증했고, 현재는 1개만 실행하므로 이 경로는 코드에만 남아 있다). 두 adapter를 별도 서비스로 분리하는 것은 독립 부하나 릴리즈 주기가 실제로 생길 때 검토한다.
+**컨테이너 안에서 단일 프로세스인 이유:** REST와 MCP가 같은 도메인 규칙과 transaction을 사용하므로 하나의 배포 단위와 설정 표면이 중복을 줄인다. scale-out이 필요하면 이 프로세스를 복제하고 PostgreSQL·Redis(켰다면 Kafka도)가 인스턴스 간 상태와 이벤트를 조정한다(k3s 시절 2–3 replica로 검증했고, 현재는 1개만 실행하므로 이 경로는 코드에만 남아 있다). 두 adapter를 별도 서비스로 분리하는 것은 독립 부하나 릴리즈 주기가 실제로 생길 때 검토한다.
 
 ---
 
@@ -265,8 +275,8 @@ com.ssuai
     │   ├── mcp         // LmsToolContext — ThreadLocal 범위 (챗봇 경로 전용)
     │   └── service     // LmsAssignmentsService
     ├── mcp
-    │   ├── config      // McpServerConfig — ToolCallbackProvider 빈 + tool readOnly/destructive 어노테이션
-    │   └── tool        // 모든 @Tool 클래스 (총 52개 — §11 참조)
+    │   ├── config      // McpServerConfig — ToolCallbackProvider 빈 + tool readOnly/destructive 어노테이션 + mcp.tool.calls 계측
+    │   └── tool        // 모든 @Tool 클래스 (총 58개 — §11 참조)
     │                   // McpAuthHelper — 공유 principalKey 조회 + AUTH_REQUIRED 팩토리
     ├── meal
     │   ├── config      // MealFanOutConfig — 주간 export용 parallelStream fan-out
@@ -383,6 +393,7 @@ class MockMealConnector implements MealConnector { ... }
 | `ApiException` (도메인에서 throw) | 4xx | 예외 자체 코드 |
 | `ConnectorTimeoutException` | 504 | `CONNECTOR_TIMEOUT` |
 | `ConnectorUnavailableException` | 503 | `CONNECTOR_UNAVAILABLE` |
+| `ConnectorAccessBlockedException` (제공처가 서버 접속을 차단, 재시도 무의미) | 503 | `SOURCE_ACCESS_BLOCKED` |
 | `CallNotPermittedException` | 503 | `CIRCUIT_OPEN` |
 | 그 외 | 500 | `INTERNAL_ERROR` |
 
@@ -410,8 +421,9 @@ class MockMealConnector implements MealConnector { ... }
 
 학식 메뉴는 학교 측에서 주 1회 일괄 갱신된다. 채팅 턴마다 또는 REST 요청마다 `soongguri.com`을 스크래핑하는 대신, `WeeklyMealCache`가 데이터를 선적재한다:
 
-- `@PostConstruct`가 애플리케이션 시작 시 현재 주 데이터를 워밍한다 (6개 식당 × 7일 = 42개 항목).
-- `@Scheduled(cron = "0 0 6 ? * MON", zone = "Asia/Seoul")`이 매주 월요일 06:00 KST에 캐시를 갱신한다.
+- 애플리케이션 시작 시 이번 주와 다음 주 데이터를 전용 스레드 하나에서 한 건씩 워밍한다(6개 식당 × 14일 = 84개 항목, 약 3분). 시작과 사용자 조회용 fan-out pool을 막지 않고, 학교 페이지에 동시 요청을 보내지 않는다.
+- `@Scheduled(cron = "0 0 6 * * *", zone = "Asia/Seoul")`이 매일 06:00 KST에 같은 전용 스레드로 두 주를 다시 채우고, 지난주보다 오래된 항목을 지운다. 주중에 올라오는 다음 주 메뉴와 바뀐 메뉴가 하루 안에 반영된다.
+- 학교 페이지는 요청마다 약 2초가 걸리고 동시에 초당 약 4건만 처리한다(2026-12-03 측정). 캐시에 없는 주를 조회하면 약 14초가 걸린다. 다음 주를 미리 채우기 전에는 운영에서 다음 주 조회가 14.5초였다(로컬 재측정 17.2초). 미리 채운 뒤에는 0.003초다.
 - `MealService.getMealForRestaurant(date, restaurant)`가 캐시 미스 시 Connector 폴백을 포함한 캐시-어사이드 조회를 수행한다.
 
 도서관 좌석/도서와 SAINT 캐싱도 동일한 서비스 소유 경계 패턴을 따른다. 도서관 층별 좌석 캐시 키는 `floor + upstream token 존재 여부`이며 token 원문이나 사용자 식별자는 포함하지 않는다. 좌석 수는 전역 aggregate라 token-authenticated 호출끼리 공유하고, production 공개 REST/MCP도 내부 sampler token을 사용해 이 category를 사용한다. token 없이 upstream을 호출할 수 있는 mock/anonymous category만 별도다.
@@ -524,9 +536,11 @@ Pyxis outbound read limiter는 ADR 0080의 dual cap 구조를 유지하되, [ADR
 
 ## 7-2-1. 예약 intent-status fan-out — Kafka graduation (Phase 2-C)
 
+> 2026-12 갱신: 운영에서 Kafka를 껐으므로 지금 운영 경로는 아래의 fallback인 `RedissonLibraryIntentStatusBus`다. Kafka cutover 설명은 그 당시(2026-07-10)의 기록이다.
+
 예약 **intent-status**(대기 등록 → 좌석 발견 → 예약 성공/실패/취소/만료)의 크로스-포드 전파는 `LibraryIntentStatusBus`(publish/subscribe 인터페이스) 뒤에 있다. emitter는 클라이언트가 붙은 포드에 살지만 예약을 확정하는 relay는 리더 포드일 수 있어, 모든 포드에 **브로드캐스트**가 필요하다. 파이프라인: `library_reservation_outbox → LibraryReservationEventRelay(@Scheduled, claim/lease) → LibraryReservationEventListener → LibraryIntentStatusBus.publish → [각 포드] LibraryIntentSseRegistry → SseEmitter(per intentId)`.
 
-기본(fallback) 구현은 `RedissonLibraryIntentStatusBus`(RTopic, at-most-once·비영속)이고, **prod은 `ssuai.kafka.intent-bus.enabled=true`로 cutover 완료(2026-07-10)**되어 **`KafkaLibraryIntentStatusBus`**가 라이브다([ADR 0091](adr/0091-reservation-intent-bus-kafka.md)): 토픽 `library.reservation.events.v1`에 key=intentId로 발행(순서 보장), **포드마다 유일한 consumer group + `auto.offset.reset=latest`**로 브로드캐스트 fan-out(프로드 실측: 포드당 consumer group 1개씩). publish는 단일 스레드 bounded executor에 offload되어 relay 스레드를 절대 막지 않고(fail-open, 브로커 kill 드릴에서 health 200 유지 실측), 브로커가 죽어도 예약은 outbox로 진행되고 알림만 지연된다. 플래그 하나로 즉시 RTopic 롤백 가능(코드 재배포 불필요). `libraryIntentStatusBus`에 `@Primary`를 붙여 두 버스 빈의 모호성을 해소한다(cutover crash-loop 근본수정 — TROUBLESHOOTING 2026-07-10). 메트릭 `library.intent.bus.event{result=sent|dropped_queue_full|dropped_error}`.
+기본(fallback) 구현은 `RedissonLibraryIntentStatusBus`(RTopic, at-most-once·비영속)이고, **prod은 `ssuai.kafka.intent-bus.enabled=true`로 cutover 완료(2026-07-10)**되어 **`KafkaLibraryIntentStatusBus`**가 라이브다([ADR 0091](adr/0091-reservation-intent-bus-kafka.md)): 토픽 `library.reservation.events.v1`에 key=intentId로 발행(순서 보장), **포드마다 유일한 consumer group + `auto.offset.reset=latest`**로 브로드캐스트 fan-out(프로드 실측: 포드당 consumer group 1개씩). publish는 단일 스레드 bounded executor에 offload되어 relay 스레드를 절대 막지 않고(fail-open, 브로커 kill 드릴에서 health 200 유지 실측), 브로커가 죽어도 예약은 outbox로 진행되고 알림만 지연된다. 플래그 하나로 즉시 RTopic 롤백 가능(코드 재배포 불필요). `libraryIntentStatusBus`에 `@Primary`를 붙여 두 버스 빈의 모호성을 해소한다(cutover crash-loop 근본수정 — TROUBLESHOOTING 2026-07-10). 메트릭 `library.intent.bus.event{result=sent|dropped_queue_full|dropped_error}`. 두 Kafka flag(`SSUAI_KAFKA_ENABLED`, `SSUAI_KAFKA_INTENTBUS_ENABLED`)를 끄면 `RedissonLibraryIntentStatusBus`로 돌아가고, `ssuai.library.redis.enabled=false`면 noop이라 SSE 상태 알림이 오지 않는다(예약 실행은 outbox·LISTEN wake로 계속, [ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
 
 ---
 
@@ -634,16 +648,72 @@ Flyway layout은 `classpath:db/migration/V*__*.sql,classpath:db/migration/{vendo
 
 이 규칙은 `docs/security.md`에 반복되어 있다 — 그 문서가 기준 문서이며, 이 섹션은 아키텍처 레벨의 리마인더다.
 
+누가·언제·어디서·무엇을 했는지는 접속 기록으로 남긴다([ADR 0107](adr/0107-access-events.md)).
+
+- **두 모습**: 학번·이름·학과가 있는 DB 행 `access_events`(365일)와, 가명 ref만 있는 `ssuai.access` 한 줄 JSON(Grafana Cloud 14일).
+  스키마는 `docs/security.md` §4에 있다.
+- **기록 위치**
+  - `AccessLogFilter`: `/api/**` 요청과 MCP transport 연결·종료
+  - 도구 wrapper: 모든 MCP 도구 호출
+  - `AuthMetrics.result`: 로그인 결과
+  - `McpAuthServiceImpl`: MCP 세션 생성
+- **신원**: MCP 세션의 학번은 u-SAINT·LMS 로그인 때 `mcp_sessions.student_id`에 적고, 도구 호출이 1분 캐시로 읽는다(별도 스레드, 최대 200 ms 대기).
+- **위치**: `AccessGeo`가 로컬 DB-IP Lite 파일로 국가·도시·통신사를 찾는다. 원시 IP는 어디에도 쓰지 않는다.
+- **DB 기록**: `AccessEventStore`가 크기 제한 큐와 batch insert로 요청 스레드 밖에서 쓴다. 로그인하지 않은 REST 요청은 날짜별 수만 둔다.
+
 상태 확인은 로컬 기본 profile에서 application port의 `/actuator/health`, production에서는 컨테이너
 내부 management port 8081의 `/actuator/health/readiness`를 Docker healthcheck로 사용한다. Caddy는
 application port 8080만 프록시하므로 actuator와 health detail은 공개 주소에서 404이고
 ([ADR 0100](adr/0100-production-security-boundaries.md)), 밖에서 확인할 수 있는 신호는
 `/.well-known/mcp/server-card.json`의 `serverInfo.version`과 `POST /mcp initialize`의 `serverInfo.version`이다.
 메트릭·분산 트레이싱·중앙 로그의 코드 쪽 구성(Micrometer·OTel·JSON 로그,
-[ADR 0069](adr/0069-observability-three-pillars.md))은 남아 있지만, 수집 스택 Prometheus·Tempo·Loki·Grafana는
-2026-10-15 단일 VM 이관 때 가져가지 않아 현재 운영하지
-않는다([ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). backend의 OTLP 트레이스 내보내기는
-꺼져 있고, 로그는 컨테이너 json-file 로그를 `docker logs`로 읽는다.
+[ADR 0069](adr/0069-observability-three-pillars.md))은 남아 있다. 자체 수집 스택 Prometheus·Tempo·Loki·Grafana는
+2026-10-15 단일 VM 이관 때 가져가지 않았다([ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)).
+지금은 같은 VM의 Grafana Alloy가 수집한다.
+- 메트릭: management port의 `/actuator/prometheus`를 읽어 Grafana Cloud로 보낸다. 아래 사용량 메트릭과 JVM·HTTP 지표다.
+- 로그: 컨테이너 json-file 로그를 읽어 Grafana Cloud로 보낸다. 접속 기록 줄(가명 ref만)도 여기에 들어간다.
+- 식별 가능한 접속 기록 행은 PostgreSQL에만 있다.
+- backend의 OTLP 트레이스 내보내기는 꺼져 있다. 서버에서는 `docker logs`로도 로그를 읽는다.
+
+### 사용량 메트릭 계약 ([ADR 0104](adr/0104-usage-metrics-without-kafka.md))
+
+아래 메트릭은 Kafka flag와 무관하게 항상 기록되며 management port의 `/actuator/prometheus`에서 읽는다.
+이름·라벨·단위는 대시보드와 알림 룰이 기대는 계약이다. 라벨에는 사용자 ID, 세션 ID, 학번, 콘텐츠 ID, URL,
+자유 텍스트를 넣지 않고, 모든 값은 코드에 정의된 닫힌 집합이다. 두 timer는 SLO bucket
+`0.1, 0.5, 1, 3, 10, 30`초(`management.metrics.distribution.slo`)만 내보낸다.
+
+| Prometheus 이름 | 종류·단위 | 라벨과 값 |
+| --- | --- | --- |
+| `mcp_tool_calls_seconds_{count,sum,max,bucket}` | timer, 초 | `tool`(등록된 도구 이름, 값 100개 상한) · `outcome`=`ok\|refused\|error` |
+| `mcp_tool_results_total` | counter | `tool` · `outcome`=`ok\|refused\|error` · `status`=`OK\|NONE\|ERROR\|OTHER\|LOGIN_STARTED\|AUTH_REQUIRED\|NO_SESSION\|INVALID_SESSION\|SESSION_MISMATCH\|UPSTREAM_UNAVAILABLE\|UPSTREAM_PROTOCOL_CHANGED\|UPSTREAM_SESSION_EXPIRED\|RATE_LIMITED\|NO_PENDING_ACTION\|ACTION_CONFLICT\|EXECUTION_PENDING\|MATERIAL_NOT_AVAILABLE\|UNSUPPORTED_FORMAT\|FILE_TOO_LARGE\|MATERIAL_UNREADABLE\|EXTRACTION_TIMEOUT\|TEMPORARILY_DISABLED\|BUSY\|TEMPORARY_FAILURE` · `client`=`ssuagent\|claude\|chatgpt\|cursor\|other\|unknown` |
+| `connector_calls_seconds_{count,sum,max,bucket}` | timer, 초 | `system`=`saint\|lms\|library\|dorm\|meal\|notice\|calendar\|policy\|other` · `operation`(connector interface 메서드 이름, 값 100개 상한) |
+| `connector_results_total` | counter | `system` · `operation` · `outcome`=`ok\|unavailable\|timeout\|rate_limited\|blocked\|parse\|auth_expired\|local_reject\|other` |
+| `auth_start_total` | counter | `provider`=`saint\|lms\|library` · `channel`=`web\|mcp` |
+| `auth_login_total` | counter | `provider`=`saint\|lms\|library` · `channel`=`web\|mcp` · `result`=`success\|failure` |
+| `ssuai_users_registered` | gauge, 명 | 없음. 웹 u-SAINT 로그인으로 생긴 `students` 행 수 |
+| `ssuai_users_login_today` | gauge, 명 | 없음. `students.last_login_at`이 오늘(KST) 이후인 행 수 |
+| `mcp_sessions_active` | gauge, 개 | 없음. 만료되지 않은 MCP 인증 세션 수(최대 7일, 현재 연결 수가 아님) |
+
+- 지연시간 분포는 라벨이 적은 timer에, 세부 분류는 조합당 series 1개인 counter에 둔다. 같은 호출이 두 meter에
+  한 번씩 기록되므로 `mcp_tool_calls_seconds_count`와 `sum(mcp_tool_results_total)`은 같은 수를 센다. 최악의 경우
+  series 계산은 [ADR 0104](adr/0104-usage-metrics-without-kafka.md#series-예산)에 있다(새 meter의 series 합계 약 4k).
+- `status`는 결과 앞 64K 문자 안의 최상위 `status`(없으면 `code`)다. envelope이 없는 공개 도구는 `NONE`,
+  `isError=true`나 예외는 `ERROR`, 목록 밖 값은 `OTHER`다. `outcome`은 `ERROR`→`error`,
+  `OK`·`NONE`·`LOGIN_STARTED`→`ok`, 나머지→`refused`다. 세션 없이 부른 `get_auth_status`·`logout_all`은
+  `NO_SESSION`이라 `refused`로 잡힌다. `client`는 MCP `clientInfo.name`으로 나눈다.
+- connector meter는 `com.ssuai.domain..*Connector` interface 호출마다 기록한다. `ok`는 학교가 응답했다는
+  뜻이다(좌석 선점 같은 업무 거절 포함). `local_reject`는 우리 circuit breaker·rate limiter·bulkhead가
+  막아 학교에 닿지 않은 호출이다. `auth_expired`는 사용자가 다시 로그인해야 하는 경우다.
+- `auth.start`는 웹 `sso-init`, MCP `/start`, 도서관 웹 로그인 제출에서 센다. `auth.login`은 각 callback의
+  최종 결과이며 예외로 끝나도 `failure`로 센다(웹 u-SAINT 로그인에 따라붙는 LMS 동시 로그인은 세지 않는다).
+- `lms.canvas.session{outcome}`은 LMS 로그인마다 Canvas 웹 세션 단계의 결과 하나를 센다. 값은
+  `established`, `disabled`, `start_failed`, `not_canvas_login`, `page_failed`, `untrusted_target`,
+  `form_missing`, `decrypt_failed`, `login_rejected`, `timed_out`, `unexpected`다
+  ([ADR 0106](adr/0106-lms-canvas-web-session-login.md)). `established`가 줄면 학교 페이지가 바뀐 것이다.
+- gauge 세 개는 5분마다 `count(*)`(쿼리당 5초 timeout)로 갱신한다. 첫 갱신 전과 갱신이 실패한 뒤에는 NaN이다.
+- 호출 단위 감사 로그 `mcp.toolcall.audit`(`toolName`, `requestId`, `durationMs`, `outcome`, `timestampEpochMs`,
+  도구 인자·결과 없음)는 Kafka가 켜져 있으면 consumer가, 꺼져 있으면 wrapper가 직접 호출마다 한 줄 쓴다.
+  `mcp.toolcall.event` counter는 Kafka 전달 상태만 세므로 Kafka가 꺼지면 나오지 않는다.
 
 아래 Prometheus 알림 룰은 k3s 운영 당시 쓰던 것으로
 [`deploy/archive/k3s/charts/ssuai-backend/templates/prometheus-rules.yaml`](../deploy/archive/k3s/charts/ssuai-backend/templates/prometheus-rules.yaml)에
@@ -727,7 +797,7 @@ Claude Desktop / IDE
    커넥터 / 저장소
 ```
 
-현재 도구 (총 52개 — 읽기 전용 40개, 쓰기/상태 변경 12개):
+현재 도구 (총 58개 — 읽기 전용 46개, 쓰기/상태 변경 12개):
 
 **공개 읽기 전용 (인증 불필요)**
 
@@ -766,6 +836,12 @@ Claude Desktop / IDE
 | `get_lms_dashboard` | LMS | `LmsDashboardService` | |
 | `get_my_lms_courses` | LMS | `LmsMaterialsService` | |
 | `get_my_lms_materials` | LMS | `LmsMaterialsService` | |
+| `read_lms_material` | LMS | `LmsMaterialReadService` | 본인 목록의 content_id만, 텍스트 추출·페이지 나눔, 영상·음성 제외 |
+| `get_lms_course_assignments` | LMS | `LmsCourseworkService` | Canvas REST, 본인 과목만, 본인 제출 상태 (ADR 0105) |
+| `read_lms_assignment` | LMS | `LmsCourseworkService` | 과제 설명 텍스트, 첨부는 목록만 (ADR 0105) |
+| `get_lms_announcements` | LMS | `LmsCourseworkService` | 본인 과목 공지 목록 (ADR 0105) |
+| `read_lms_announcement` | LMS | `LmsCourseworkService` | 공지 본문 텍스트 (ADR 0105) |
+| `read_lms_syllabus` | LMS | `LmsCourseworkService` | 강의계획서 텍스트 (ADR 0105) |
 | `prepare_lms_material_export` | LMS | `LmsMaterialExportService` | |
 | `confirm_lms_material_export` | LMS | `LmsMaterialExportService` | |
 | `export_all_lms_materials` | LMS | `LmsMaterialExportService` | |
@@ -950,7 +1026,7 @@ LLM provider 순회는 `LlmProviderChain`이 담당한다. `LlmChatService`는 �
 
 ### `/api/chat` 챗봇은 read-only (ADR 0060)
 
-`/api/chat`(`LlmChatService`)은 read-only Q&A surface다. `CHAT_EXCLUDED_TOOLS`(13종 = auth 4 + write/confirm 9)를 도구 discovery에서 제외하고 `executeToolCall`에서도 방어적으로 거부하므로, 챗 LLM은 좌석 예약·이석·반납·LMS export·confirm을 실행할 수 없다. 학교 상태를 바꾸는 write 실행은 HITL(human-in-the-loop) 확인이 있는 **ssuAgent** 흐름(`/agent` graph interrupt → 사용자 확인 → `confirm_action` 재개)에만 속한다. 제외 도구 전체 목록은 `docs/mcp-tools.md` 참조.
+`/api/chat`(`LlmChatService`)은 read-only Q&A surface다. u-SAINT로 로그인한 사용자만 호출할 수 있고, 비로그인 요청은 LLM을 부르기 전에 `401 UNAUTHORIZED`로 끝난다. `CHAT_EXCLUDED_TOOLS`(19종 = auth 4 + write/confirm 9 + LMS 본문 6: `read_lms_material`과 ADR 0105의 과제·공지·강의계획서 5종)를 도구 discovery에서 제외하고 `executeToolCall`에서도 방어적으로 거부하므로, 챗 LLM은 좌석 예약·이석·반납·LMS export·confirm을 실행할 수 없다. 학교 상태를 바꾸는 write 실행은 HITL(human-in-the-loop) 확인이 있는 **ssuAgent** 흐름(`/agent` graph interrupt → 사용자 확인 → `confirm_action` 재개)에만 속한다. 제외 도구 전체 목록은 `docs/mcp-tools.md` 참조.
 
 ---
 

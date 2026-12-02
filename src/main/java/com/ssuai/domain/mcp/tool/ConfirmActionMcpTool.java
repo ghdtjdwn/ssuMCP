@@ -230,7 +230,7 @@ public class ConfirmActionMcpTool {
             reservationConnector.discharge(token, request.chargeId());
         } catch (LibraryAuthRequiredException exception) {
             completeDurably(claimed, ActionService.OUTCOME_FAILURE_AUTH, "도서관 세션 만료");
-            return authHelper.<String>buildAuthRequired(mcpSessionId, McpProviderType.LIBRARY);
+            return authHelper.<String>buildLibraryReauthRequired(mcpSessionId);
         } catch (LibrarySeatNotAvailableException exception) {
             if (isNotAvailableState(exception)) {
                 completeDurably(claimed, ActionService.OUTCOME_FAILURE_UPSTREAM, "미입실 상태로 반납 불가");
@@ -260,7 +260,7 @@ public class ConfirmActionMcpTool {
             reservationConnector.discharge(token, request.oldChargeId());
         } catch (LibraryAuthRequiredException exception) {
             completeDurably(claimed, ActionService.OUTCOME_FAILURE_AUTH, "도서관 세션 만료");
-            return authHelper.<String>buildAuthRequired(mcpSessionId, McpProviderType.LIBRARY);
+            return authHelper.<String>buildLibraryReauthRequired(mcpSessionId);
         } catch (LibrarySeatNotAvailableException exception) {
             if (isNotAvailableState(exception)) {
                 completeDurably(claimed, ActionService.OUTCOME_FAILURE_UPSTREAM, "미입실 상태로 이석 불가");

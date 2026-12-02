@@ -39,6 +39,15 @@ public interface McpAuthService {
     McpAuthStateEntry generateState(McpAuthSessionId sessionId, McpProviderType provider);
 
     /**
+     * Returns the login state already pending for this session and provider when it still has
+     * useful lifetime, otherwise starts a new attempt like {@link #generateState}. For ordinary
+     * tools answering AUTH_REQUIRED: a repeated or retried tool call must not cancel the login
+     * the user is in the middle of. {@code start_auth} keeps using {@link #generateState}, so an
+     * explicit new request still supersedes the previous one.
+     */
+    McpAuthStateEntry pendingOrNewState(McpAuthSessionId sessionId, McpProviderType provider);
+
+    /**
      * Looks up a state token without consuming it. Returns the entry if the state is
      * valid and not expired. Use this before side-effectful operations so the state
      * can be retried if those operations fail.

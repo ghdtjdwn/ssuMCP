@@ -1,8 +1,15 @@
 package com.ssuai.domain.library.reservation.intent;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import org.springframework.stereotype.Component;
 
@@ -17,23 +24,54 @@ import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
 @Component
 public class LibraryReservationSeatSelector {
 
+    private static final Logger log = LoggerFactory.getLogger(LibraryReservationSeatSelector.class);
+    // The worker polls every second; the room list changes only at opening and closing hours.
+    private static final Duration ROOM_LIST_TTL = Duration.ofMinutes(1);
+
     private final LibraryAvailableSeatsService availableSeatsService;
     private final LibrarySeatConnector seatConnector;
     private final LibrarySeatCatalogService catalogService;
     private final LibraryReservationPreferenceNormalizer preferenceNormalizer;
+    private final Clock clock;
+    private volatile ClosedRooms closedRooms;
 
+    @Autowired
     public LibraryReservationSeatSelector(
             LibraryAvailableSeatsService availableSeatsService,
             LibrarySeatConnector seatConnector,
             LibrarySeatCatalogService catalogService,
             LibraryReservationPreferenceNormalizer preferenceNormalizer) {
+        this(availableSeatsService, seatConnector, catalogService, preferenceNormalizer, Clock.systemUTC());
+    }
+
+    LibraryReservationSeatSelector(
+            LibraryAvailableSeatsService availableSeatsService,
+            LibrarySeatConnector seatConnector,
+            LibrarySeatCatalogService catalogService,
+            LibraryReservationPreferenceNormalizer preferenceNormalizer,
+            Clock clock) {
         this.availableSeatsService = availableSeatsService;
         this.seatConnector = seatConnector;
         this.catalogService = catalogService;
         this.preferenceNormalizer = preferenceNormalizer;
+        this.clock = clock;
     }
 
     public Optional<LibraryReservationSeatSelection> findAvailableSeat(LibraryReservationIntent intent) {
+        return findAvailableSeat(intent, Set.of());
+    }
+
+    /**
+     * A seat for a wait, outside {@code excludedRoomIds} (rooms that refused this wait as out of
+     * hours) and outside rooms the public list marks as not taking reservations. Empty, so the
+     * caller writes nothing this tick, when that list cannot be read.
+     */
+    public Optional<LibraryReservationSeatSelection> findAvailableSeat(
+            LibraryReservationIntent intent, Set<Integer> excludedRoomIds) {
+        Optional<Set<Integer>> closed = closedRoomIds();
+        if (closed.isEmpty()) {
+            return Optional.empty();
+        }
         LibraryAllAvailableSeatsResponse availability =
                 availableSeatsService.getAllAvailableSeats(intent.getSessionKey());
         Set<Integer> roomIds = preferenceNormalizer.parseRoomIds(intent.getPreferredRoomIds());
@@ -43,6 +81,11 @@ public class LibraryReservationSeatSelector {
 
         for (LibraryAllAvailableSeatsRoomSummary room : availability.rooms()) {
             if (!roomIds.isEmpty() && !roomIds.contains(room.roomId())) {
+                continue;
+            }
+            // A closed room lists every seat as available; reserving there only fails. A room the
+            // list does not mention (e.g. a room the catalog knows but the list omits) stays a candidate.
+            if (closed.get().contains(room.roomId()) || excludedRoomIds.contains(room.roomId())) {
                 continue;
             }
             for (Integer availableSeatId : room.availableExternalSeatIds()) {
@@ -56,6 +99,28 @@ public class LibraryReservationSeatSelector {
             }
         }
         return Optional.empty();
+    }
+
+    /** Rooms listed as not taking reservations; empty Optional when the list could not be read. */
+    private Optional<Set<Integer>> closedRoomIds() {
+        Instant now = clock.instant();
+        ClosedRooms cached = closedRooms;
+        if (cached != null && cached.fetchedAt().plus(ROOM_LIST_TTL).isAfter(now)) {
+            return cached.roomIds();
+        }
+        Optional<Set<Integer>> roomIds;
+        try {
+            roomIds = Optional.of(seatConnector.fetchClosedRoomIds(null));  // the room list is public
+        } catch (RuntimeException exception) {
+            // No write this minute: without the list a closed room looks fully available.
+            log.warn("library room list unavailable: error={}", exception.getClass().getSimpleName());
+            roomIds = Optional.empty();
+        }
+        closedRooms = new ClosedRooms(now, roomIds);
+        return roomIds;
+    }
+
+    private record ClosedRooms(Instant fetchedAt, Optional<Set<Integer>> roomIds) {
     }
 
     public Optional<LibraryReservationSeatSelection> selectionForTargetSeat(long targetSeatId) {

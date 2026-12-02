@@ -83,13 +83,22 @@ class LibrarySeatRecommendationMcpToolTests {
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(OPAQUE_KEY, SESSION_ID)));
         when(recommendationService.recommend(any(), any(), any(), any(), any()))
                 .thenThrow(new LibraryAuthRequiredException());
-        when(authHelper.<LibrarySeatRecommendationResponse>buildAuthRequired(SESSION_ID, McpProviderType.LIBRARY))
+        when(authHelper.<LibrarySeatRecommendationResponse>buildLibraryReauthRequired(SESSION_ID))
                 .thenReturn(stub);
 
         McpPrivateToolResponse<LibrarySeatRecommendationResponse> response =
                 tool.recommendLibrarySeats(2, true, null, null, null, null, null, null, null, SESSION_ID);
 
         assertThat(response.status()).isEqualTo("AUTH_REQUIRED");
+    }
+
+    @Test
+    void rejectsMissingFloorBeforeAuthentication() {
+        assertThatThrownBy(() ->
+                tool.recommendLibrarySeats(null, null, null, null, null, null, null, null, null, SESSION_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+        verify(authHelper, never()).principalKey(any(), any());
     }
 
     @Test

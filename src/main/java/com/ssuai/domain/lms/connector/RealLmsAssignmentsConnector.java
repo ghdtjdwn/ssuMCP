@@ -30,15 +30,23 @@ class RealLmsAssignmentsConnector implements LmsAssignmentsConnector {
     private final LmsSsoProperties properties;
     private final ObjectMapper objectMapper;
     private final LmsSessionStore sessionStore;
+    private final LmsUpstreamLimiter limiter;
 
     @Autowired
     RealLmsAssignmentsConnector(
             LmsSsoProperties properties,
             ObjectMapper objectMapper,
-            LmsSessionStore sessionStore) {
+            LmsSessionStore sessionStore,
+            LmsUpstreamLimiter limiter) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.sessionStore = sessionStore;
+        this.limiter = limiter;
+    }
+
+    RealLmsAssignmentsConnector(
+            LmsSsoProperties properties, ObjectMapper objectMapper, LmsSessionStore sessionStore) {
+        this(properties, objectMapper, sessionStore, LmsUpstreamLimiter.unlimited());
     }
 
     /** Compatibility constructor used by isolated connector tests. */
@@ -145,7 +153,8 @@ class RealLmsAssignmentsConnector implements LmsAssignmentsConnector {
                 sessionStore,
                 latest,
                 properties.getTimeout(),
-                properties.getCanvasBaseUrl());
+                properties.getCanvasBaseUrl(),
+                limiter);
     }
 
     private LmsCookies latest(LmsCookies cookies) {

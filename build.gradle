@@ -66,6 +66,11 @@ dependencies {
     implementation 'net.logstash.logback:logstash-logback-encoder:9.0'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.jsoup:jsoup:1.24.1'
+    // Access-event location from local DB-IP Lite files (ADR 0107). Apache-2.0, no transitive deps.
+    implementation 'com.maxmind.db:maxmind-db:4.2.0'
+    // LMS material text extraction (read_lms_material). PDFBox only: Office/HWPX text is read
+    // with java.util.zip + StAX, so no POI/Tika (heavier, DOM-based, auto-detect parsers).
+    implementation 'org.apache.pdfbox:pdfbox:3.0.8'
     implementation 'io.jsonwebtoken:jjwt-api:0.13.0'
     runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'
     // GSON serializer (not jackson): jjwt's claim (de)serialization no longer depends on

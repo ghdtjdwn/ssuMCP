@@ -3,6 +3,11 @@ package com.ssuai.domain.library.reservation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -152,8 +157,58 @@ class RealLibraryReservationConnectorTests {
     }
 
     @Test
-    void dischargeThrowsSeatNotAvailableOnNotAvailableState() {
+    void dischargeCancelsTheReservationWhenTheSeatWasNeverCheckedIn() {
         server.expect(requestTo(DISCHARGE_URL))
+                .andRespond(withSuccess("""
+                        {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC&_method=delete"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Pyxis-Auth-Token", TOKEN))
+                .andRespond(withSuccess("""
+                        {"success": true, "code": "success.cancel", "message": "취소되었습니다."}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatNoException()
+                .isThrownBy(() -> connector.discharge(TOKEN, 1966693L));
+        server.verify();
+    }
+
+    @Test
+    void dischargeAndItsCancelFallbackShareOneWritePermit() {
+        // Production allows one write per user per second; a second permit for the fallback call is
+        // refused there (observed 2026-12-02), which the unlimited test limiter cannot show.
+        PyxisResilience resilience = spy(PyxisResilience.forTesting(new SimpleMeterRegistry()));
+        LibraryReservationProperties properties = new LibraryReservationProperties();
+        properties.setBaseUrl(BASE_URL);
+        RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
+        MockRestServiceServer upstream = MockRestServiceServer.bindTo(builder).build();
+        RealLibraryReservationConnector guarded = new RealLibraryReservationConnector(
+                properties, new ObjectMapper(), builder.build(), resilience);
+        upstream.expect(requestTo(DISCHARGE_URL))
+                .andRespond(withSuccess("""
+                        {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
+                        """, MediaType.APPLICATION_JSON));
+        upstream.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC&_method=delete"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("""
+                        {"success": true, "code": "success.cancel", "message": "취소되었습니다."}
+                        """, MediaType.APPLICATION_JSON));
+
+        guarded.discharge(TOKEN, 1966693L);
+
+        upstream.verify();
+        verify(resilience, times(1)).write(anyString(), any());
+    }
+
+    @Test
+    void dischargeThrowsSeatNotAvailableWhenTheReservationCannotBeCancelledEither() {
+        server.expect(requestTo(DISCHARGE_URL))
+                .andRespond(withSuccess("""
+                        {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC&_method=delete"))
+                .andExpect(method(HttpMethod.POST))
                 .andRespond(withSuccess("""
                         {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
                         """, MediaType.APPLICATION_JSON));

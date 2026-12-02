@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
@@ -27,12 +28,12 @@ public class LibraryAvailableSeatsService {
 
     private static final Logger log = LoggerFactory.getLogger(LibraryAvailableSeatsService.class);
 
-    static final List<Integer> ALL_ROOM_IDS = List.of(15, 53, 54, 57, 58, 59, 60);
+    static final List<Integer> ALL_ROOM_IDS = List.of(62, 53, 54, 57, 58, 59, 60);
 
     private static final Map<Integer, String> ROOM_NAMES;
     static {
         Map<Integer, String> m = new LinkedHashMap<>();
-        m.put(15, "1열람실(B1F)");
+        m.put(62, "스터디존(B1)");
         m.put(53, "숭실스퀘어ON(2F)");
         m.put(54, "오픈열람실(2F)");
         m.put(57, "마루열람실(6F)");
@@ -129,6 +130,30 @@ public class LibraryAvailableSeatsService {
         log.debug("fetching per-seat data: roomId={}", roomId);
         List<PyxisSeatInfo> seats = roomSeatCache.get(roomId, token);
         return toRoomDetailResponse(roomId, seats, page);
+    }
+
+    /** A seat located in the live per-seat list, with the room it was found in. */
+    public record LiveSeatLocation(int roomId, String roomName, PyxisSeatInfo seat) {
+    }
+
+    /**
+     * Finds a seat by its live external id. Looks in {@code hintRoomId} first (one cached room read in the
+     * common case) and only falls back to the other rooms when the id is not there.
+     */
+    public Optional<LiveSeatLocation> findSeat(long externalSeatId, String sessionKey, Integer hintRoomId) {
+        String token = resolveToken(sessionKey);
+        List<Integer> order = ALL_ROOM_IDS.stream()
+                .sorted((a, b) -> Boolean.compare(!a.equals(hintRoomId), !b.equals(hintRoomId)))
+                .toList();
+        for (int roomId : order) {
+            Optional<PyxisSeatInfo> seat = roomSeatCache.get(roomId, token).stream()
+                    .filter(candidate -> candidate.externalSeatId() == externalSeatId)
+                    .findFirst();
+            if (seat.isPresent()) {
+                return Optional.of(new LiveSeatLocation(roomId, ROOM_NAMES.get(roomId), seat.get()));
+            }
+        }
+        return Optional.empty();
     }
 
     private String resolveToken(String sessionKey) {

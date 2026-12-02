@@ -126,6 +126,7 @@ class McpAuthMcpToolsTests {
         assertThat(resp.message()).contains("mcp_session_id");
         assertThat(resp.message()).contains("https://login.url/saint");
         assertThat(resp.message()).contains("Do not substitute");
+        assertThat(resp.message()).contains("finish this login before opening another");
     }
 
     @Test
@@ -164,6 +165,7 @@ class McpAuthMcpToolsTests {
         McpAuthStartResponse resp = tools.startAuth("library", null);
 
         assertThat(resp.status()).isEqualTo("LOGIN_STARTED");
+        assertThat(resp.message()).doesNotContain("share the school SSO");
     }
 
     // --- logout_provider ---

@@ -16,6 +16,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -188,5 +193,36 @@ class LibrarySeatSampleSamplerTests {
 
     private static PyxisSeatInfo seat(int externalSeatId, String label, String status) {
         return new PyxisSeatInfo(externalSeatId, label, "general", status, 0, 0);
+    }
+
+    @Test
+    void unconfiguredCredentialsWarnOnlyOnceAcrossRuns() {
+        LibrarySeatRoomCatalogService roomCatalogService = mock(LibrarySeatRoomCatalogService.class);
+        LibraryRoomSeatCache roomSeatCache = mock(LibraryRoomSeatCache.class);
+        LibrarySamplerSessionManager sessionManager = mock(LibrarySamplerSessionManager.class);
+        LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
+                roomCatalogService, roomSeatCache, mock(LibrarySeatSampleRepository.class),
+                new LibrarySeatSampleProperties(), sessionManager,
+                Clock.fixed(Instant.parse("2026-06-12T10:15:30Z"), ZoneOffset.UTC));
+        when(sessionManager.hasCredentials()).thenReturn(false);
+        when(roomCatalogService.rooms()).thenReturn(List.of(room("2F", 2, 54, "open-reading-2f", true)));
+        when(roomSeatCache.get(eq(54), isNull())).thenThrow(new LibraryAuthRequiredException());
+        Logger logger = (Logger) LoggerFactory.getLogger(LibrarySeatSampleSampler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            sampler.sampleAt(Instant.parse("2026-06-12T10:15:00Z"));
+            sampler.sampleAt(Instant.parse("2026-06-12T10:20:00Z"));
+            sampler.sampleAt(Instant.parse("2026-06-12T10:25:00Z"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(warnCount(appender)).isEqualTo(1);
+    }
+
+    private static long warnCount(ListAppender<ILoggingEvent> appender) {
+        return appender.list.stream().filter(event -> event.getLevel() == Level.WARN).count();
     }
 }

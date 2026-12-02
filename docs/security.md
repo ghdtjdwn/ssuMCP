@@ -48,6 +48,7 @@ ssuMCP 사용자인 숭실대 학생과, 연동된 프로바이더를 통해 시
 |--------|------|------|------|------|
 | **공개(Public)** | 오늘 학식, 도서관 도서 목록, 좌석 집계 수치 | 캐시/DB 자유롭게 | 내용 로깅 가능 | 좌석 수는 비개인 데이터이지만, 현재 upstream이 도서관 연동 세션을 요구한다. |
 | **개인(Personal)** | ssuAI 계정 이메일, 표시 이름, ssuAI 사용자 ID | DB (평문) | 사용자 ID만 로깅, 이메일·이름 절대 안 됨 | 표준 PII 처리. |
+| **개인(Personal)** — 접속 기록 | 학번, 이름, 학과, 접속 시간·동작·대략적 위치 | DB `access_events` (평문, 365일) | 로그 줄에는 가명 ref만 | VM 밖으로 나가지 않는다(ADR 0107). |
 | **민감(Sensitive)** | 수업 시간표, 성적, 졸업요건, LMS 과제, LMS 제출물 | DB, 소유자만 접근 | **내용 절대 로깅 안 됨**, "N건 조회" 수치만 가능 | 의료 기록과 동일한 수준으로 취급. |
 | **시크릿(Secret)** | u-SAINT·LMS 비밀번호, 장기 세션 쿠키, API 키, 서명 키, 암호화 키 | 환경 변수, KMS, 또는 암호화된 DB 컬럼 | **절대 로깅 안 됨** | 유출 시 즉시 교체. |
 
@@ -82,6 +83,8 @@ ssuMCP 사용자인 숭실대 학생과, 연동된 프로바이더를 통해 시
 | 프로바이더별 LLM 키 — `SSUAI_GEMINI_API_KEY`, `SSUAI_GROQ_API_KEY`, ... (10개 프로바이더) | Secret | 라이브 (채팅). 각 선택적; 키 없으면 해당 프로바이더 건너뜀 |
 | `SSUAI_JWT_SECRET` | Secret | 라이브: HS256 32바이트 이상; 빈 기본값 = 재시작마다 임시 랜덤이라 prod 토큰도 재시작 시 만료 |
 | `SSUAI_CREDENTIAL_ENCRYPTION_KEY` | Secret | 라이브: 프로덕션에서 연동된 SAINT/LMS/도서관 세션 자료 보호 |
+| `SSUAI_USAGE_HMAC_KEY` 또는 `SSUAI_USAGE_HMAC_KEY_FILE` | Secret | 접속 기록의 가명 `u:` ref 키(ADR 0107). ssuAgent `USAGE_HMAC_KEY`와 같은 값. 없으면 로그 줄의 사용자 `anon` |
+| `SSUAI_ACCESS_GEOIP_CITY_DB`, `SSUAI_ACCESS_GEOIP_ASN_DB` | Config | 접속 위치용 DB-IP Lite 파일 경로(선택). 없으면 위치 `none` |
 
 ### 커밋 전 보안 장치
 
@@ -100,7 +103,8 @@ gitleaks가 CI(`.github/workflows/security.yml`)에서 모든 PR과 `main` 푸�
 - HTTP 메서드, 라우트, 상태 코드, 지연 시간.
 - `traceId` (크로스 시스템 상관관계용).
 - 커넥터 이름 + 결과: `cache hit | cache miss | connector ok | connector failed`.
-- 내부 사용자 ID (ssuAI 계정의 대리 ID) — 학번·이메일·이름은 **절대 안 됨**.
+- 내부 사용자 ID (ssuAI 계정의 대리 ID) — 학번·이메일·이름은 **절대 안 됨**. 로그에서 사람을 가리키는 값은 접속 기록의 가명 `u:` ref만 쓴다(아래).
+  학번·이름이 남는 곳은 DB의 접속 기록 테이블뿐이다.
 - 수량과 형태: "12건의 과제 조회"는 가능하지만, 과제 내용은 안 됨.
 - 예외 타입과 스택 트레이스 — 단, 아래 카테고리는 제거해야 함.
 
@@ -116,6 +120,96 @@ gitleaks가 CI(`.github/workflows/security.yml`)에서 모든 PR과 `main` 푸�
 - 인증된 학교 페이지의 전체 HTML 응답 (위의 모든 내용이 포함되어 있다).
 - **MCP 인증 세션**: `mcp_session_id`, `state` (일회용 로그인 토큰), `sToken`, `sIdno`, `loginId`, 프로바이더 `principalKey` (학번 또는 도서관 키). `McpAuthSessionId.fingerprint()` (SHA-256 앞 8자리 hex)만 로깅한다.
 - **MCP 인증 실패**: upstream 예외의 `.getMessage()`가 사용자 대상 HTML·JSON 에러 메시지에 포함되어서는 안 된다. 정적 안전 문자열을 사용한다.
+
+### 접속 기록 (ADR 0107)
+
+누가·언제·어디서·무엇을 했는지는 일반 로그가 아니라 접속 기록으로만 남긴다. 한 사건이 두 곳에 남는다.
+
+- **무엇을 모으는가**: 학번, 이름, 학과, 그리고 접속마다 시간, 동작(도구 이름 또는 API 경로 템플릿), 결과, 클라이언트 종류,
+  IP로 찾은 국가·도시·통신사와 잘린 주소(IPv4 /24, IPv6 /48).
+- **왜**: 서비스를 누가 언제 어디서 쓰는지 알고, 오용과 장애를 조사하기 위해서다.
+- **어디에, 얼마나**
+  - 이 서비스의 PostgreSQL `access_events`: 학번·이름·학과 포함, **1년(365일)**. 식별 기록은 VM 밖으로 나가지 않는다.
+  - 로그 줄 `ssuai.access` → Grafana Cloud(일본 지역) Loki: **가명 ref만**, 14일. 학번·이름·학과·원시 IP는 없다.
+  - 로그인하지 않은 REST 요청은 사건마다 저장하지 않고 날짜별 수(`access_anon_daily`)만 1년 둔다.
+- **어디에도 모으지 않는 것**: 원시 IP, 비밀번호, 토큰, 쿠키, `mcp_session_id` 값, 도구 인자와 결과, query string,
+  구체 경로의 ID, 요청·응답 본문, 대화 내용, 성적·학적 조회 결과, 과목·파일 이름, 다른 학생의 정보, 원본 User-Agent.
+
+**로그 줄**은 한 줄 JSON이고 `{"kind":"access","v":1,`로 시작한다. 필드는 순서까지 고정이다.
+
+| 필드 | 값 |
+|---|---|
+| `kind`, `v` | `access`, `1` |
+| `ts` | UTC ISO-8601(밀리초) |
+| `service` | `ssumcp` \| `ssuagent` |
+| `type` | `request` \| `tool` \| `login` \| `session` \| `logout` \| `chat` |
+| `channel` | `web` \| `mcp` |
+| `user` | `u:<16 hex>`(가명) \| `anon` |
+| `session` | `s:<16 hex>`(묶음용 가명) \| `none` |
+| `client` | `browser` \| `ssuagent` \| `claude` \| `chatgpt` \| `cursor` \| `other` \| `unknown` |
+| `provider` | `saint` \| `lms` \| `library` \| `none` |
+| `action` | 도구 이름, `METHOD /경로/{템플릿}`(일치 없음은 `UNMATCHED`), `login`, `create`·`connect`·`disconnect`, `logout`·`unlink`. 96자 이하 |
+| `outcome` | `ok` \| `refused` \| `error` |
+| `status` | HTTP 상태 또는 도구 envelope 상태(ADR 0104). `[A-Z0-9_]` 32자 이하 |
+| `duration_ms` | 0 이상 정수 |
+| `ip_prefix` | IPv4 `/24`, IPv6 `/48`, `none` |
+| `geo_country` | ISO 국가 코드 \| `none` |
+| `geo_city` | 도시 이름(영문, 64자 이하) \| `none` |
+| `geo_lat`, `geo_lon` | 도시 중심 좌표(소수 둘째 자리) \| `null` |
+| `net_org` | 통신사(ASN 조직명, 96자 이하) \| `none` |
+| `via` | `direct`(브라우저) \| `server`(브라우저 아닌 클라이언트) \| `proxy`(호스팅 플랫폼 경유) \| `internal`(사내 Docker 망) |
+| `ua` | 브라우저는 `<종류> <주버전> <OS>`. 그 밖은 알려진 클라이언트 이름(`python-httpx`, `node`, `curl`, `claude-user`, `openai-mcp` 등 닫힌 목록)과 1~3자리 주버전. 목록에 없으면 `other` |
+| `rid` | 요청 ID(UUID 또는 32자리 hex) \| `none` |
+
+**DB 행**(`access_events`)은 같은 값에 `student_id`, `name`, `major`를 더한다. 가명 열 이름은 `user_ref`다(`USER`는 SQL 예약어).
+원시 IP 열은 없다.
+
+- **신원**
+  - 웹 요청은 JWT의 학번이다. MCP 요청은 로그인 때 `mcp_sessions.student_id`에 적은 학번을 1분 캐시로 읽는다.
+  - `student_id`는 SmartID가 확인한 u-SAINT·LMS 로그인만 정한다. 도서관 로그인 ID(사용자가 입력)는 신원을 바꾸지 않는다.
+  - 로그인하지 않은 웹 요청의 `session`은 `ip_prefix`·UA 요약·날짜로 만든다. 전체 IP로 만들지 않는다.
+  - 이름과 학과는 DB 기록기가 로그인 프로필, `students`, 그 학번의 최근 기록 순으로 채운다.
+  - `user`는 ssuAgent 사용량 원장과 같은 가명이다(HMAC-SHA256, 공유 키 `SSUAI_USAGE_HMAC_KEY`·`_FILE` = ssuAgent `USAGE_HMAC_KEY`).
+    키가 없으면 줄의 `user`는 모두 `anon`이다.
+- **위치**
+  - IP는 요청 횟수 제한과 같은 `ClientIpResolver`(신뢰 proxy 수 기준)로 정한다. 위조한 `X-Forwarded-For` 앞부분은 믿지 않는다.
+  - 앱이 로컬 DB-IP Lite 파일(CC BY 4.0, 「IP Geolocation by DB-IP」)로 국가·도시·통신사를 찾고 원시 IP는 버린다.
+- **안전장치**: 모든 값은 닫힌 집합이거나 길이·문자가 제한된다. Jackson이 직렬화하므로 헤더로 줄이나 필드를 위조할 수 없다.
+  줄에 학번, 이름, 학과, 원시 IP가 없다는 것을 테스트로 고정한다.
+- **기록은 요청을 막지 않는다**: DB 기록은 크기 제한 큐와 batch insert이고, 넘치거나 실패하면 버리고
+  `access_events_dropped_total{reason}`으로 센다.
+
+운영자 조회(서버에서 `psql`):
+
+```sql
+-- 날짜별·월별 이용자
+SELECT * FROM access_daily_actives WHERE kst_day >= current_date - 30 ORDER BY kst_day DESC;
+SELECT * FROM access_monthly_actives ORDER BY kst_month DESC;
+-- 그 시간에 누가 접속했나
+SELECT ts AT TIME ZONE 'Asia/Seoul' AS kst, student_id, name, type, action, client, geo_city, net_org
+FROM access_events WHERE ts >= '2026-12-01 09:00+09' AND ts < '2026-12-01 10:00+09' ORDER BY ts;
+-- 한 사람이 한 일(학번 또는 Grafana에서 본 ref)
+SELECT ts AT TIME ZONE 'Asia/Seoul' AS kst, type, action, outcome, client, geo_city
+FROM access_events WHERE user_ref = 'u:0123456789abcdef' ORDER BY ts DESC LIMIT 200;
+-- 사람 목록
+SELECT * FROM access_people ORDER BY last_seen DESC;
+```
+
+ssuAgent의 `agent_access_events`와 함께 볼 때는 같은 이름의 열을 골라 `UNION ALL` 한다.
+
+**한 사람의 삭제 요청**(처리방침의 삭제 요구). 서버에서 `psql`로 실행한다. 그 학번의 접속 기록만 지우고 다른 테이블은 건드리지 않는다.
+
+```sql
+BEGIN;
+SELECT count(*) FROM access_events WHERE student_id = '<학번>';   -- 지울 행 수 확인
+DELETE FROM access_events WHERE student_id = '<학번>';
+COMMIT;
+```
+
+- 같은 날 ssuAgent 컨테이너에서 `python -m ssu_agent.usage forget <학번> --apply`로 채팅 쪽 기록도 지운다(`--apply` 없이 실행하면 개수만 센다).
+- Grafana Cloud(Loki)의 가명 줄은 지울 수 없지만 14일 뒤 자동으로 사라진다. 그 줄에는 학번·이름·학과·원시 IP가 없다.
+- 익명 일별 집계(`access_anon_daily`)에는 개인 항목이 없다.
+- 그 사람의 MCP 세션이 아직 살아 있으면, 세션이 끝날 때까지 새 기록이 생길 수 있다. 로그아웃하거나 세션이 만료되면 멈춘다.
 
 ### 실용적인 구현 방법
 
@@ -137,6 +231,30 @@ gitleaks가 CI(`.github/workflows/security.yml`)에서 모든 PR과 `main` 푸�
 - 쿠키와 세션 토큰도 같은 키로 저장 시 암호화한다. 도서관 `Pyxis-Auth-Token`은 `LibrarySessionStore`에서 AES-GCM으로 암호화해 보관하며, 현재 `application.yml`의 도서관 세션 TTL은 7일이다.
 - 도서관 웹 로그인 키는 서블릿 세션 id가 아니라 서버가 로그인 시 발급한 `ssuai_library_session` HttpOnly 쿠키다. 쿠키 `maxAge`는 `LibrarySessionStore` TTL과 맞춘다(ADR 0096).
 - 저장된 자격증명은 소유 ssuAI 사용자에게 범위가 한정된다. 암호화 키는 환경별로 동일할 수 있지만, **레코드별 IV**는 반드시 유일해야 한다.
+
+### LMS Canvas 웹 세션 (ADR 0106)
+
+- **보관하는 것:** LMS 로그인 때 학생의 **Canvas 웹 세션**(`_normandy_session` 등)을 함께 받아 LMS 세션 jar에
+  AES-GCM으로 저장한다. 학생이 브라우저에서 Canvas에 로그인한 것과 같은 권한이다.
+- **왜:** 학교가 과제·공지·강의계획서에 대해 이보다 좁은 자격 증명을 주지 않는다.
+- **어디에 쓰는가:** 과제·공지·강의계획서 도구의 Canvas REST GET(`/api/v1/`, `LmsHttpSession.getCanvasJson`)이다.
+  - 쿠키 범위 규칙상 Canvas 호스트로 가는 다른 요청에도 함께 실린다: LearningX API GET, Canvas origin의
+    다운로드·HEAD, 신뢰 origin 안의 redirect hop.
+  - 이 서버가 보내는 LMS 요청은 GET·HEAD뿐이다. 쓰기 요청은 로그인 때의 `/login/canvas` POST 하나다.
+- **얼마나 사는가:**
+  - 로그인 때 jar에 Canvas 세션 기한(LearningX 토큰의 `exp`, 약 2시간)을 기록한다.
+  - Canvas 세션 쿠키는 나중에 Canvas가 다시 줘도 이 기한을 넘지 못한다. 그래서 기한 뒤에는 어떤 요청에도
+    실리지 않는다.
+  - 확립되지 않은 로그인의 Canvas 쿠키는 저장하지 않는다.
+  - 로그아웃·연결 해제 때 jar와 함께 지운다.
+  - Canvas 서버 쪽 세션은 Canvas가 만료시킨다.
+- **Canvas 로그인용 비밀번호:** 로그인 중 학교의 from_cc 페이지가 브라우저에 넘기는 Canvas 로그인용
+  비밀번호(RSA로 암호화되어 실림)를 서버가 페이지 대신 한 번 복호화해 `/login/canvas`에 보낸다.
+  - 학생의 SmartID 비밀번호가 아니다.
+  - 바이트 배열로만 다루고 사용 뒤 지운다.
+  - 로그·예외·저장소 어디에도 남기지 않는다.
+  - 검증을 통과한 Canvas origin의 `/login/canvas`에만 보낸다.
+- **끄기:** `SSUAI_LMS_CANVAS_SESSION_ENABLED=false`면 이 단계를 하지 않는다. 기존 LearningX 로그인만 한다.
 
 ### 도서관 좌석 샘플러 service session
 
@@ -212,7 +330,7 @@ action 도구는 공유 `action_audit` 테이블로 감사한다(출시 완료).
   오버라이드는 `application-prod.yml`에 있다 (`ssuai.auth.refresh-cookie.same-site: None`). 전체 크로스 사이트 쿠키 인증 설계는 ADR 0014 Addendum과 ADR 0095를 참조.
 - **ssuAI 측 비밀번호 없음.** ssuAI는 사용자가 선택한 비밀번호를 저장하지 않는다. u-SAINT SmartID가 자체 로그인 페이지에서 사용자의 학교 비밀번호를 처리한다. 우리는 SSO 콜백을 통해 일회용 `sToken`·`sIdno` 쿼리 파라미터만 받아, `SaintSsoService.authenticate` 내부에서 신원으로 교환하고 즉시 폐기한다. 롤링할 `BCryptPasswordEncoder`는 없다.
 - **SSO 콜백 code exchange** — u-SAINT 콜백은 refresh 쿠키를 직접 발급하지 않는다. Redis 1회용 code를 발급하고 프론트가 same-origin `POST /api/auth/exchange`로 교환하면, 그 순수 200 응답에서 access JWT와 refresh 쿠키를 받는다(ADR 0095).
-- **요청 횟수 제한** — `POST /api/library/login` 10/min, `POST /api/chat` 30/min,
+- **요청 횟수 제한** — `POST /api/library/login` 10/min, `POST /api/chat` 30/min(로그인 사용자 전용, 비로그인 요청은 401),
   `/mcp` 120/min을 신뢰한 proxy hop에서 해석한 client IP별로 제한한다. 카운터는 Redis에 두어 인스턴스가
   늘어도 공유되고, MCP in-flight 요청은 인스턴스별 per-IP 4/global 64로 추가 제한한다(초과 시 429+Retry-After).
 - **Refresh rotation** — refresh JWT는 각 `/api/auth/refresh` 호출 시 새 토큰으로 교체된다. 다만 예전 refresh 토큰도 자체 만료 전까지 재사용 가능하다. cross-site 쿠키 교체가 안정적으로 반영되지 않는 상황에서 reuse-denylist가 정상 사용자를 401로 잠그는 장애를 만들었기 때문이다.
@@ -362,7 +480,7 @@ ssuAI는 숭실대 자체 시스템을 크롤링한다. 정중하게 처리한�
 | **CSRF Origin/Referer 가드** | `CsrfOriginGuardFilter`가 `/api/*` 상태변경(POST/PUT/PATCH/DELETE)에서 Origin(없으면 Referer) origin이 `ssuai.frontend.origin` allowlist와 불일치하면 403. **Origin·Referer 둘 다 없으면 허용**(비브라우저 호출 = CSRF 불가). `/api/mcp/auth/**`(SSO 콜백)·`/mcp`(Bearer)·actuator는 제외. SameSite는 **None을 유지**한다 — prod 프론트(vercel.app)↔백엔드(duckdns.org)가 cross-site라 refresh 쿠키가 cross-site로 흘러야 하고, Lax로 바꾸면 auth refresh가 깨진다(외부 리뷰의 "Lax 전환" 처방은 오진으로 거부). | [ADR 0057](adr/0057-csrf-origin-referer-guard.md) |
 | **prod 설정 fail-fast** | `ProdConfigValidator`가 DB·JWT·암호화 키·OAuth·LLM 키뿐 아니라 모든 connector mode를 검증한다. blank/mock은 명시적 비상 데모 override가 없으면 startup 실패한다. | [ADR 0058](adr/0058-prod-config-fail-fast.md), [ADR 0100](adr/0100-production-security-boundaries.md) |
 | **예약 audit SoT + crash reconciliation** | 예약 worker가 intent와 audit을 함께 끝내고, MCP cancel/swap claim·종료는 독립 transaction으로 내구화한다. 프로세스 중단이나 write 응답 유실로 남은 `EXECUTING`은 오류와 권위 있는 no-record를 구분한 current-charge 관찰 뒤 성공·안전한 재실행·원좌석 보상·부분 실패 중 하나로 수렴한다. | [ADR 0059](adr/0059-reservation-audit-single-source-of-truth.md), [ADR 0099](adr/0099-crash-reconciled-library-actions.md) |
-| **`/api/chat` read-only / HITL 경계** | `LlmChatService`의 챗 LLM에서 쓰기/confirm 도구 9종 + auth 4종(총 13종)을 도구 discovery에서 제외 + `executeToolCall`에서 방어적 거부(defense-in-depth). 챗 엔드포인트엔 HITL 확인 단계가 없으므로 write 실행은 ssuAgent HITL(`/agent` graph interrupt → confirm) 경로에만 속하게 고정. 챗 LLM이 prepare+confirm을 한 배치로 emit해 사람 확인 없이 예약/export하는 우회 제거. | [ADR 0060](adr/0060-chat-read-only-hitl-boundary.md) |
+| **`/api/chat` read-only / HITL 경계** | `LlmChatService`의 챗 LLM에서 쓰기/confirm 도구 9종 + auth 4종 + LMS 본문 6종(`read_lms_material` + ADR 0105 과제·공지·강의계획서 5종, 총 19종)을 도구 discovery에서 제외 + `executeToolCall`에서 방어적 거부(defense-in-depth). 챗 엔드포인트엔 HITL 확인 단계가 없으므로 write 실행은 ssuAgent HITL(`/agent` graph interrupt → confirm) 경로에만 속하게 고정. 챗 LLM이 prepare+confirm을 한 배치로 emit해 사람 확인 없이 예약/export하는 우회 제거. | [ADR 0060](adr/0060-chat-read-only-hitl-boundary.md) |
 | **공유 rate limit + 입력 길이·동시성 상한** | REST 위험 경로와 익명 `/mcp` POST·GET SSE를 신뢰 proxy hop 기반 IP로 제한한다. window 예산은 Redis 공유, Redis 장애 시 인스턴스 로컬 fallback이며 async stream 완료까지 MCP servlet/connection 점유를 인스턴스 로컬 per-IP/global cap으로 제한한다. | [ADR 0061](adr/0061-per-ip-rate-limit-input-caps.md), [ADR 0080](adr/0080-multipod-shared-ratelimit-dualcap.md), [ADR 0100](adr/0100-production-security-boundaries.md) |
 | **공급망 재현성 (+ k3s 시절 pod-security)** | GitHub Actions를 40자 commit SHA로 핀(태그 재지정 공격 무력화), Gradle wrapper jar sha256 검증, Docker base image `@sha256:` digest 핀 — 현재도 유효. k3s 시절(~2026-10-15)에는 pod에 `seccompProfile:RuntimeDefault` + `automountServiceAccountToken:false` + 권한상승 차단/capabilities drop, read-only rootfs(`/tmp` emptyDir + JVM/JNA tmpdir 고정)를 적용했고 NetworkPolicy는 미적용이었다(`docs/security-followups.md` R1). 현재 Compose에서는 DB·Redis·Kafka를 호스트 포트 없는 internal 네트워크에 두고 Actuator 포트를 프록시하지 않는다(ADR 0101). | [ADR 0062](adr/0062-supply-chain-k8s-pod-security.md), [ADR 0066](adr/0066-readonly-rootfs.md) |
 

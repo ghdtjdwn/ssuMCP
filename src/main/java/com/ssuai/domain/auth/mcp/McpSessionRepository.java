@@ -1,6 +1,7 @@
 package com.ssuai.domain.auth.mcp;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -8,6 +9,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.LockModeType;
 
@@ -34,4 +36,17 @@ public interface McpSessionRepository extends JpaRepository<McpSessionEntity, St
     );
 
     int deleteByExpiresAtBefore(Instant now);
+
+    /** Student id confirmed by the login that linked the session (ADR 0107); touches no other column. */
+    @Modifying
+    @Transactional
+    @Query("update McpSessionEntity e set e.studentId = :studentId where e.sessionId = :sessionId")
+    int updateStudentId(@Param("sessionId") String sessionId, @Param("studentId") String studentId);
+
+    @Query("select e.studentId from McpSessionEntity e where e.sessionId = :sessionId and e.expiresAt > :now")
+    List<String> findStudentIdBySessionId(@Param("sessionId") String sessionId, @Param("now") Instant now);
+
+    @Query("select e.studentId from McpSessionEntity e where e.transportSessionId = :transportId"
+            + " and e.expiresAt > :now order by e.createdAt desc")
+    List<String> findStudentIdByTransportId(@Param("transportId") String transportId, @Param("now") Instant now);
 }

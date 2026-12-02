@@ -9,13 +9,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -110,6 +113,7 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(errorCode.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 
@@ -122,6 +126,7 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(errorCode.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 
@@ -132,6 +137,7 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(errorCode.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 
@@ -155,6 +161,17 @@ public class GlobalExceptionHandler {
         return error(ErrorCode.CONNECTOR_UNAVAILABLE);
     }
 
+    @ExceptionHandler(ConnectorAccessBlockedException.class)
+    public ResponseEntity<ApiResponse<ErrorResponse>> handleConnectorAccessBlockedException(
+            ConnectorAccessBlockedException exception
+    ) {
+        // Expected while the source keeps refusing this server, so no stack trace.
+        log.warn("Connector exception: code={} type={}",
+                ErrorCode.SOURCE_ACCESS_BLOCKED.name(), exception.getClass().getSimpleName());
+
+        return error(ErrorCode.SOURCE_ACCESS_BLOCKED);
+    }
+
     @ExceptionHandler(ConnectorRateLimitedException.class)
     public ResponseEntity<ApiResponse<ErrorResponse>> handleConnectorRateLimitedException(
             ConnectorRateLimitedException exception
@@ -165,7 +182,8 @@ public class GlobalExceptionHandler {
         ErrorResponse errorResponse = new ErrorResponse(
                 ErrorCode.UPSTREAM_RATE_LIMITED.name(),
                 ErrorCode.UPSTREAM_RATE_LIMITED.getDefaultMessage());
-        ResponseEntity.BodyBuilder response = ResponseEntity.status(ErrorCode.UPSTREAM_RATE_LIMITED.getStatus());
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(ErrorCode.UPSTREAM_RATE_LIMITED.getStatus())
+                .contentType(MediaType.APPLICATION_JSON);
         if (exception.getRetryAfter() != null) {
             response.header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds(exception.getRetryAfter())));
         }
@@ -189,6 +207,7 @@ public class GlobalExceptionHandler {
         ErrorResponse errorResponse = new ErrorResponse(ErrorCode.CIRCUIT_OPEN.name(), message);
         return ResponseEntity
                 .status(ErrorCode.CIRCUIT_OPEN.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 
@@ -249,6 +268,22 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
     }
 
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<Void> handleNotAcceptable(HttpMediaTypeNotAcceptableException exception) {
+        // The client said it cannot take JSON, so no error envelope is written.
+        log.debug("not acceptable: {}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).build();
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public ResponseEntity<Void> handleAsyncRequestNotUsable(AsyncRequestNotUsableException exception) {
+        // The client disconnected from a streaming (SSE) response. The response is
+        // unusable and its Content-Type is text/event-stream, so writing the JSON error
+        // envelope would only fail with HttpMessageNotWritableException.
+        log.debug("client disconnected from streaming response: {}", exception.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<ErrorResponse>> handleException(Exception exception) {
         log.error("Unhandled exception occurred: exceptionType={}", exception.getClass().getName(), exception);
@@ -258,6 +293,7 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(errorCode.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 
@@ -266,6 +302,7 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(errorCode.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 
@@ -275,6 +312,7 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
                 .status(errorCode.getStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(errorResponse));
     }
 

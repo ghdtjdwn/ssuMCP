@@ -3,18 +3,16 @@ package com.ssuai.domain.meal.service;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -24,9 +22,16 @@ import com.ssuai.domain.meal.dto.MealRestaurant;
 import com.ssuai.global.exception.ConnectorException;
 
 /**
- * 주 1회(월요일 06:00 KST) + 애플리케이션 시작 시 학식 데이터를 학교 페이지에서 긁어와
+ * 매일 06:00 KST와 애플리케이션 시작 시 이번 주와 다음 주 학식 데이터를 학교 페이지에서 긁어와
  * (date, restaurant) 쌍을 키로 보관한다. 캐시 미스는 service 계층에서 connector 직접 호출로
  * 처리하므로, 이 캐시가 비어 있어도 챗봇/REST API는 정상 동작한다.
+ *
+ * <p>학교 페이지는 요청마다 약 2초가 걸리고 동시에 초당 4건 정도만 처리한다. 그래서 캐시에 없는 한 주
+ * (식당 6곳 × 7일 = 42건)는 약 14초가 걸린다. "다음 주 식단"이 자주 묻는 질문이라 다음 주도 미리 채운다.
+ * 매일 다시 채우는 이유는 주중에 올라오는 다음 주 메뉴와 바뀐 메뉴를 하루 안에 반영하기 위해서다.
+ *
+ * <p>채우기는 전용 스레드 하나에서 한 건씩 한다(84건 × 약 2초 ≈ 3분). 사용자 조회가 쓰는 fan-out pool을
+ * 비워 두고, 학교 페이지에도 동시 요청을 보내지 않기 위해서다.
  */
 @Component
 public class WeeklyMealCache {
@@ -36,29 +41,36 @@ public class WeeklyMealCache {
     private static final int DAYS_PER_WEEK = 7;
 
     private final MealConnector mealConnector;
-    private final Executor mealFanOutExecutor;
     private final ConcurrentMap<CacheKey, MealResponse> entries = new ConcurrentHashMap<>();
+    private final ExecutorService refresher = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().name("meal-cache-refresh").daemon().factory());
 
-    public WeeklyMealCache(
-            MealConnector mealConnector,
-            @Qualifier("mealFanOutExecutor") Executor mealFanOutExecutor
-    ) {
+    public WeeklyMealCache(MealConnector mealConnector) {
         this.mealConnector = mealConnector;
-        this.mealFanOutExecutor = mealFanOutExecutor;
     }
 
     @PostConstruct
     void warmCacheOnStartup() {
-        LocalDate today = LocalDate.now(SEOUL_ZONE);
-        log.info("meal cache warm-up starting: weekOf={}", mondayOf(today));
-        refreshWeek(today);
+        refresher.execute(this::refreshCurrentAndNextWeek);  // does not hold up startup
     }
 
-    @Scheduled(cron = "0 0 6 ? * MON", zone = "Asia/Seoul")
-    public void refreshWeekly() {
-        LocalDate today = LocalDate.now(SEOUL_ZONE);
-        log.info("meal cache scheduled refresh: weekOf={}", mondayOf(today));
-        refreshWeek(today);
+    @Scheduled(cron = "0 0 6 * * *", zone = "Asia/Seoul")
+    public void refreshDaily() {
+        refresher.execute(this::refreshCurrentAndNextWeek);  // does not hold the scheduler thread
+    }
+
+    @PreDestroy
+    void stop() {
+        refresher.shutdownNow();
+    }
+
+    void refreshCurrentAndNextWeek() {
+        LocalDate monday = mondayOf(LocalDate.now(SEOUL_ZONE));
+        log.info("meal cache refresh starting: weeksOf={},{}", monday, monday.plusWeeks(1));
+        refreshWeek(monday);
+        refreshWeek(monday.plusWeeks(1));
+        // Keep last week for "지난주" questions; drop anything older.
+        entries.keySet().removeIf(key -> key.date().isBefore(monday.minusWeeks(1)));
     }
 
     public Optional<MealResponse> find(LocalDate date, MealRestaurant restaurant) {
@@ -75,19 +87,15 @@ public class WeeklyMealCache {
 
     private void refreshWeek(LocalDate anyDateInWeek) {
         LocalDate monday = mondayOf(anyDateInWeek);
-        List<CompletableFuture<Void>> tasks = Arrays.stream(MealRestaurant.values())
-                .flatMap(restaurant -> java.util.stream.IntStream.range(0, DAYS_PER_WEEK)
-                        .mapToObj(offset -> CompletableFuture.runAsync(
-                                () -> refreshOne(monday.plusDays(offset), restaurant),
-                                mealFanOutExecutor)))
-                .toList();
-        try {
-            CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).join();
-            log.info("meal cache refresh completed: weekOf={} entries={}", monday, entries.size());
-        } catch (RuntimeException exception) {
-            log.warn("meal cache refresh partially failed: weekOf={} error={}",
-                    monday, exception.getClass().getSimpleName());
+        for (MealRestaurant restaurant : MealRestaurant.values()) {
+            for (int offset = 0; offset < DAYS_PER_WEEK; offset++) {
+                if (Thread.currentThread().isInterrupted()) {
+                    return;  // shutting down
+                }
+                refreshOne(monday.plusDays(offset), restaurant);
+            }
         }
+        log.info("meal cache refresh completed: weekOf={} entries={}", monday, entries.size());
     }
 
     private void refreshOne(LocalDate date, MealRestaurant restaurant) {

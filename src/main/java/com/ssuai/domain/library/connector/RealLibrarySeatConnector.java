@@ -5,8 +5,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -66,7 +68,8 @@ public class RealLibrarySeatConnector implements LibrarySeatConnector {
         map.put(58, numericCodes(1, 62));   // 대학원열람실(6F)
         map.put(59, List.of("R1","R2","R3","R4","R5","R6"));  // 리클라이너(5F)
         map.put(60, numericCodes(1, 98));   // 숭실멀티라운지(5F)
-        map.put(15, numericCodes(1, 172));  // 1열람실(B1F)
+        // 62 스터디존(B1) replaced 15 (1열람실) on 2026-12-03; its seat codes are not captured yet, so the
+        // floor summary lists no codes for it (per-room availability reads the live list instead).
         ROOM_SEAT_CODES = Collections.unmodifiableMap(map);
     }
 
@@ -105,6 +108,41 @@ public class RealLibrarySeatConnector implements LibrarySeatConnector {
     public List<PyxisSeatInfo> fetchRoomSeats(int roomId, String token) {
         String body = callRoomSeatsUpstream(roomId, token);
         return parseRoomSeatsBody(body);
+    }
+
+    @Override
+    public Set<Integer> fetchClosedRoomIds(String token) {
+        JsonNode list = roomList(callUpstream(token));
+        Set<Integer> closed = new LinkedHashSet<>();
+        for (JsonNode room : list) {
+            if (room.path("isChargeable").isBoolean() && !room.path("isChargeable").asBoolean()) {
+                closed.add(room.path("id").asInt(-1));
+            }
+        }
+        return Set.copyOf(closed);
+    }
+
+    private JsonNode roomList(String body) {
+        if (body == null || body.isBlank()) {
+            throw new ConnectorParseException();
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(body);
+        } catch (Exception exception) {
+            throw new ConnectorParseException(exception);
+        }
+        if (!root.path("success").asBoolean(false)) {
+            if (NEED_LOGIN_CODE.equals(root.path("code").asText(""))) {
+                throw new LibraryAuthRequiredException();
+            }
+            throw new ConnectorParseException();
+        }
+        JsonNode list = root.path("data").path("list");
+        if (!list.isArray()) {
+            throw new ConnectorParseException();
+        }
+        return list;
     }
 
     private String callUpstream(String token) {

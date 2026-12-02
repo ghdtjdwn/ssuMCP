@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.mcp.tool.AcademicPolicyMcpTools;
 import com.ssuai.domain.mcp.tool.CampusMcpTools;
 import com.ssuai.domain.mcp.tool.ConfirmActionMcpTool;
@@ -39,13 +40,18 @@ import com.ssuai.domain.mcp.tool.LmsAssignmentsMcpTool;
 import com.ssuai.domain.mcp.tool.LmsDashboardMcpTool;
 import com.ssuai.domain.mcp.tool.LmsMaterialsMcpTool;
 import com.ssuai.domain.mcp.tool.LmsMaterialExportMcpTool;
+import com.ssuai.domain.mcp.tool.LmsCourseworkMcpTools;
+import com.ssuai.domain.mcp.tool.LmsMaterialReadMcpTool;
 import com.ssuai.domain.mcp.tool.MealMcpTools;
 import com.ssuai.domain.mcp.tool.McpAuthMcpTools;
 import com.ssuai.domain.mcp.tool.NoticeMcpTools;
 import com.ssuai.domain.mcp.tool.SaintExtendedMcpTools;
 import com.ssuai.domain.mcp.tool.SaintGradesMcpTool;
 import com.ssuai.domain.mcp.tool.SaintScheduleMcpTool;
+import com.ssuai.global.access.AccessLog;
+import com.ssuai.global.kafka.ToolCallEvent;
 import com.ssuai.global.kafka.ToolCallEventProducer;
+import com.ssuai.global.observability.ToolCallAuditLog;
 
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
@@ -111,6 +117,8 @@ class McpServerConfig {
             LmsDashboardMcpTool lmsDashboardMcpTool,
             LmsMaterialsMcpTool lmsMaterialsMcpTool,
             LmsMaterialExportMcpTool lmsMaterialExportMcpTool,
+            LmsMaterialReadMcpTool lmsMaterialReadMcpTool,
+            LmsCourseworkMcpTools lmsCourseworkMcpTools,
             NoticeMcpTools noticeMcpTools,
             AcademicPolicyMcpTools academicPolicyMcpTools
     ) {
@@ -140,6 +148,8 @@ class McpServerConfig {
                         lmsDashboardMcpTool,
                         lmsMaterialsMcpTool,
                         lmsMaterialExportMcpTool,
+                        lmsMaterialReadMcpTool,
+                        lmsCourseworkMcpTools,
                         noticeMcpTools,
                         academicPolicyMcpTools};
             // The PlayMCP client has a bounded tool limit. This profile keeps the
@@ -193,11 +203,13 @@ class McpServerConfig {
     @Bean
     List<McpServerFeatures.SyncToolSpecification> ssuaiMcpToolSpecifications(
             @Qualifier("ssuaiMcpTools") ToolCallbackProvider ssuaiMcpTools,
-            ObjectProvider<ToolCallEventProducer> producerProvider) {
+            ObjectProvider<ToolCallEventProducer> producerProvider,
+            McpToolCallMetrics metrics,
+            AccessLog accessLog) {
         ToolCallEventProducer producer = producerProvider.getIfAvailable();
         return Arrays.stream(ssuaiMcpTools.getToolCallbacks())
                 .map(McpToolUtils::toSyncToolSpecification)
-                .map(tool -> withAnnotations(tool, producer))
+                .map(tool -> withAnnotations(tool, producer, metrics, accessLog))
                 .toList();
     }
 
@@ -215,7 +227,9 @@ class McpServerConfig {
 
     private static McpServerFeatures.SyncToolSpecification withAnnotations(
             McpServerFeatures.SyncToolSpecification original,
-            ToolCallEventProducer producer) {
+            ToolCallEventProducer producer,
+            McpToolCallMetrics metrics,
+            AccessLog accessLog) {
 
         String name = original.tool().name();
         boolean readOnly = !WRITE_TOOLS.contains(name);
@@ -238,7 +252,7 @@ class McpServerConfig {
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(annotatedTool)
-                .callHandler(producer == null ? original.callHandler() : wrapCallHandler(original, producer))
+                .callHandler(wrapCallHandler(original, producer, metrics, accessLog))
                 .build();
     }
 
@@ -254,9 +268,32 @@ class McpServerConfig {
         return toolName.replace('_', ' ');
     }
 
+    /**
+     * Times every tool call into {@code mcp.tool.calls} and leaves exactly one audit record per call:
+     * through Kafka when the producer exists ({@code ssuai.kafka.enabled=true}; the consumer writes
+     * the {@code mcp.toolcall.audit} line), otherwise by writing that line here. Also writes the
+     * call's access event (ADR 0107), plus a {@code logout} event for the logout tools.
+     */
+    private static final Set<String> LOGOUT_TOOLS = Set.of("logout_provider", "logout_all");
+
+    // Only a known provider name leaves this method; anything else the client sent is dropped.
+    private static String logoutProvider(McpSchema.CallToolRequest request) {
+        Object provider = request == null || request.arguments() == null ? null : request.arguments().get("provider");
+        if (provider instanceof String name) {
+            for (McpProviderType type : McpProviderType.values()) {
+                if (type.name().equalsIgnoreCase(name.strip())) {
+                    return type.name();
+                }
+            }
+        }
+        return null;
+    }
+
     static BiFunction<McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult> wrapCallHandler(
             McpServerFeatures.SyncToolSpecification original,
-            ToolCallEventProducer producer) {
+            ToolCallEventProducer producer,
+            McpToolCallMetrics metrics,
+            AccessLog accessLog) {
 
         var delegate = original.callHandler();
         String toolName = original.tool().name();
@@ -264,8 +301,9 @@ class McpServerConfig {
             long start = System.nanoTime();
             String requestId = MDC.get("requestId");
             String outcome = "ok";
+            McpSchema.CallToolResult result = null;
             try {
-                McpSchema.CallToolResult result = delegate.apply(exchange, request);
+                result = delegate.apply(exchange, request);
                 if (result != null && Boolean.TRUE.equals(result.isError())) {
                     outcome = "tool_error";
                 }
@@ -274,8 +312,27 @@ class McpServerConfig {
                 outcome = "exception";
                 throw ex;
             } finally {
+                long elapsedNanos = System.nanoTime() - start;
+                long durationMs = elapsedNanos / 1_000_000L;
                 try {
-                    producer.tryEmit(toolName, requestId, (System.nanoTime() - start) / 1_000_000L, outcome);
+                    McpToolCallMetrics.Result classified = metrics.record(toolName, exchange, result, elapsedNanos);
+                    if (accessLog != null) {
+                        accessLog.tool(toolName, classified.client(), classified.outcome(), classified.status(),
+                                durationMs);
+                        if (LOGOUT_TOOLS.contains(toolName)) {
+                            accessLog.logout("logout_all".equals(toolName) ? "logout" : "unlink",
+                                    logoutProvider(request), AccessLog.Channel.MCP, classified.status());
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    if (producer != null) {
+                        producer.tryEmit(toolName, requestId, durationMs, outcome);
+                    } else {
+                        ToolCallAuditLog.write(new ToolCallEvent(toolName, requestId, durationMs, outcome,
+                                System.currentTimeMillis(), ToolCallEvent.SCHEMA_VERSION));
+                    }
                 } catch (Throwable ignored) {
                 }
             }

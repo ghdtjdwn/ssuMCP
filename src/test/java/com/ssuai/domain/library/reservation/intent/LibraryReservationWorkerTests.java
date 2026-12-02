@@ -3,24 +3,29 @@ package com.ssuai.domain.library.reservation.intent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.atMost;
 import static org.mockito.Mockito.doAnswer;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.ssuai.domain.library.auth.LibrarySessionStore;
@@ -34,6 +39,7 @@ import com.ssuai.domain.library.redis.LibraryRedisProperties;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryReservationRequest;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
+import com.ssuai.global.exception.LibrarySeatNotAvailableException;
 
 class LibraryReservationWorkerTests {
 
@@ -73,22 +79,24 @@ class LibraryReservationWorkerTests {
     }
 
     @Test
-    void sameSeatGroupCallsReserveOnceAndFailsOtherIntentsRace() {
+    void sameSeatGroupCallsReserveOnceAndKeepsOtherWaitsWaiting() {
         LibraryReservationIntent first = claimedIntent(1L, "session-1");
         LibraryReservationIntent second = claimedIntent(2L, "session-2");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(first, second));
         when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
         when(sessionStore.token("session-2")).thenReturn(Optional.of(TOKEN));
-        when(seatSelector.findAvailableSeat(first)).thenReturn(Optional.of(selection(SEAT_ID)));
-        when(seatSelector.findAvailableSeat(second)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(first), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(second), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
                 .thenReturn(new LibraryReservationResult(100L, "room", "74", "09:00", "13:00"));
 
         worker.poll();
 
         verify(connector).reserve(eq(TOKEN), eq(new LibraryReservationRequest(SEAT_ID)));
-        verify(transactions).failRace(2L, SEAT_ID,
-                "Another local wait intent already attempted this seat in the same worker tick.");
+        verify(transactions).returnToWaiting(2L,
+                "Another local wait intent already attempted this seat in the same worker tick."
+                        + " Waiting for another seat.");
+        verify(transactions, never()).failRace(eq(2L), any(), any());
         verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
         verify(seatEventPublisher).reserve(null, SEAT_ID);
     }
@@ -158,6 +166,85 @@ class LibraryReservationWorkerTests {
     }
 
     @Test
+    void reservationRefusedOutsideReservableHoursIsNotReportedAsTaken() {
+        McpAuthService authService = mock(McpAuthService.class);
+        LibraryReservationWorker securedWorker = new LibraryReservationWorker(
+                transactions, seatSelector, sessionStore, connector, seatEventPublisher,
+                LibraryDistributedLockClient.noop(),
+                new LibraryRedisMetrics(new SimpleMeterRegistry()),
+                new LibraryRedisProperties(),
+                authService);
+        LibraryReservationIntent intent = LibraryReservationIntent.immediateReservationForMcp(
+                "owner-session", "credential-generation", SEAT_ID, 77L,
+                NOW, NOW.plus(Duration.ofHours(1)));
+        intent.claimForReservation(NOW, Duration.ofSeconds(30));
+        ReflectionTestUtils.setField(intent, "id", 100L);
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(authService.ownsProviderCredential(
+                "owner-session", McpProviderType.LIBRARY, "credential-generation"))
+                .thenReturn(true);
+        doAnswer(invocation -> ((Supplier<?>) invocation.getArgument(3)).get())
+                .when(authService)
+                .executeWhileProviderCredentialCurrent(
+                        eq("owner-session"), eq(McpProviderType.LIBRARY),
+                        eq("credential-generation"), any());
+        when(sessionStore.token("credential-generation")).thenReturn(Optional.of(TOKEN));
+        when(connector.reserve(TOKEN, new LibraryReservationRequest(SEAT_ID)))
+                .thenThrow(new LibrarySeatNotAvailableException("warning.seat.notAvailablePeriod"));
+
+        securedWorker.wake();
+
+        verify(transactions).failRace(eq(100L), eq(SEAT_ID), contains("reservable hours"));
+    }
+
+    @Test
+    void broadWaitRefusedOutsideReservableHoursKeepsWaitingForAnotherSeat() {
+        LibraryReservationIntent intent = claimedBroadIntent(22L, "session-22");
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(sessionStore.token("session-22")).thenReturn(Optional.of(TOKEN));
+        when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(connector.reserve(TOKEN, new LibraryReservationRequest(SEAT_ID)))
+                .thenThrow(new LibrarySeatNotAvailableException("warning.seat.notAvailablePeriod"));
+
+        worker.poll();
+
+        verify(transactions).returnToWaiting(eq(22L), contains("reservable hours"));
+        verify(transactions, never()).failRace(eq(22L), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "warning.seat.occupied", "warning.seat.notAvailablePeriod", "warning.seat.someAccountRestriction"})
+    @SuppressWarnings("unchecked")
+    void aDayLongWaitAgainstAConstantlyRefusingLibraryPostsAtMostThreeTimes(String code) {
+        LibraryReservationIntent intent = claimedBroadIntent(30L, "session-30");
+        AtomicBoolean ended = new AtomicBoolean();
+        when(transactions.claimWaitingBatch()).thenAnswer(call -> ended.get() ? List.of() : List.of(intent));
+        doAnswer(call -> {
+            ended.set(true);
+            return null;
+        }).when(transactions).failUpstream(eq(30L), any());
+        when(sessionStore.token("session-30")).thenReturn(Optional.of(TOKEN));
+        when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
+        // The selector honours the rooms the worker excludes for this wait.
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenAnswer(call ->
+                ((java.util.Set<Integer>) call.getArgument(1)).contains(ROOM_ID)
+                        ? Optional.empty()
+                        : Optional.of(selection(SEAT_ID)));
+        when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
+                .thenThrow(new LibrarySeatNotAvailableException(code));
+
+        // At the real backoff (30 s doubling to 5 min) a 1440-minute wait gets about 290 attempts.
+        for (int tick = 0; tick < 300; tick++) {
+            worker.poll();
+        }
+
+        verify(connector, atMost(3)).reserve(eq(TOKEN), any(LibraryReservationRequest.class));
+        verify(transactions, never()).failRace(eq(30L), any(), any());
+    }
+
+    @Test
     void finalCredentialFenceDenialPreventsReserveAfterEarlierChecksPassed() {
         McpAuthService authService = mock(McpAuthService.class);
         LibraryReservationWorker securedWorker = new LibraryReservationWorker(
@@ -208,7 +295,7 @@ class LibraryReservationWorkerTests {
         worker.poll();
 
         verify(transactions).failAuth(1L, "Library session token is missing or expired.");
-        verify(seatSelector, never()).findAvailableSeat(intent);
+        verify(seatSelector, never()).findAvailableSeat(eq(intent), anySet());
         verify(connector, never()).reserve(any(), any());
     }
 
@@ -217,7 +304,7 @@ class LibraryReservationWorkerTests {
         LibraryReservationIntent intent = claimedIntent(1L, "session-1");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.empty());
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.empty());
 
         worker.poll();
 
@@ -241,7 +328,7 @@ class LibraryReservationWorkerTests {
                 9001L,
                 "User already holds a library seat; skipping auto-reserve to avoid double-booking. "
                         + "room 91 reserved, chargeId=101, time=10:00~14:00");
-        verify(seatSelector, never()).findAvailableSeat(intent);
+        verify(seatSelector, never()).findAvailableSeat(eq(intent), anySet());
         verify(connector, never()).reserve(any(), any());
     }
 
@@ -251,20 +338,20 @@ class LibraryReservationWorkerTests {
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
         when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
                 .thenReturn(new LibraryReservationResult(100L, "room", "74", "09:00", "13:00"));
 
         worker.poll();
 
         verify(connector).getCurrentCharge(TOKEN);
-        verify(seatSelector).findAvailableSeat(intent);
+        verify(seatSelector).findAvailableSeat(eq(intent), anySet());
         verify(connector).reserve(eq(TOKEN), eq(new LibraryReservationRequest(SEAT_ID)));
         verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
     }
 
     @Test
-    void staleCacheSecondSameSeatIntentFailsRaceWithoutDoomedReserve() {
+    void staleCacheSecondSameSeatWaitKeepsWaitingWithoutDoomedReserve() {
         LibraryReservationIntent first = claimedIntent(1L, "session-1");
         LibraryReservationIntent second = claimedIntent(2L, "session-2");
         when(transactions.claimWaitingBatch())
@@ -273,8 +360,8 @@ class LibraryReservationWorkerTests {
         when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
         when(sessionStore.token("session-2")).thenReturn(Optional.of(TOKEN));
         when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
-        when(seatSelector.findAvailableSeat(first)).thenReturn(Optional.of(selection(SEAT_ID)));
-        when(seatSelector.findAvailableSeat(second)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(first), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(second), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(seatSelector.findFreshAvailableSeat(eq(first), eq(selection(SEAT_ID)), eq(TOKEN), anySet()))
                 .thenReturn(Optional.of(selection(SEAT_ID)));
         when(seatSelector.findFreshAvailableSeat(eq(second), eq(selection(SEAT_ID)), eq(TOKEN), anySet()))
@@ -287,7 +374,9 @@ class LibraryReservationWorkerTests {
 
         verify(connector, times(1)).reserve(eq(TOKEN), eq(new LibraryReservationRequest(SEAT_ID)));
         verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
-        verify(transactions).failRace(2L, SEAT_ID, "Seat was already taken upstream.");
+        // A registered wait goes on looking for another seat instead of ending as "taken".
+        verify(transactions).returnToWaiting(2L, "Seat was already taken upstream. Waiting for another seat.");
+        verify(transactions, never()).failRace(eq(2L), any(), any());
     }
 
     @Test
@@ -297,7 +386,7 @@ class LibraryReservationWorkerTests {
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-20")).thenReturn(Optional.of(TOKEN));
         when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(seatSelector.findFreshAvailableSeat(eq(intent), eq(selection(SEAT_ID)), eq(TOKEN), anySet()))
                 .thenReturn(Optional.of(selection(replacementSeatId)));
         when(seatSelector.findFreshAvailableSeat(eq(intent), eq(selection(replacementSeatId)), eq(TOKEN), anySet()))
@@ -314,12 +403,12 @@ class LibraryReservationWorkerTests {
     }
 
     @Test
-    void freshReadReselectionExhaustionFailsRaceWithoutReserve() {
+    void freshReadReselectionExhaustionKeepsTheWaitWithoutReserve() {
         LibraryReservationIntent intent = claimedBroadIntent(21L, "session-21");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-21")).thenReturn(Optional.of(TOKEN));
         when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(seatSelector.findFreshAvailableSeat(
                 eq(intent),
                 any(LibraryReservationSeatSelection.class),
@@ -337,10 +426,10 @@ class LibraryReservationWorkerTests {
                 any(LibraryReservationSeatSelection.class),
                 eq(TOKEN),
                 anySet());
-        verify(transactions).failRace(
+        verify(transactions).returnToWaiting(
                 21L,
-                3181L,
-                "Fresh library seat availability changed too many times before reservation.");
+                "Fresh library seat availability changed too many times before reservation."
+                        + " Waiting for another seat.");
     }
 
     @Test
@@ -357,7 +446,7 @@ class LibraryReservationWorkerTests {
         worker.poll();
 
         verify(connector, never()).getCurrentCharge(any());
-        verify(seatSelector, never()).findAvailableSeat(intent);
+        verify(seatSelector, never()).findAvailableSeat(eq(intent), anySet());
         verify(connector).reserve(eq(TOKEN), eq(new LibraryReservationRequest(SEAT_ID)));
         verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
     }
@@ -418,7 +507,7 @@ class LibraryReservationWorkerTests {
         LibraryReservationIntent intent = claimedIntent(10L, "session-10");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-10")).thenReturn(Optional.of(TOKEN));
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
                 .thenReturn(new LibraryReservationResult(100L, "room", "74", "09:00", "13:00"));
 
@@ -444,7 +533,7 @@ class LibraryReservationWorkerTests {
         LibraryReservationIntent intent = claimedIntent(11L, "session-11");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-11")).thenReturn(Optional.of(TOKEN));
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
 
         lockedWorker.poll();
 
@@ -468,7 +557,7 @@ class LibraryReservationWorkerTests {
         LibraryReservationIntent intent = claimedIntent(12L, "session-12");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-12")).thenReturn(Optional.of(TOKEN));
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
 
         lockedWorker.poll();
 
@@ -491,7 +580,7 @@ class LibraryReservationWorkerTests {
         LibraryReservationIntent intent = claimedIntent(13L, "session-13");
         when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
         when(sessionStore.token("session-13")).thenReturn(Optional.of(TOKEN));
-        when(seatSelector.findAvailableSeat(intent)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
 
         lockedWorker.poll();
 

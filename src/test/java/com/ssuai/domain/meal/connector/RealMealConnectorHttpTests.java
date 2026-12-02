@@ -19,7 +19,10 @@ import mockwebserver3.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import com.ssuai.domain.meal.dto.MealClosureType;
 import com.ssuai.domain.meal.dto.MealItem;
 import com.ssuai.domain.meal.dto.MealResponse;
 import com.ssuai.domain.meal.dto.MealRestaurant;
@@ -189,6 +192,68 @@ class RealMealConnectorHttpTests {
                     assertThat(closure.restaurant()).isEqualTo("숭실도담식당");
                     assertThat(closure.reason()).contains("어린이날");
                 });
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "holiday-name-only.html, 신정",
+            "holiday-name-decorated.html, 신정 연휴",
+            "holiday-greeting.html, 새해 휴무",
+    })
+    void fetchMealReportsAHolidayShownInPlaceOfTheMenuAsClosed(String fixture, String reason)
+            throws Exception {
+        server.enqueue(new MockResponse.Builder()
+                .code(200)
+                .setHeader("Content-Type", "text/plain; charset=utf-8")
+                .body(Files.readString(Path.of("src/test/resources/fixtures/meal/" + fixture),
+                        StandardCharsets.UTF_8))
+                .build());
+        RealMealConnector connector = connectorWithTimeout(5_000);
+
+        MealResponse response = connector.fetchMeal(DATE, MealRestaurant.STUDENT);
+
+        assertThat(response.meals()).isEmpty();
+        assertThat(response.closures())
+                .singleElement()
+                .satisfies(closure -> {
+                    assertThat(closure.reason()).isEqualTo(reason);
+                    assertThat(closure.type()).isEqualTo(MealClosureType.CLOSED);
+                });
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            // Holiday specials are food, on one line or several.
+            "추석 특선 | false", "설날 떡국 | false", "크리스마스 디너 | false", "성탄 특식 스테이크 | false",
+            "새해 특별 떡국 | false", "연휴 특식 비빔밥 | false", "한가위 정식 | false",
+            "어린이날 돈까스 | false", "크리스마스 케이크 증정 | false", "광복절 특식 | false",
+            "김치찌개 | false", "추석특선메뉴 | false", "추석 특선 메뉴<br>갈비찜<br>잡채 | false",
+            "성탄절 스페셜<br>스테이크 | false", "크리스마스 디너<br>칠면조 구이 세트 제공합니다 | false",
+            "설 연휴 단축 운영 메뉴<br>떡국 | false", "현충일 정상 운영<br>제육볶음<br>된장국 | false",
+            // Only the holiday's name, or a greeting made of sentences, means closed.
+            "신정 | true", "~신정 연휴~ | true", "추석 연휴 휴무 | true", "설 연휴 | true",
+            "즐거운 설 명절 되세요<br>다음 주에 다시 만나요 | true", "새해 복 많이 받으세요 | true",
+    })
+    void fetchMealTellsAHolidayNoticeFromAHolidaySpecial(String cell, boolean closed) {
+        server.enqueue(new MockResponse.Builder()
+                .code(200)
+                .setHeader("Content-Type", "text/plain; charset=utf-8")
+                .body("<table><tr><td class=\"menu_nm\">중식1</td><td class=\"menu_list\">"
+                        + cell + "</td></tr></table>")
+                .build());
+        RealMealConnector connector = connectorWithTimeout(5_000);
+
+        MealResponse response = connector.fetchMeal(DATE, MealRestaurant.STUDENT);
+
+        if (closed) {
+            assertThat(response.meals()).isEmpty();
+            assertThat(response.closures()).singleElement()
+                    .satisfies(closure -> assertThat(closure.type()).isEqualTo(MealClosureType.CLOSED));
+        } else {
+            assertThat(response.closures()).isEmpty();
+            assertThat(response.meals()).singleElement()
+                    .satisfies(meal -> assertThat(meal.menu()).isNotEmpty());
+        }
     }
 
     @Test

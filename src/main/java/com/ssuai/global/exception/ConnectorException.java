@@ -19,8 +19,12 @@ public class ConnectorException extends RuntimeException {
     }
 
     protected ConnectorException(ErrorCode errorCode, Throwable cause) {
-        super(Objects.requireNonNull(errorCode).getDefaultMessage(), cause);
-        this.errorCode = errorCode;
+        this(errorCode, Objects.requireNonNull(errorCode).getDefaultMessage(), cause);
+    }
+
+    protected ConnectorException(ErrorCode errorCode, String message, Throwable cause) {
+        super(message, cause);
+        this.errorCode = Objects.requireNonNull(errorCode);
     }
 
     public ErrorCode getErrorCode() {

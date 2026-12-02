@@ -24,6 +24,6 @@ public class MockDepartmentNoticeConnector implements DepartmentNoticeConnector 
 
     @Override
     public List<String> listDepartments() {
-        return List.of("컴퓨터학부", "소프트웨어학부");
+        return List.of("컴퓨터학부", "소프트웨어학부", "장학팀");
     }
 }

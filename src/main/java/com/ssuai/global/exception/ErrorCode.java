@@ -8,6 +8,8 @@ public enum ErrorCode {
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error"),
     CONNECTOR_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "외부 서비스 응답 시간이 초과되었습니다."),
     CONNECTOR_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "외부 서비스를 일시적으로 사용할 수 없습니다."),
+    SOURCE_ACCESS_BLOCKED(HttpStatus.SERVICE_UNAVAILABLE,
+            "제공처 사이트가 외부 서버의 접속을 차단하고 있어 정보를 제공하지 못하고 있습니다. 해당 사이트에서 직접 확인해 주세요."),
     UPSTREAM_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "외부 서비스 요청 한도를 초과했습니다. 잠시 후 다시 시도해주세요."),
     CIRCUIT_OPEN(HttpStatus.SERVICE_UNAVAILABLE, "외부 연동 서비스가 일시적으로 차단되어 요청을 처리할 수 없습니다. 잠시 후 다시 시도해주세요."),
     CONNECTOR_PARSE_ERROR(HttpStatus.BAD_GATEWAY, "외부 서비스 응답을 해석하지 못했습니다."),

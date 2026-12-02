@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.jsoup.HttpStatusException;
@@ -59,8 +60,21 @@ class RealMealConnector implements MealConnector {
     private static final Pattern STAR_PREFIX_PATTERN = Pattern.compile("^★\\s*");
     private static final Pattern TRAILING_DASH_PATTERN = Pattern.compile("\\s*-\\s*$");
     private static final Pattern HANGUL_PATTERN = Pattern.compile("[가-힣]");
+    private static final Pattern NOTICE_SENTENCE_PATTERN = Pattern.compile("니다\\.?$");
+    private static final Set<String> NOTICE_LABELS = Set.of("제공일시", "메뉴 구성");
     private static final List<String> METADATA_MARKERS = List.of(
             "*알러지유발식품", "알러지유발식품", "*원산지", "원산지");
+    // A holiday shown in place of the menu: only its name ("신정", "~신정 연휴~") or a greeting.
+    // A one-line holiday special ("추석 특선", "크리스마스 디너") is food and stays a menu.
+    private static final String HOLIDAY_WORDS =
+            "신정|설날|설\\s*(?:연휴|명절)|구정|추석|한가위|성탄절?|크리스마스|새해|명절|연휴|대체\\s*공휴일"
+                    + "|임시\\s*공휴일|삼일절|3\\.?1절|현충일|광복절|개천절|한글날|석가탄신일|부처님\\s*오신\\s*날|어린이날";
+    private static final Pattern HOLIDAY_PATTERN = Pattern.compile(HOLIDAY_WORDS);
+    private static final Pattern HOLIDAY_NAME_ONLY = Pattern.compile(
+            "[~\\s\\p{Punct}]*(?:" + HOLIDAY_WORDS + "|설)(?:\\s*(?:연휴|휴무|휴업|휴일))*[~\\s\\p{Punct}]*");
+    private static final Pattern SENTENCE_END = Pattern.compile("(?:요|다)[.!~?]*$");
+    private static final int GREETING_MIN_WORDS = 4;
+    private static final int MAX_REASON_CHARS = 40;
     private static final long DEFAULT_MIN_INTERVAL_MS = 1_000L;
     private static final int DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -153,7 +167,7 @@ class RealMealConnector implements MealConnector {
             if (menuCell == null || !menuCell.is(MENU_LIST_SELECTOR)) {
                 throw new ConnectorParseException();
             }
-            if (isClosureReason(menuCell.text())) {
+            if (isClosureReason(menuCell.text()) || isHolidayNotice(menuCell)) {
                 continue;
             }
 
@@ -179,6 +193,8 @@ class RealMealConnector implements MealConnector {
             String reason = normalizeWhitespace(cell.text());
             if (isClosureReason(reason)) {
                 reasons.add(reason);
+            } else if (cell.is(MENU_LIST_SELECTOR) && isHolidayNotice(cell)) {
+                reasons.add(holidayReason(reason));
             }
         }
         return reasons.stream()
@@ -187,6 +203,9 @@ class RealMealConnector implements MealConnector {
     }
 
     private static MealClosureType closureType(String reason) {
+        if (HOLIDAY_PATTERN.matcher(reason).find()) {
+            return MealClosureType.CLOSED;
+        }
         for (String keyword : OFFICIAL_CLOSURE_KEYWORDS) {
             if (reason.contains(keyword)) {
                 return MealClosureType.CLOSED;
@@ -280,6 +299,10 @@ class RealMealConnector implements MealConnector {
                 && !token.startsWith("[")
                 && !token.startsWith("*")
                 && !token.startsWith("-")  // filters add-on items like "-면추가", "-삶은계란"
+                // special-menu notice block: "제공일시: 12. 02.(수) 11:20~", "메뉴 구성", "... 특식 제공됩니다."
+                && !token.startsWith(":")
+                && !NOTICE_LABELS.contains(token)
+                && !NOTICE_SENTENCE_PATTERN.matcher(token).find()
                 && !token.contains("알러지")
                 && !token.contains("원산지")
                 && HANGUL_PATTERN.matcher(token).find();
@@ -293,10 +316,36 @@ class RealMealConnector implements MealConnector {
         return !text.isBlank()
                 && (text.contains("쉽니다")
                 || text.contains("휴무")
-                || text.contains("어린이날")
                 || text.contains("공휴일")
                 || text.contains("운영하지")
                 || text.contains("운영 안"));
+    }
+
+    /**
+     * A menu cell that only announces a holiday: the holiday's name alone (with 연휴/휴무 and
+     * decoration), or a holiday greeting made only of sentences, never dish names.
+     */
+    private static boolean isHolidayNotice(Element menuCell) {
+        String text = normalizeWhitespace(menuCell.text());
+        if (HOLIDAY_NAME_ONLY.matcher(text).matches()) {
+            return true;
+        }
+        if (!HOLIDAY_PATTERN.matcher(text).find()) {
+            return false;
+        }
+        List<String> lines = extractMenu(menuCell);
+        return lines.isEmpty()
+                || (lines.stream().allMatch(line -> line.split(" ").length >= GREETING_MIN_WORDS)
+                        && lines.stream().anyMatch(line -> SENTENCE_END.matcher(line).find()));
+    }
+
+    private static String holidayReason(String text) {
+        String reason = text.replaceAll("^[~\\s]+|[~\\s]+$", "");
+        if (reason.length() <= MAX_REASON_CHARS) {
+            return reason;
+        }
+        Matcher matcher = HOLIDAY_PATTERN.matcher(reason);
+        return matcher.find() ? matcher.group() + " 휴무" : reason.substring(0, MAX_REASON_CHARS);
     }
 
     private static Optional<MealType> mealTypeForCorner(String corner) {

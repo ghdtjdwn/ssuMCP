@@ -15,6 +15,8 @@ import com.ssuai.domain.saint.dto.MeetingSlot;
 import com.ssuai.domain.saint.dto.ScheduleResponse;
 import com.ssuai.domain.saint.dto.ScholarshipEntry;
 import com.ssuai.domain.saint.dto.TermSchedule;
+import com.ssuai.global.exception.ConnectorParseException;
+import com.ssuai.global.exception.ErrorCode;
 import com.ssuai.global.exception.SaintSessionExpiredException;
 
 class RusaintScheduleConnectorTests {
@@ -47,8 +49,26 @@ class RusaintScheduleConnectorTests {
                 .hasMessageContaining("upstream session expired at schedule");
     }
 
+    @Test
+    void explainsSeasonalTermFailureInsteadOfReportingAChangedResponse() {
+        StubRusaintClient client = new StubRusaintClient();
+        client.failMessage = "General";
+        RusaintScheduleConnector connector = new RusaintScheduleConnector(client);
+        PortalCookies cookies = new PortalCookies("{\"session\":\"json\"}");
+
+        assertThatThrownBy(() -> connector.fetchSchedule("20221528", cookies, 2025, 2))
+                .isInstanceOf(ConnectorParseException.class)
+                .hasMessageContaining("2025년 여름학기")
+                .hasMessageContaining("수강한 과목이 없으면");
+        // A regular semester keeps the generic parse error.
+        assertThatThrownBy(() -> connector.fetchSchedule("20221528", cookies, 2025, 1))
+                .isInstanceOf(ConnectorParseException.class)
+                .hasMessage(ErrorCode.CONNECTOR_PARSE_ERROR.getDefaultMessage());
+    }
+
     private static final class StubRusaintClient implements RusaintClient {
         private boolean failSchedule;
+        private String failMessage;
         private String scheduleStudentId;
         private String scheduleSessionJson;
 
@@ -62,6 +82,9 @@ class RusaintScheduleConnectorTests {
             if (failSchedule) {
                 throw new RusaintClientException("session expired");
             }
+            if (failMessage != null) {
+                throw new RusaintClientException(failMessage);
+            }
             scheduleStudentId = studentId;
             scheduleSessionJson = sessionJson;
             return new ScheduleResponse(
@@ -71,6 +94,17 @@ class RusaintScheduleConnectorTests {
                     List.of(new TermSchedule(2026, 1, List.of(
                             new CourseScheduleEntry("자료구조", "김교수", List.of(
                                     new MeetingSlot(1, "월", 3, "10:30-11:45", "정보과학관 30100")))))));
+        }
+
+        @Override
+        public ScheduleResponse fetchSchedule(String studentId, String sessionJson, Integer year, Integer term) {
+            if (year == null && term == null) {
+                return fetchSchedule(studentId, sessionJson);
+            }
+            if (failMessage != null) {
+                throw new RusaintClientException(failMessage);
+            }
+            throw new UnsupportedOperationException();
         }
 
         @Override

@@ -1,6 +1,8 @@
 package com.ssuai.domain.academic.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -219,6 +221,51 @@ class AcademicPolicyServiceTests {
                 true,
                 false,
                 Instant.parse("2026-06-06T00:00:00Z"));
+    }
+
+    @Test
+    void rejectsUnknownCategoryWithValidValues() {
+        assertThatThrownBy(() -> service.brief("재수강", "없는분류", 3, false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("category: 지원하지 않는 학사 정책 분류입니다. 가능한 값: graduation, scholarship, academic, calendar. 받은 값: '없는분류'.");
+        assertThatThrownBy(() -> service.search("재수강", "xyz", 3, false))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.listSources("xyz", false))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void acceptsGeneralCategoryAliasesAsAcademic() {
+        AcademicPolicySource source = source("graduation", "졸업 규정 안내");
+        when(corpusCache.snapshot(false)).thenReturn(snapshot(source, "졸업요건 안내"));
+
+        for (String alias : List.of("학사", "전체", "일반", "all", "General", "calendar")) {
+            assertThatCode(() -> service.listSources(alias, false)).doesNotThrowAnyException();
+        }
+        assertThat(service.listSources("all", false)).containsExactly(source);
+    }
+
+    @Test
+    void topikLevelZeroMeansNoTopikAndIsAccepted() {
+        AcademicPolicySource source = source("scholarship", "외국인 유학생 장학금");
+        when(corpusCache.embeddedCorpus(false)).thenReturn(
+                EmbeddedCorpus.lexicalOnly(snapshot(source, "외국인 유학생 장학금은 TOPIK 4급 이상이어야 한다.")));
+
+        assertThatCode(() -> service.checkScholarshipPolicy("외국인 장학", null, null, null, 0, true, false, 3))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void rejectsImpossibleScholarshipInputs() {
+        assertThatThrownBy(() -> service.checkScholarshipPolicy("장학", 9.9d, -5, null, null, null, false, 3))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("gpa: 0 이상 4.5 이하여야 합니다. 받은 값: 9.9.");
+        assertThatThrownBy(() -> service.checkScholarshipPolicy("장학", 3.0d, -5, null, null, null, false, 3))
+                .hasMessageContaining("earnedCredits");
+        assertThatThrownBy(() -> service.checkScholarshipPolicy("장학", null, null, 1800, null, null, false, 3))
+                .hasMessageContaining("admissionYear");
+        assertThatThrownBy(() -> service.checkScholarshipPolicy("장학", null, null, null, 7, null, false, 3))
+                .hasMessageContaining("topikLevel");
     }
 
     private static AcademicPolicySource source(String category, String title) {

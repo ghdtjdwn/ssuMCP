@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -29,12 +30,15 @@ import com.ssuai.domain.chat.service.ChatService;
 import com.ssuai.domain.library.auth.LibrarySessionKeyResolver;
 import com.ssuai.domain.library.auth.LibrarySessionProperties;
 import com.ssuai.domain.library.mcp.LibraryToolContext;
+import com.ssuai.global.auth.AuthAttributes;
 import com.ssuai.global.exception.ChatUnavailableException;
 
 @ActiveProfiles("test")
 @WebMvcTest(ChatController.class)
 @Import({LibrarySessionProperties.class, LibrarySessionKeyResolver.class})
 class ChatControllerTests {
+
+    private static final String STUDENT_ID = "20231234";
 
     private final MockMvc mockMvc;
 
@@ -48,10 +52,11 @@ class ChatControllerTests {
 
     @Test
     void replyWithValidBodyReturnsSuccessEnvelopeAndGeneratedConversationId() throws Exception {
-        when(chatService.reply(anyString(), anyString(), eq("오늘 학식 뭐야?"), org.mockito.ArgumentMatchers.isNull()))
+        when(chatService.reply(eq(STUDENT_ID), anyString(), eq("오늘 학식 뭐야?"), eq(STUDENT_ID)))
                 .thenAnswer(invocation -> new ChatResponse(invocation.getArgument(1), "오늘 학식은 mock 메뉴예요."));
 
         mockMvc.perform(post("/api/chat")
+                        .requestAttr(AuthAttributes.STUDENT_ID, STUDENT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -68,11 +73,27 @@ class ChatControllerTests {
     }
 
     @Test
+    void anonymousRequestIsRejectedBeforeTheChatServiceRuns() throws Exception {
+        mockMvc.perform(post("/api/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "message": "오늘 학식 뭐야?"
+                                }
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+
+        verifyNoInteractions(chatService);
+    }
+
+    @Test
     void replyPreservesProvidedConversationId() throws Exception {
-        when(chatService.reply(anyString(), eq("c-existing-1"), eq("카페 어디 있어?"), org.mockito.ArgumentMatchers.isNull()))
+        when(chatService.reply(anyString(), eq("c-existing-1"), eq("카페 어디 있어?"), eq(STUDENT_ID)))
                 .thenReturn(new ChatResponse("c-existing-1", "시설 검색 결과예요."));
 
         mockMvc.perform(post("/api/chat")
+                        .requestAttr(AuthAttributes.STUDENT_ID, STUDENT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -141,13 +162,14 @@ class ChatControllerTests {
         // LibrarySessionStore by this thread-local key. It must be the persistent library-
         // session cookie value, not the servlet session id (ADR 0096).
         AtomicReference<String> capturedLibraryKey = new AtomicReference<>();
-        when(chatService.reply(anyString(), anyString(), eq("내 대출현황 알려줘"), org.mockito.ArgumentMatchers.isNull()))
+        when(chatService.reply(anyString(), anyString(), eq("내 대출현황 알려줘"), eq(STUDENT_ID)))
                 .thenAnswer(invocation -> {
                     capturedLibraryKey.set(LibraryToolContext.currentSessionKey());
                     return new ChatResponse(invocation.getArgument(1), "대출 내역이 없어요.");
                 });
 
         mockMvc.perform(post("/api/chat")
+                        .requestAttr(AuthAttributes.STUDENT_ID, STUDENT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .cookie(new Cookie("ssuai_library_session", "cookie-session-key"))
                         .content("""
@@ -163,13 +185,14 @@ class ChatControllerTests {
     @Test
     void replyLeavesLibraryToolContextEmptyWhenNoCookieOrSessionIsPresent() throws Exception {
         AtomicReference<String> capturedLibraryKey = new AtomicReference<>("not-yet-set");
-        when(chatService.reply(anyString(), anyString(), eq("내 대출현황 알려줘"), org.mockito.ArgumentMatchers.isNull()))
+        when(chatService.reply(anyString(), anyString(), eq("내 대출현황 알려줘"), eq(STUDENT_ID)))
                 .thenAnswer(invocation -> {
                     capturedLibraryKey.set(LibraryToolContext.currentSessionKey());
                     return new ChatResponse(invocation.getArgument(1), "도서관 연동이 필요해요.");
                 });
 
         mockMvc.perform(post("/api/chat")
+                        .requestAttr(AuthAttributes.STUDENT_ID, STUDENT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -183,9 +206,10 @@ class ChatControllerTests {
 
     @Test
     void chatUnavailableReturnsServiceUnavailableEnvelope() throws Exception {
-        when(chatService.reply(anyString(), anyString(), eq("오늘 학식 뭐야?"), org.mockito.ArgumentMatchers.isNull())).thenThrow(new ChatUnavailableException());
+        when(chatService.reply(anyString(), anyString(), eq("오늘 학식 뭐야?"), eq(STUDENT_ID))).thenThrow(new ChatUnavailableException());
 
         mockMvc.perform(post("/api/chat")
+                        .requestAttr(AuthAttributes.STUDENT_ID, STUDENT_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {

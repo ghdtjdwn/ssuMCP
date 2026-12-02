@@ -11,6 +11,7 @@ import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
 import com.ssuai.domain.library.reservation.LibraryPrepareResult;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
@@ -28,6 +29,7 @@ public class LibrarySwapMcpTool {
     private final LibrarySessionStore sessionStore;
     private final LibraryReservationConnector reservationConnector;
     private final LibrarySeatCatalogService catalogService;
+    private final LibraryAvailableSeatsService availableSeatsService;
     private final McpAuthHelper authHelper;
 
     public LibrarySwapMcpTool(
@@ -35,11 +37,13 @@ public class LibrarySwapMcpTool {
             LibrarySessionStore sessionStore,
             LibraryReservationConnector reservationConnector,
             LibrarySeatCatalogService catalogService,
+            LibraryAvailableSeatsService availableSeatsService,
             McpAuthHelper authHelper) {
         this.actionService = actionService;
         this.sessionStore = sessionStore;
         this.reservationConnector = reservationConnector;
         this.catalogService = catalogService;
+        this.availableSeatsService = availableSeatsService;
         this.authHelper = authHelper;
     }
 
@@ -82,6 +86,13 @@ public class LibrarySwapMcpTool {
                             "현재 예약된 좌석이 없습니다. prepare_reserve_library_seat를 사용하세요."));
         }
 
+        SeatDisplay.Resolution resolution = SeatDisplay.resolveReservable(
+                availableSeatsService, catalogService, sessionKey, newSeatId);
+        if (!resolution.ok()) {
+            return McpPrivateToolResponse.ok(
+                    mcpSessionId, McpProviderType.LIBRARY.name(), resolution.rejection());
+        }
+
         // Target key = charge id of the seat being swapped AWAY FROM: re-preparing a swap of the
         // same currently-held seat supersedes the prior pending swap regardless of the new
         // destination seat (ADR 0086) — matches the pre-existing owner-wide behavior for this type.
@@ -95,8 +106,8 @@ public class LibrarySwapMcpTool {
                 "현재 %s %s번(예약번호: %d) → 새 %s으로 변경을 준비했습니다. "
                         + "confirm_action을 호출해 최종 확인하세요.%s",
                 current.roomName(), current.seatCode(), current.chargeId(),
-                SeatDisplay.describe(catalogService, newSeatId),
-                SeatDisplay.graduateOnlyWarning(catalogService, newSeatId));
+                SeatDisplay.describe(resolution.seat()),
+                SeatDisplay.graduateOnlyWarning(resolution.seat()));
         return McpPrivateToolResponse.ok(
                 mcpSessionId, McpProviderType.LIBRARY.name(), new LibraryPrepareResult(actionId, message));
     }

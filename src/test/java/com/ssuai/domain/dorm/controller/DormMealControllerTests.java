@@ -1,5 +1,6 @@
 package com.ssuai.domain.dorm.controller;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.emptyOrNullString;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
@@ -18,6 +19,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.ssuai.global.exception.ConnectorAccessBlockedException;
 import com.ssuai.domain.dorm.service.DormMealService;
 import com.ssuai.domain.meal.dto.MealClosure;
 import com.ssuai.domain.meal.dto.MealItem;
@@ -63,5 +65,16 @@ class DormMealControllerTests {
                 .andExpect(jsonPath("$.data.days[0].closures[0].reason").value("조식 미운영"))
                 .andExpect(jsonPath("$.error").value(nullValue()))
                 .andExpect(jsonPath("$.traceId").value(not(emptyOrNullString())));
+    }
+
+    @Test
+    void getThisWeekMealReportsSourceAccessBlockWithItsOwnCode() throws Exception {
+        when(dormMealService.getThisWeekMeal()).thenThrow(new ConnectorAccessBlockedException());
+
+        mockMvc.perform(get("/api/dorm/meals/this-week"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.error.code").value("SOURCE_ACCESS_BLOCKED"))
+                .andExpect(jsonPath("$.error.message").value(containsString("접속을 차단")));
     }
 }

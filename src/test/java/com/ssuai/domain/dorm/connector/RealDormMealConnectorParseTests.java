@@ -17,6 +17,7 @@ import com.ssuai.domain.meal.dto.MealResponse;
 import com.ssuai.domain.meal.dto.MealType;
 import com.ssuai.domain.meal.dto.WeeklyMealResponse;
 import com.ssuai.global.exception.ConnectorParseException;
+import com.ssuai.global.exception.ConnectorAccessBlockedException;
 
 class RealDormMealConnectorParseTests {
 
@@ -190,5 +191,15 @@ class RealDormMealConnectorParseTests {
 
         assertThatThrownBy(() -> RealDormMealConnector.parse(document))
                 .isInstanceOf(ConnectorParseException.class);
+    }
+
+    @Test
+    void parseThrowsUnavailableForVendorMaintenancePlaceholder() {
+        Document document = Jsoup.parse("<html><head><title>솔루션의 강국 - 월드베스트</title></head><body>"
+                + "서비스 이용에 불편을 드려 대단히 죄송합니다. 현재 업데이트 준비중입니다.. "
+                + "불편사항 신고 : webmaster@worldbestkorea.net</body></html>");
+
+        assertThatThrownBy(() -> RealDormMealConnector.parse(document))
+                .isInstanceOf(ConnectorAccessBlockedException.class);
     }
 }

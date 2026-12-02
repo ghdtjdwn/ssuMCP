@@ -11,6 +11,7 @@ import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryPrepareResult;
 import com.ssuai.domain.library.reservation.LibraryReservationRequest;
@@ -28,6 +29,7 @@ public class LibraryReservationMcpTool {
     private final LibrarySessionStore sessionStore;
     private final LibraryReservationConnector reservationConnector;
     private final LibrarySeatCatalogService catalogService;
+    private final LibraryAvailableSeatsService availableSeatsService;
     private final McpAuthHelper authHelper;
 
     public LibraryReservationMcpTool(
@@ -35,11 +37,13 @@ public class LibraryReservationMcpTool {
             LibrarySessionStore sessionStore,
             LibraryReservationConnector reservationConnector,
             LibrarySeatCatalogService catalogService,
+            LibraryAvailableSeatsService availableSeatsService,
             McpAuthHelper authHelper) {
         this.actionService = actionService;
         this.sessionStore = sessionStore;
         this.reservationConnector = reservationConnector;
         this.catalogService = catalogService;
+        this.availableSeatsService = availableSeatsService;
         this.authHelper = authHelper;
     }
 
@@ -88,14 +92,21 @@ public class LibraryReservationMcpTool {
                     LibraryPrepareResult.conflict(alreadyMsg));
         }
 
+        SeatDisplay.Resolution resolution = SeatDisplay.resolveReservable(
+                availableSeatsService, catalogService, sessionKey, request.seatId());
+        if (!resolution.ok()) {
+            return McpPrivateToolResponse.ok(
+                    mcpSessionId, McpProviderType.LIBRARY.name(), resolution.rejection());
+        }
+
         // Target key = seat id: re-preparing a reserve for the SAME seat supersedes the prior
         // pending reserve of that seat; a DIFFERENT seat is a separate concurrent action left
         // PENDING (ADR 0086) — confirm_action's action_id disambiguates which to confirm.
         long actionId = actionService.createPendingMcpAction(
                 mcpSessionId, sessionKey, ACTION_TYPE, String.valueOf(request.seatId()), request).getId();
-        String message = SeatDisplay.describe(catalogService, request.seatId()) + " 예약을 준비했습니다. "
+        String message = SeatDisplay.describe(resolution.seat()) + " 예약을 준비했습니다. "
                 + "confirm_action을 호출해 최종 확인하세요."
-                + SeatDisplay.graduateOnlyWarning(catalogService, request.seatId());
+                + SeatDisplay.graduateOnlyWarning(resolution.seat());
         return McpPrivateToolResponse.ok(
                 mcpSessionId, McpProviderType.LIBRARY.name(), new LibraryPrepareResult(actionId, message));
     }

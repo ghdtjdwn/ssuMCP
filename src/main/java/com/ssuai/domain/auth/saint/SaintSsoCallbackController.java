@@ -18,10 +18,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ssuai.domain.auth.AuthExchangeCodeStore;
 import com.ssuai.domain.auth.AuthProperties;
 import com.ssuai.domain.auth.lms.LmsSsoService;
+import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.user.entity.Student;
 import com.ssuai.domain.user.service.StudentService;
 import com.ssuai.global.exception.SaintAuthFailedException;
 import com.ssuai.global.exception.SaintPortalUnavailableException;
+import com.ssuai.global.observability.AuthMetrics;
 
 /**
  * u-SAINT SSO entry + callback (Task 14). Implements the redirect-callback
@@ -52,6 +54,7 @@ public class SaintSsoCallbackController {
     private final StudentService studentService;
     private final AuthExchangeCodeStore authExchangeCodeStore;
     private final AuthProperties authProperties;
+    private final AuthMetrics authMetrics;
     private final String frontendOrigin;
 
     public SaintSsoCallbackController(
@@ -60,6 +63,7 @@ public class SaintSsoCallbackController {
             StudentService studentService,
             AuthExchangeCodeStore authExchangeCodeStore,
             AuthProperties authProperties,
+            AuthMetrics authMetrics,
             @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
@@ -79,11 +83,13 @@ public class SaintSsoCallbackController {
         this.studentService = studentService;
         this.authExchangeCodeStore = authExchangeCodeStore;
         this.authProperties = authProperties;
+        this.authMetrics = authMetrics;
         this.frontendOrigin = frontendOrigin;
     }
 
     @GetMapping("/sso-init")
     public ResponseEntity<Void> ssoInit() {
+        authMetrics.start(McpProviderType.SAINT, AuthMetrics.Channel.WEB);
         String callback = authProperties.getApiBaseUrl() + "/api/auth/saint/sso-callback";
         String encoded = URLEncoder.encode(callback, StandardCharsets.UTF_8);
         URI redirect = URI.create(
@@ -114,17 +120,21 @@ public class SaintSsoCallbackController {
             }
 
             String code = authExchangeCodeStore.issue(student.getStudentId());
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, true, identity.studentId(), null);
             return htmlRedirect(frontendReturn("code", code));
         } catch (SaintAuthFailedException exception) {
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);
             log.info("saint sso-callback auth failed: {}", exception.getMessage());
             return htmlRedirect(frontendReturn("error", "auth_failed"));
         } catch (SaintPortalUnavailableException exception) {
             log.warn("saint sso-callback portal unavailable: {}", exception.getMessage());
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);
             return htmlRedirect(frontendReturn("error", "portal_unavailable"));
         } catch (Exception exception) {
             // Catch-all so the user is always returned to the frontend with
             // an actionable error, never left on a backend 5xx page.
             log.warn("saint sso-callback unknown failure", exception);
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);
             return htmlRedirect(frontendReturn("error", "unknown"));
         }
     }

@@ -27,6 +27,9 @@ public class DataRetentionProperties {
     /** library_reservation_intents keeps 30 days: terminal intents are operational-only. */
     private int reservationIntentDays = 30;
 
+    /** access_events and access_anon_daily keep 365 days (ADR 0107): who used the service, when and where. */
+    private int accessEventDays = 365;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -57,6 +60,14 @@ public class DataRetentionProperties {
 
     public void setReservationIntentDays(int reservationIntentDays) {
         this.reservationIntentDays = positive(reservationIntentDays, "reservationIntentDays");
+    }
+
+    public int getAccessEventDays() {
+        return accessEventDays;
+    }
+
+    public void setAccessEventDays(int accessEventDays) {
+        this.accessEventDays = positive(accessEventDays, "accessEventDays");
     }
 
     private static int positive(int value, String field) {

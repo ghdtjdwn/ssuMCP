@@ -1,20 +1,28 @@
 package com.ssuai.domain.auth.mcp;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ssuai.global.access.AccessLog;
+
 @Service
 class McpAuthServiceImpl implements McpAuthService {
 
+    // A link with less than this left is not worth handing out again; start a fresh attempt instead.
+    private static final Duration MIN_REUSABLE_STATE_LIFETIME = Duration.ofMinutes(2);
+
     private final McpAuthSessionStore sessionStore;
     private final McpAuthStateStore stateStore;
+    private final AccessLog accessLog;
 
-    McpAuthServiceImpl(McpAuthSessionStore sessionStore, McpAuthStateStore stateStore) {
+    McpAuthServiceImpl(McpAuthSessionStore sessionStore, McpAuthStateStore stateStore, AccessLog accessLog) {
         this.sessionStore = sessionStore;
         this.stateStore = stateStore;
+        this.accessLog = accessLog;
     }
 
     @Override
@@ -30,12 +38,17 @@ class McpAuthServiceImpl implements McpAuthService {
                 return existing.get();
             }
         }
-        return sessionStore.create();
+        return created(sessionStore.create());
     }
 
     @Override
     public McpAuthSession createSession() {
-        return sessionStore.create();
+        return created(sessionStore.create());
+    }
+
+    private McpAuthSession created(McpAuthSession session) {
+        accessLog.session("create", session.id().value());
+        return session;
     }
 
     @Override
@@ -44,6 +57,12 @@ class McpAuthServiceImpl implements McpAuthService {
         long revision = sessionStore.beginAuthentication(sessionId, provider);
         stateStore.invalidateForProvider(sessionId, provider);
         return stateStore.generate(sessionId, provider, revision);
+    }
+
+    @Override
+    public McpAuthStateEntry pendingOrNewState(McpAuthSessionId sessionId, McpProviderType provider) {
+        return stateStore.findPending(sessionId, provider, MIN_REUSABLE_STATE_LIFETIME)
+                .orElseGet(() -> generateState(sessionId, provider));
     }
 
     @Override

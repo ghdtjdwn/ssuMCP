@@ -8,6 +8,7 @@ import java.net.ServerSocket;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Instant;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,6 +28,8 @@ import com.ssuai.domain.chat.dto.OpenAiChatCompletionResponse;
 import com.ssuai.domain.chat.service.llm.LlmCompletionRequest;
 import com.ssuai.domain.chat.service.llm.LlmCompletionResult;
 import com.ssuai.domain.chat.service.llm.LlmProvider;
+import com.ssuai.domain.user.entity.Student;
+import com.ssuai.global.auth.JwtProvider;
 
 @ActiveProfiles("test")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -44,13 +47,15 @@ class LlmModeStartupSmokeTest {
     private static final int SERVER_PORT = findAvailablePort();
 
     private final ObjectMapper objectMapper;
+    private final JwtProvider jwtProvider;
 
     @LocalServerPort
     private int serverPort;
 
     @Autowired
-    LlmModeStartupSmokeTest(ObjectMapper objectMapper) {
+    LlmModeStartupSmokeTest(ObjectMapper objectMapper, JwtProvider jwtProvider) {
         this.objectMapper = objectMapper;
+        this.jwtProvider = jwtProvider;
     }
 
     @DynamicPropertySource
@@ -69,6 +74,9 @@ class LlmModeStartupSmokeTest {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + serverPort + "/api/chat"))
                 .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                // The chatbot is for signed-in students only.
+                .header("Authorization", "Bearer " + jwtProvider.issueAccess(
+                        new Student("20210001", "홍길동", "컴퓨터학부", "재학", Instant.now())))
                 .POST(HttpRequest.BodyPublishers.ofString("""
                         {"message":"오늘 학식 뭐야?"}
                         """))

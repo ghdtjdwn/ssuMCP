@@ -72,6 +72,23 @@ class LibrarySeatRecommendationServiceTests {
     }
 
     @Test
+    void returnsLiveExternalSeatIdEvenWhenCatalogHoldsADifferentOne() {
+        when(availableSeatsService.getRoomAvailableSeats(ROOM_SQUARE, SESSION_KEY))
+                .thenReturn(roomWithSeats(ROOM_SQUARE, "숭실스퀘어ON(2F)", List.of(
+                        new PyxisSeatInfo(999001, "1", "일반용", "available", 0, 0))));
+        when(availableSeatsService.getRoomAvailableSeats(ROOM_OPEN, SESSION_KEY))
+                .thenReturn(emptyRoom(ROOM_OPEN, "오픈열람실(2F)"));
+
+        LibrarySeatRecommendationResponse response = recommendationService.recommend(
+                LibraryFloor.F2, SESSION_KEY, null, 10);
+
+        assertThat(response.recommendations()).singleElement().satisfies(recommendation -> {
+            assertThat(recommendation.seatId()).isEqualTo("1");
+            assertThat(recommendation.externalSeatId()).isEqualTo("999001");
+        });
+    }
+
+    @Test
     void returnsAvailableSeatsInSortedOrder() {
         when(availableSeatsService.getRoomAvailableSeats(ROOM_SQUARE, SESSION_KEY))
                 .thenReturn(emptyRoom(ROOM_SQUARE, "숭실스퀘어ON(2F)"));
