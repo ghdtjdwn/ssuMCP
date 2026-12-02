@@ -34,6 +34,7 @@ import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.auth.saint.SaintSessionStore;
 import com.ssuai.domain.auth.lms.LmsSessionStore;
 import com.ssuai.global.auth.AuthAttributes;
+import com.ssuai.global.access.AccessIdentity;
 
 @ActiveProfiles("test")
 @WebMvcTest(McpWebSessionController.class)
@@ -41,6 +42,9 @@ import com.ssuai.global.auth.AuthAttributes;
 class McpWebSessionControllerTests {
 
     private final MockMvc mockMvc;
+
+    @MockitoBean
+    private AccessIdentity accessIdentity;
 
     @MockitoBean
     private McpAuthService mcpAuthService;

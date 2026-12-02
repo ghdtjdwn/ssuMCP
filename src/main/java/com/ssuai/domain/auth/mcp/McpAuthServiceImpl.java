@@ -7,6 +7,8 @@ import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ssuai.global.access.AccessLog;
+
 @Service
 class McpAuthServiceImpl implements McpAuthService {
 
@@ -15,10 +17,12 @@ class McpAuthServiceImpl implements McpAuthService {
 
     private final McpAuthSessionStore sessionStore;
     private final McpAuthStateStore stateStore;
+    private final AccessLog accessLog;
 
-    McpAuthServiceImpl(McpAuthSessionStore sessionStore, McpAuthStateStore stateStore) {
+    McpAuthServiceImpl(McpAuthSessionStore sessionStore, McpAuthStateStore stateStore, AccessLog accessLog) {
         this.sessionStore = sessionStore;
         this.stateStore = stateStore;
+        this.accessLog = accessLog;
     }
 
     @Override
@@ -34,12 +38,17 @@ class McpAuthServiceImpl implements McpAuthService {
                 return existing.get();
             }
         }
-        return sessionStore.create();
+        return created(sessionStore.create());
     }
 
     @Override
     public McpAuthSession createSession() {
-        return sessionStore.create();
+        return created(sessionStore.create());
+    }
+
+    private McpAuthSession created(McpAuthSession session) {
+        accessLog.session("create", session.id().value());
+        return session;
     }
 
     @Override

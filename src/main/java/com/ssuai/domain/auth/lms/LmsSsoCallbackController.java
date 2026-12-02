@@ -72,7 +72,7 @@ public class LmsSsoCallbackController {
             @RequestParam(required = false) String sIdno) {
         try {
             lmsSsoService.authenticate(sToken, sIdno);
-            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, true);
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, true, sIdno, null);
             return redirect(frontendReturn("lms_ok", "1"));
         } catch (LmsAuthFailedException exception) {
             log.info("lms sso-callback auth failed: {}", exception.getMessage());

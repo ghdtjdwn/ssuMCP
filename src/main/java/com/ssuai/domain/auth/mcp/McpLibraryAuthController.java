@@ -107,8 +107,10 @@ public class McpLibraryAuthController {
             authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
             throw exception;
         }
-        authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP,
-                response.getStatusCode().is2xxSuccessful());
+        // Success is counted inside complete(), where the linked session is known.
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
+        }
         return response;
     }
 
@@ -164,6 +166,8 @@ public class McpLibraryAuthController {
         }
         credentialService.invalidate(previousLink);
         log.debug("mcp library callback: linked session={}", entry.mcpSessionId().fingerprint());
+        authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, true, request.loginId(),
+                entry.mcpSessionId().value());
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 

@@ -39,14 +39,14 @@ import jakarta.servlet.http.HttpServletRequest;
  * {@code getRemoteAddr()} rather than guessing — that fallback can never be
  * client-spoofed, only coarser (it collapses to the nearest proxy's IP).</p>
  *
- * <p>{@code X-Forwarded-For} is trusted ONLY for the narrow purpose of
- * bucketing rate-limit counters — never for authz or audit identity. When the
- * header is absent, blank, or unusable we fall back to
- * {@code getRemoteAddr()}.</p>
+ * <p>{@code X-Forwarded-For} is trusted ONLY for the narrow purposes of
+ * bucketing rate-limit counters and the coarse location of access events
+ * (ADR 0107) — never for authz or identity. When the header is absent, blank,
+ * or unusable we fall back to {@code getRemoteAddr()}.</p>
  */
-final class ClientIpResolver {
+public final class ClientIpResolver {
 
-    static final String X_FORWARDED_FOR = "X-Forwarded-For";
+    public static final String X_FORWARDED_FOR = "X-Forwarded-For";
 
     private ClientIpResolver() {
     }
@@ -63,7 +63,7 @@ final class ClientIpResolver {
      *                          client and this service (0 disables XFF
      *                          entirely and always uses {@code getRemoteAddr()})
      */
-    static String resolve(HttpServletRequest request, int trustedProxyCount) {
+    public static String resolve(HttpServletRequest request, int trustedProxyCount) {
         if (trustedProxyCount > 0) {
             String forwarded = request.getHeader(X_FORWARDED_FOR);
             if (forwarded != null && !forwarded.isBlank()) {

@@ -635,6 +635,19 @@ Flyway layout은 `classpath:db/migration/V*__*.sql,classpath:db/migration/{vendo
 
 이 규칙은 `docs/security.md`에 반복되어 있다 — 그 문서가 기준 문서이며, 이 섹션은 아키텍처 레벨의 리마인더다.
 
+누가·언제·어디서·무엇을 했는지는 접속 기록으로 남긴다([ADR 0107](adr/0107-access-events.md)).
+
+- **두 모습**: 학번·이름·학과가 있는 DB 행 `access_events`(365일)와, 가명 ref만 있는 `ssuai.access` 한 줄 JSON(Grafana Cloud 14일).
+  스키마는 `docs/security.md` §4에 있다.
+- **기록 위치**
+  - `AccessLogFilter`: `/api/**` 요청과 MCP transport 연결·종료
+  - 도구 wrapper: 모든 MCP 도구 호출
+  - `AuthMetrics.result`: 로그인 결과
+  - `McpAuthServiceImpl`: MCP 세션 생성
+- **신원**: MCP 세션의 학번은 u-SAINT·LMS 로그인 때 `mcp_sessions.student_id`에 적고, 도구 호출이 1분 캐시로 읽는다(별도 스레드, 최대 200 ms 대기).
+- **위치**: `AccessGeo`가 로컬 DB-IP Lite 파일로 국가·도시·통신사를 찾는다. 원시 IP는 어디에도 쓰지 않는다.
+- **DB 기록**: `AccessEventStore`가 크기 제한 큐와 batch insert로 요청 스레드 밖에서 쓴다. 로그인하지 않은 REST 요청은 날짜별 수만 둔다.
+
 상태 확인은 로컬 기본 profile에서 application port의 `/actuator/health`, production에서는 컨테이너
 내부 management port 8081의 `/actuator/health/readiness`를 Docker healthcheck로 사용한다. Caddy는
 application port 8080만 프록시하므로 actuator와 health detail은 공개 주소에서 404이고

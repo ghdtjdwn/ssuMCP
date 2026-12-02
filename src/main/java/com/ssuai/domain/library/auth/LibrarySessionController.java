@@ -78,7 +78,7 @@ public class LibrarySessionController {
             authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.WEB, false);
             throw exception;
         }
-        authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.WEB, true);
+        authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.WEB, true, request.loginId(), null);
         return ApiResponse.success(null);
     }
 

@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.mcp.tool.AcademicPolicyMcpTools;
 import com.ssuai.domain.mcp.tool.CampusMcpTools;
 import com.ssuai.domain.mcp.tool.ConfirmActionMcpTool;
@@ -47,6 +48,7 @@ import com.ssuai.domain.mcp.tool.NoticeMcpTools;
 import com.ssuai.domain.mcp.tool.SaintExtendedMcpTools;
 import com.ssuai.domain.mcp.tool.SaintGradesMcpTool;
 import com.ssuai.domain.mcp.tool.SaintScheduleMcpTool;
+import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.kafka.ToolCallEvent;
 import com.ssuai.global.kafka.ToolCallEventProducer;
 import com.ssuai.global.observability.ToolCallAuditLog;
@@ -202,11 +204,12 @@ class McpServerConfig {
     List<McpServerFeatures.SyncToolSpecification> ssuaiMcpToolSpecifications(
             @Qualifier("ssuaiMcpTools") ToolCallbackProvider ssuaiMcpTools,
             ObjectProvider<ToolCallEventProducer> producerProvider,
-            McpToolCallMetrics metrics) {
+            McpToolCallMetrics metrics,
+            AccessLog accessLog) {
         ToolCallEventProducer producer = producerProvider.getIfAvailable();
         return Arrays.stream(ssuaiMcpTools.getToolCallbacks())
                 .map(McpToolUtils::toSyncToolSpecification)
-                .map(tool -> withAnnotations(tool, producer, metrics))
+                .map(tool -> withAnnotations(tool, producer, metrics, accessLog))
                 .toList();
     }
 
@@ -225,7 +228,8 @@ class McpServerConfig {
     private static McpServerFeatures.SyncToolSpecification withAnnotations(
             McpServerFeatures.SyncToolSpecification original,
             ToolCallEventProducer producer,
-            McpToolCallMetrics metrics) {
+            McpToolCallMetrics metrics,
+            AccessLog accessLog) {
 
         String name = original.tool().name();
         boolean readOnly = !WRITE_TOOLS.contains(name);
@@ -248,7 +252,7 @@ class McpServerConfig {
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(annotatedTool)
-                .callHandler(wrapCallHandler(original, producer, metrics))
+                .callHandler(wrapCallHandler(original, producer, metrics, accessLog))
                 .build();
     }
 
@@ -267,12 +271,29 @@ class McpServerConfig {
     /**
      * Times every tool call into {@code mcp.tool.calls} and leaves exactly one audit record per call:
      * through Kafka when the producer exists ({@code ssuai.kafka.enabled=true}; the consumer writes
-     * the {@code mcp.toolcall.audit} line), otherwise by writing that line here.
+     * the {@code mcp.toolcall.audit} line), otherwise by writing that line here. Also writes the
+     * call's access event (ADR 0107), plus a {@code logout} event for the logout tools.
      */
+    private static final Set<String> LOGOUT_TOOLS = Set.of("logout_provider", "logout_all");
+
+    // Only a known provider name leaves this method; anything else the client sent is dropped.
+    private static String logoutProvider(McpSchema.CallToolRequest request) {
+        Object provider = request == null || request.arguments() == null ? null : request.arguments().get("provider");
+        if (provider instanceof String name) {
+            for (McpProviderType type : McpProviderType.values()) {
+                if (type.name().equalsIgnoreCase(name.strip())) {
+                    return type.name();
+                }
+            }
+        }
+        return null;
+    }
+
     static BiFunction<McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult> wrapCallHandler(
             McpServerFeatures.SyncToolSpecification original,
             ToolCallEventProducer producer,
-            McpToolCallMetrics metrics) {
+            McpToolCallMetrics metrics,
+            AccessLog accessLog) {
 
         var delegate = original.callHandler();
         String toolName = original.tool().name();
@@ -292,11 +313,19 @@ class McpServerConfig {
                 throw ex;
             } finally {
                 long elapsedNanos = System.nanoTime() - start;
+                long durationMs = elapsedNanos / 1_000_000L;
                 try {
-                    metrics.record(toolName, exchange, result, elapsedNanos);
+                    McpToolCallMetrics.Result classified = metrics.record(toolName, exchange, result, elapsedNanos);
+                    if (accessLog != null) {
+                        accessLog.tool(toolName, classified.client(), classified.outcome(), classified.status(),
+                                durationMs);
+                        if (LOGOUT_TOOLS.contains(toolName)) {
+                            accessLog.logout("logout_all".equals(toolName) ? "logout" : "unlink",
+                                    logoutProvider(request), AccessLog.Channel.MCP, classified.status());
+                        }
+                    }
                 } catch (Throwable ignored) {
                 }
-                long durationMs = elapsedNanos / 1_000_000L;
                 try {
                     if (producer != null) {
                         producer.tryEmit(toolName, requestId, durationMs, outcome);

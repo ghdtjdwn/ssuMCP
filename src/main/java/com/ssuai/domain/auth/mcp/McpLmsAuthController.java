@@ -144,12 +144,18 @@ public class McpLmsAuthController {
         }
         credentialService.invalidate(previousLink);
         log.debug("mcp lms callback: linked session={}", entry.mcpSessionId().fingerprint());
-        return completionPage(true, "LMS 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.");
+        return completionPage(true, "LMS 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.",
+                sIdno, entry.mcpSessionId().value());
     }
 
     // Every callback exit goes through here, so it is the one place to count the result.
     private ResponseEntity<String> completionPage(boolean success, String message) {
-        authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, success);
+        return completionPage(success, message, null, null);
+    }
+
+    private ResponseEntity<String> completionPage(boolean success, String message, String studentId,
+            String mcpSessionId) {
+        authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, success, studentId, mcpSessionId);
         String title = success ? "로그인 완료" : "로그인 실패";
         String html = "<!DOCTYPE html><html lang=\"ko\"><head>"
                 + "<meta charset=\"UTF-8\">"
