@@ -66,8 +66,7 @@ public class LibraryRoomAvailableSeatsMcpTool {
                                 principal.sessionId(), McpProviderType.LIBRARY.name(), data);
                     } catch (LibraryAuthRequiredException exception) {
                         log.debug("get_room_available_seats: token expired");
-                        return authHelper.<LibraryRoomAvailableSeatsResponse>buildAuthRequired(
-                                mcp_session_id, McpProviderType.LIBRARY);
+                        return authHelper.<LibraryRoomAvailableSeatsResponse>buildLibraryReauthRequired(mcp_session_id);
                     } catch (ConnectorException exception) {
                         throw new IllegalStateException(
                                 ConnectorErrorMessages.forResource("도서관 좌석", exception), exception);

@@ -88,7 +88,7 @@ class LibraryLoansMcpToolTests {
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(OPAQUE_KEY, SESSION_ID)));
         when(loansService.getLoansForSession(OPAQUE_KEY))
                 .thenThrow(new LibraryAuthRequiredException());
-        when(authHelper.<LibraryLoansResponse>buildAuthRequired(SESSION_ID, McpProviderType.LIBRARY))
+        when(authHelper.<LibraryLoansResponse>buildLibraryReauthRequired(SESSION_ID))
                 .thenReturn(stub);
 
         McpPrivateToolResponse<LibraryLoansResponse> response = tool.getMyLibraryLoans(SESSION_ID);

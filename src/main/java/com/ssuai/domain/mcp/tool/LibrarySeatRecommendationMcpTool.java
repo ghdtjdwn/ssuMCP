@@ -92,8 +92,7 @@ public class LibrarySeatRecommendationMcpTool {
             return McpPrivateToolResponse.ok(mcpSessionId, McpProviderType.LIBRARY.name(), data);
         } catch (LibraryAuthRequiredException exception) {
             log.debug("recommend_library_seats: library token expired, returning AUTH_REQUIRED");
-            return authHelper.<LibrarySeatRecommendationResponse>buildAuthRequired(
-                    mcpSessionId, McpProviderType.LIBRARY);
+            return authHelper.<LibrarySeatRecommendationResponse>buildLibraryReauthRequired(mcpSessionId);
         } catch (ConnectorException exception) {
             throw new IllegalStateException(
                     ConnectorErrorMessages.forResource("library seats", exception), exception);

@@ -83,7 +83,7 @@ class LibrarySeatRecommendationMcpToolTests {
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(OPAQUE_KEY, SESSION_ID)));
         when(recommendationService.recommend(any(), any(), any(), any(), any()))
                 .thenThrow(new LibraryAuthRequiredException());
-        when(authHelper.<LibrarySeatRecommendationResponse>buildAuthRequired(SESSION_ID, McpProviderType.LIBRARY))
+        when(authHelper.<LibrarySeatRecommendationResponse>buildLibraryReauthRequired(SESSION_ID))
                 .thenReturn(stub);
 
         McpPrivateToolResponse<LibrarySeatRecommendationResponse> response =
