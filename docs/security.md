@@ -212,7 +212,7 @@ action 도구는 공유 `action_audit` 테이블로 감사한다(출시 완료).
   오버라이드는 `application-prod.yml`에 있다 (`ssuai.auth.refresh-cookie.same-site: None`). 전체 크로스 사이트 쿠키 인증 설계는 ADR 0014 Addendum과 ADR 0095를 참조.
 - **ssuAI 측 비밀번호 없음.** ssuAI는 사용자가 선택한 비밀번호를 저장하지 않는다. u-SAINT SmartID가 자체 로그인 페이지에서 사용자의 학교 비밀번호를 처리한다. 우리는 SSO 콜백을 통해 일회용 `sToken`·`sIdno` 쿼리 파라미터만 받아, `SaintSsoService.authenticate` 내부에서 신원으로 교환하고 즉시 폐기한다. 롤링할 `BCryptPasswordEncoder`는 없다.
 - **SSO 콜백 code exchange** — u-SAINT 콜백은 refresh 쿠키를 직접 발급하지 않는다. Redis 1회용 code를 발급하고 프론트가 same-origin `POST /api/auth/exchange`로 교환하면, 그 순수 200 응답에서 access JWT와 refresh 쿠키를 받는다(ADR 0095).
-- **요청 횟수 제한** — `POST /api/library/login` 10/min, `POST /api/chat` 30/min,
+- **요청 횟수 제한** — `POST /api/library/login` 10/min, `POST /api/chat` 30/min(로그인 사용자 전용, 비로그인 요청은 401),
   `/mcp` 120/min을 신뢰한 proxy hop에서 해석한 client IP별로 제한한다. 카운터는 Redis에 두어 인스턴스가
   늘어도 공유되고, MCP in-flight 요청은 인스턴스별 per-IP 4/global 64로 추가 제한한다(초과 시 429+Retry-After).
 - **Refresh rotation** — refresh JWT는 각 `/api/auth/refresh` 호출 시 새 토큰으로 교체된다. 다만 예전 refresh 토큰도 자체 만료 전까지 재사용 가능하다. cross-site 쿠키 교체가 안정적으로 반영되지 않는 상황에서 reuse-denylist가 정상 사용자를 401로 잠그는 장애를 만들었기 때문이다.
