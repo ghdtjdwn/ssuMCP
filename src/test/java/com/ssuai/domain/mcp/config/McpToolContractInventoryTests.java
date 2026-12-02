@@ -438,7 +438,8 @@ class McpToolContractInventoryTests {
             privateWrite(
                     "prepare_reserve_library_seat", Provider.LIBRARY, Operation.PREPARE, inputs("seat_id"), inputs(),
                     "LibraryPrepareResult", "non-positive/non-numeric seat -> VALIDATION_ERROR",
-                    "existing reservation -> ACTION_CONFLICT", "creates an owner-scoped pending action only",
+                    "existing reservation -> ACTION_CONFLICT; seat not in live list -> SEAT_NOT_FOUND; seat not available -> SEAT_UNAVAILABLE",
+                    "creates an owner-scoped pending action only for a live, available seat",
                     "same owner/type/target supersedes deterministically; no upstream reservation",
                     "com.ssuai.domain.mcp.tool.LibraryReservationMcpToolTests"),
             privateWrite(
@@ -454,7 +455,8 @@ class McpToolContractInventoryTests {
             privateWrite(
                     "prepare_swap_library_seat", Provider.LIBRARY, Operation.PREPARE, inputs("new_seat_id"), inputs(),
                     "LibraryPrepareResult", "non-positive/non-numeric seat -> VALIDATION_ERROR",
-                    "NO_CURRENT_SEAT with actionId=null", "creates an owner-scoped pending action only when a seat exists",
+                    "NO_CURRENT_SEAT / SEAT_NOT_FOUND / SEAT_UNAVAILABLE with actionId=null",
+                    "creates an owner-scoped pending action only when a seat is held and the target is live and available",
                     "same current charge supersedes deterministically; no upstream write",
                     "com.ssuai.domain.mcp.tool.LibrarySwapMcpToolTests"),
             privateWrite(

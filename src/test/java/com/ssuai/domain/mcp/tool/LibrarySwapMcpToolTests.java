@@ -3,6 +3,7 @@ package com.ssuai.domain.mcp.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -20,6 +21,9 @@ import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
+import com.ssuai.domain.library.dto.PyxisSeatInfo;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService.LiveSeatLocation;
 import com.ssuai.domain.library.reservation.LibraryPrepareResult;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
@@ -35,6 +39,7 @@ class LibrarySwapMcpToolTests {
     private ActionService actionService;
     private LibrarySessionStore sessionStore;
     private LibraryReservationConnector reservationConnector;
+    private LibraryAvailableSeatsService availableSeatsService;
     private McpAuthHelper authHelper;
     private LibrarySwapMcpTool tool;
 
@@ -43,9 +48,11 @@ class LibrarySwapMcpToolTests {
         actionService = mock(ActionService.class);
         sessionStore = mock(LibrarySessionStore.class);
         reservationConnector = mock(LibraryReservationConnector.class);
+        availableSeatsService = mock(LibraryAvailableSeatsService.class);
         authHelper = mock(McpAuthHelper.class);
         tool = new LibrarySwapMcpTool(
-                actionService, sessionStore, reservationConnector, new LibrarySeatCatalogService(), authHelper);
+                actionService, sessionStore, reservationConnector, new LibrarySeatCatalogService(),
+                availableSeatsService, authHelper);
     }
 
     @Test
@@ -100,6 +107,7 @@ class LibrarySwapMcpToolTests {
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
         when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
         when(reservationConnector.getCurrentCharge(TOKEN)).thenReturn(Optional.of(current));
+        liveSeat(3196, 57, "마루열람실(6F)", "91", "available");
         ActionAudit audit42 = mockAudit(42L);
         when(actionService.createPendingMcpAction(any(), any(), any(), any(), any()))
                 .thenReturn(audit42);
@@ -123,23 +131,36 @@ class LibrarySwapMcpToolTests {
     }
 
     @Test
-    void fallsBackToSeatIdNoticeWhenSeatNotInCatalog() {
+    void doesNotCreateAPendingSwapForASeatThatDoesNotExistLive() {
         LibraryReservationResult current =
                 new LibraryReservationResult(1966801L, "열람실", "74", "09:00", "18:00");
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
         when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
         when(reservationConnector.getCurrentCharge(TOKEN)).thenReturn(Optional.of(current));
-        ActionAudit audit43 = mockAudit(43L);
-        when(actionService.createPendingMcpAction(any(), any(), any(), any(), any()))
-                .thenReturn(audit43);
+        when(availableSeatsService.findSeat(eq(999999L), eq(SESSION_KEY), any())).thenReturn(Optional.empty());
 
         McpPrivateToolResponse<LibraryPrepareResult> response = tool.prepareSwapLibrarySeat(SESSION_ID, "999999");
 
         assertThat(response.status()).isEqualTo("OK");
-        assertThat(response.data().message())
-                .contains("좌석ID 999999")
-                .contains("좌석 번호 미확인");
+        assertThat(response.data().code()).isEqualTo("SEAT_NOT_FOUND");
+        verifyNoInteractions(actionService);
+    }
+
+    @Test
+    void doesNotCreateAPendingSwapForASeatThatIsNotAvailable() {
+        LibraryReservationResult current =
+                new LibraryReservationResult(1966801L, "열람실", "74", "09:00", "18:00");
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+        when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
+        when(reservationConnector.getCurrentCharge(TOKEN)).thenReturn(Optional.of(current));
+        liveSeat(3106, 57, "마루열람실(6F)", "1", "away");
+
+        McpPrivateToolResponse<LibraryPrepareResult> response = tool.prepareSwapLibrarySeat(SESSION_ID, "3106");
+
+        assertThat(response.data().code()).isEqualTo("SEAT_UNAVAILABLE");
+        verifyNoInteractions(actionService);
     }
 
     @Test
@@ -154,7 +175,7 @@ class LibrarySwapMcpToolTests {
         when(actionService.createPendingMcpAction(any(), any(), any(), any(), any()))
                 .thenReturn(audit44);
 
-        // externalSeatId 3044 is in 대학원열람실(6F), audience graduate_only
+        liveSeat(3044, 58, "대학원열람실(6F)", "1", "available");
         McpPrivateToolResponse<LibraryPrepareResult> response = tool.prepareSwapLibrarySeat(SESSION_ID, "3044");
 
         assertThat(response.status()).isEqualTo("OK");
@@ -173,6 +194,12 @@ class LibrarySwapMcpToolTests {
         assertThatThrownBy(() -> tool.prepareSwapLibrarySeat(SESSION_ID, "abc"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must be a number");
+    }
+
+    private void liveSeat(long id, int roomId, String roomName, String label, String status) {
+        when(availableSeatsService.findSeat(eq(id), eq(SESSION_KEY), any()))
+                .thenReturn(Optional.of(new LiveSeatLocation(
+                        roomId, roomName, new PyxisSeatInfo((int) id, label, "일반용", status, 0, 0))));
     }
 
     private static ActionAudit mockAudit(long id) {

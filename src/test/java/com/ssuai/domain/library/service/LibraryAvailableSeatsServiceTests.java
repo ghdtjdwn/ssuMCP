@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -46,6 +47,37 @@ class LibraryAvailableSeatsServiceTests {
                 + response.inactiveSeats() + response.otherSeats())
                 .isEqualTo(response.physicalTotalSeats());
         verify(cache).get(57, null);
+    }
+
+    @Test
+    void findSeatReadsOnlyTheHintRoomWhenTheSeatIsThere() {
+        LibraryRoomSeatCache cache = mock(LibraryRoomSeatCache.class);
+        LibraryAvailableSeatsService service =
+                new LibraryAvailableSeatsService(cache, mock(LibrarySessionStore.class), "mock");
+        when(cache.get(eq(57), isNull())).thenReturn(stubSeats());
+        int id = stubSeats().getFirst().externalSeatId();
+
+        assertThat(service.findSeat(id, "session", 57))
+                .hasValueSatisfying(found -> {
+                    assertThat(found.roomId()).isEqualTo(57);
+                    assertThat(found.roomName()).isEqualTo("마루열람실(6F)");
+                });
+        verify(cache).get(57, null);
+        verifyNoMoreInteractions(cache);
+    }
+
+    @Test
+    void findSeatFallsBackToOtherRoomsAndReturnsEmptyForUnknownIds() {
+        LibraryRoomSeatCache cache = mock(LibraryRoomSeatCache.class);
+        LibraryAvailableSeatsService service =
+                new LibraryAvailableSeatsService(cache, mock(LibrarySessionStore.class), "mock");
+        when(cache.get(anyInt(), isNull())).thenReturn(List.of());
+        when(cache.get(eq(54), isNull())).thenReturn(stubSeats());
+        int id = stubSeats().getFirst().externalSeatId();
+
+        assertThat(service.findSeat(id, "session", 57))
+                .hasValueSatisfying(found -> assertThat(found.roomId()).isEqualTo(54));
+        assertThat(service.findSeat(99999999L, "session", null)).isEmpty();
     }
 
     @Test

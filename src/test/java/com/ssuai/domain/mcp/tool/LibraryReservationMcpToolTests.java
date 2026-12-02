@@ -20,6 +20,9 @@ import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
+import com.ssuai.domain.library.dto.PyxisSeatInfo;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService.LiveSeatLocation;
 import com.ssuai.domain.library.reservation.LibraryPrepareResult;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 
@@ -33,6 +36,7 @@ class LibraryReservationMcpToolTests {
     private ActionService actionService;
     private LibrarySessionStore sessionStore;
     private LibraryReservationConnector reservationConnector;
+    private LibraryAvailableSeatsService availableSeatsService;
     private McpAuthHelper authHelper;
     private LibraryReservationMcpTool tool;
 
@@ -41,9 +45,11 @@ class LibraryReservationMcpToolTests {
         actionService = mock(ActionService.class);
         sessionStore = mock(LibrarySessionStore.class);
         reservationConnector = mock(LibraryReservationConnector.class);
+        availableSeatsService = mock(LibraryAvailableSeatsService.class);
         authHelper = mock(McpAuthHelper.class);
         tool = new LibraryReservationMcpTool(
-                actionService, sessionStore, reservationConnector, new LibrarySeatCatalogService(), authHelper);
+                actionService, sessionStore, reservationConnector, new LibrarySeatCatalogService(),
+                availableSeatsService, authHelper);
     }
 
     @Test
@@ -72,7 +78,7 @@ class LibraryReservationMcpToolTests {
         when(actionService.createPendingMcpAction(any(), any(), any(), any(), any()))
                 .thenReturn(audit1);
 
-        // externalSeatId 3196 is visible seat 91 in 마루열람실(6F)
+        liveSeat(3196, 57, "마루열람실(6F)", "91", "available");
         McpPrivateToolResponse<LibraryPrepareResult> response =
                 tool.prepareReserveLibrarySeat(SESSION_ID, "3196");
 
@@ -98,12 +104,68 @@ class LibraryReservationMcpToolTests {
         when(actionService.createPendingMcpAction(any(), any(), any(), any(), any()))
                 .thenReturn(audit2);
 
-        // externalSeatId 3044 is in 대학원열람실(6F), audience graduate_only
+        liveSeat(3044, 58, "대학원열람실(6F)", "1", "available");
         McpPrivateToolResponse<LibraryPrepareResult> response =
                 tool.prepareReserveLibrarySeat(SESSION_ID, "3044");
 
         assertThat(response.status()).isEqualTo("OK");
         assertThat(response.data().message()).contains("대학원 전용");
+    }
+
+    private void stubLinkedSession() {
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+        when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
+        when(reservationConnector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
+    }
+
+    @Test
+    void previewNamesTheSeatFromLiveDataNotFromTheCatalog() {
+        stubLinkedSession();
+        ActionAudit audit3 = mockAudit(3L);
+        when(actionService.createPendingMcpAction(any(), any(), any(), any(), any())).thenReturn(audit3);
+        // The catalog says 3196 is 마루열람실(6F) 91; the live list says it is 오픈열람실(2F) 7.
+        liveSeat(3196, 54, "오픈열람실(2F)", "7", "available");
+
+        McpPrivateToolResponse<LibraryPrepareResult> response =
+                tool.prepareReserveLibrarySeat(SESSION_ID, "3196");
+
+        assertThat(response.data().message()).contains("오픈열람실(2F) 7번 좌석").doesNotContain("마루열람실");
+    }
+
+    @Test
+    void doesNotCreateAPendingActionForASeatThatDoesNotExistLive() {
+        stubLinkedSession();
+        when(availableSeatsService.findSeat(eq(99999999L), eq(SESSION_KEY), any())).thenReturn(Optional.empty());
+
+        McpPrivateToolResponse<LibraryPrepareResult> response =
+                tool.prepareReserveLibrarySeat(SESSION_ID, "99999999");
+
+        assertThat(response.status()).isEqualTo("OK");
+        assertThat(response.data().code()).isEqualTo("SEAT_NOT_FOUND");
+        assertThat(response.data().actionId()).isNull();
+        verifyNoInteractions(actionService);
+    }
+
+    @Test
+    void doesNotCreateAPendingActionForASeatThatIsNotAvailable() {
+        stubLinkedSession();
+        liveSeat(3106, 57, "마루열람실(6F)", "1", "occupied");
+
+        McpPrivateToolResponse<LibraryPrepareResult> response =
+                tool.prepareReserveLibrarySeat(SESSION_ID, "3106");
+
+        assertThat(response.data().code()).isEqualTo("SEAT_UNAVAILABLE");
+        assertThat(response.data().actionId()).isNull();
+        assertThat(response.data().message()).contains("마루열람실(6F) 1번 좌석").contains("사용 중")
+                .contains("wait_for_library_seat");
+        verifyNoInteractions(actionService);
+    }
+
+    private void liveSeat(long id, int roomId, String roomName, String label, String status) {
+        when(availableSeatsService.findSeat(eq(id), eq(SESSION_KEY), any()))
+                .thenReturn(Optional.of(new LiveSeatLocation(
+                        roomId, roomName, new PyxisSeatInfo((int) id, label, "일반용", status, 0, 0))));
     }
 
     private static ActionAudit mockAudit(long id) {
