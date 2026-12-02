@@ -54,9 +54,13 @@
 | 인증 관리 | provider별 로그인 URL 발급, 세션 상태 조회, 해제 | `start_auth`, `get_auth_status`, `logout_all` |
 | 개인 (u-SAINT · LMS · 도서관 로그인) | 시간표·성적·GPA 시뮬레이션·졸업요건·장학금, LMS 과제·대시보드·자료 내보내기, 좌석 실시간 조회·추천·예약·대기·반납 | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
 
-개인 도구는 로그인 전에는 `AUTH_REQUIRED`와 로그인 URL을 돌려주고, 좌석 예약·반납·변경과 LMS
-내보내기는 `prepare_* → confirm_action` 두 단계로만 실행된다. 도구별 인자와 Claude Desktop·Cursor
-설정, ChatGPT OAuth 흐름은 [MCP 도구·인증 문서](docs/mcp-tools.md)에 있다.
+개인 도구는 세션이 있어도 provider 로그인 전이면 `AUTH_REQUIRED`와 로그인 URL을, 세션이 없으면
+`NO_SESSION`을 돌려준다. 좌석 조회·추천(`recommend_library_seats` 등)도 도서관 로그인이 필요하다.
+`start_auth`가 발급한 URL로 로그인하되, SAINT와 LMS는 학교 SSO가 브라우저 세션당 복귀 URL 하나만
+유지하므로 한 번에 하나씩 끝낸다. 좌석 예약·반납·변경은 `prepare_* → confirm_action`, LMS 내보내기는
+`prepare_lms_material_export`(또는 `export_all_lms_materials`) → `confirm_lms_material_export`
+두 단계로만 실행된다. 도구별 인자와 Claude Desktop·Cursor 설정, ChatGPT OAuth 흐름은
+[MCP 도구·인증 문서](docs/mcp-tools.md)에 있다.
 
 | 인증된 졸업요건 조회 | 승인 후 도서관 좌석 예약 |
 | --- | --- |
@@ -115,8 +119,8 @@ ssuAI REST/BFF 또는 MCP client
 ```
 
 - 공개 조회는 인증 없이 사용하고, 개인 조회는 OAuth subject 또는 소유권이 확인된 MCP 세션에만 연결한다.
-- 좌석 예약·이석·반납과 LMS 내보내기는 `prepare_* → confirm_action`으로 분리해 사용자 승인 전에
-  실행하지 않는다. `wait_for_library_seat`는 호출 자체가 자동 예약 동의이고, `cancel_library_wait`는
+- 좌석 예약·이석·반납은 `prepare_* → confirm_action`, LMS 내보내기는 `prepare_*`/`export_all_lms_materials`
+  → `confirm_lms_material_export`로 분리해 사용자 승인 전에 실행하지 않는다. `wait_for_library_seat`는 호출 자체가 자동 예약 동의이고, `cancel_library_wait`는
   명시적 대기 취소를 즉시 수행하는 예외다.
 - 예약 intent는 PostgreSQL 행 잠금과 claim lease를 정합성 기준으로 삼고, 좌석별 Redisson lock은 중복
   upstream write를 줄이는 보조 계층으로 사용한다.
@@ -137,7 +141,7 @@ ssuAI REST/BFF 또는 MCP client
 | 검증되지 않은 이미지의 자동 배포 | test/JaCoCo gate 뒤 multi-arch image publish, 서버 타이머가 공개 주소 확인 뒤 교체·실패 시 롤백 — [CI workflow](.github/workflows/ci.yml) · [배포 runbook](deploy/README.md) |
 | 운영 장애의 재현과 예방 | [troubleshooting highlights](docs/troubleshooting-highlights.md) · [부하 실험](docs/performance/library-agent-load-test.md) |
 
-주요 스택은 Java 21, Spring Boot 4.1, Spring AI, PostgreSQL, Redis/Redisson, Kafka, Resilience4j,
+주요 스택은 Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka, Resilience4j,
 Testcontainers, Docker Compose, GitHub Actions, GHCR다. u-SAINT 커넥터는 Rust 라이브러리 rusaint를 uniffi로
 생성한 Kotlin 바인딩으로 호출한다. 운영 환경은 2026-10-15부터 단일 VM의 Docker Compose와 Caddy이며
 ([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md)), 이관 때 이전 k3s/ArgoCD/Helm 정의와
@@ -165,7 +169,7 @@ SSUAI_LIBRARY_REDIS_ENABLED=false ./gradlew bootRun
 기동 뒤 확인:
 
 ```text
-http://localhost:8080/actuator/health      {"status":"UP"}
+http://localhost:8080/actuator/health      "status":"UP"
 http://localhost:8080/swagger-ui/index.html REST 문서
 http://localhost:8080/mcp                   MCP Streamable HTTP (POST 전용)
 ```
@@ -195,6 +199,9 @@ http://localhost:8080/mcp                   MCP Streamable HTTP (POST 전용)
 ## 범위와 제약
 
 - 비공식 프로젝트다. 학교 웹페이지나 비공개 API가 바뀌면 connector가 일시적으로 동작하지 않을 수 있다.
+- 기숙사 식단(`get_dorm_weekly_meal`, `GET /api/dorm/meals/this-week`)은 현재 운영 환경에서 동작하지
+  않는다. 기숙사 사이트가 클라우드 사업자 네트워크의 요청에 식단 대신 안내 페이지를 응답해 서버가
+  `CONNECTOR_UNAVAILABLE`(HTTP 503)을 반환한다. 커넥터와 파서는 그 밖의 네트워크(로컬 실행 포함)에서 동작한다.
 - 개인 도구는 유효한 학교 계정과 해당 provider 인증이 필요하다. provider 세션 토큰은 AES-GCM으로
   암호화해 저장하고 도구 응답이나 로그에 노출하지 않는다.
 - 공개 endpoint는 단일 VM(Docker Compose, 인스턴스 1개) 위의 프로젝트 운영 환경이며 상용 SLA를 제공하지
