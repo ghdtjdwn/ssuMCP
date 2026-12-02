@@ -149,7 +149,16 @@ public class McpAuthMcpTools {
                 state.expiresAt(),
                 "Open this exact loginUrl in a browser: " + loginUrl
                         + " Do not substitute a PlayMCP or connector page URL. "
-                        + "After login is complete, call private tools with mcp_session_id.");
+                        + "After login is complete, call private tools with mcp_session_id."
+                        + smartIdNote(providerType));
+    }
+
+    // SmartID keeps one return URL per browser session, so two SAINT/LMS logins opened together both
+    // return to the same callback and the second fails with an already-consumed state.
+    private static String smartIdNote(McpProviderType providerType) {
+        return providerType == McpProviderType.LIBRARY ? ""
+                : " SAINT and LMS share the school SSO: finish this login before opening another SAINT or LMS"
+                        + " loginUrl in the same browser.";
     }
 
     @Tool(

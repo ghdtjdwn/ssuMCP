@@ -10,8 +10,10 @@ import com.ssuai.domain.notice.dto.Notice;
 import com.ssuai.domain.notice.service.NoticeService;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -69,10 +71,7 @@ public class LmsDashboardService {
                 : List.of();
 
         // 5. Build message
-        int deadlineCount = sortedDeadlines.size();
-        String message = deadlineCount == 0
-                ? "현재 제출 기한이 다가온 과제·퀴즈가 없습니다."
-                : String.format("제출 기한이 다가온 과제·퀴즈가 %d개 있습니다.", deadlineCount);
+        String message = deadlineMessage(sortedDeadlines, Instant.now());
 
         return new LmsDashboardResponse(
                 sortedDeadlines, calendarEvents, notices, termName, message,
@@ -122,5 +121,28 @@ public class LmsDashboardService {
                 })
                 .sorted(Comparator.comparing(AcademicCalendarEvent::date))
                 .toList();
+    }
+
+    // upcomingDeadlines lists every unsubmitted item that has a due date, including ones already past it,
+    // so the summary must not call a missed deadline "upcoming".
+    static String deadlineMessage(List<AssignmentItem> deadlines, Instant now) {
+        long overdue = deadlines.stream().filter(item -> isPast(item.dueDate(), now)).count();
+        long upcoming = deadlines.size() - overdue;
+        if (overdue == 0) {
+            return upcoming == 0
+                    ? "현재 제출 기한이 다가온 과제·퀴즈가 없습니다."
+                    : String.format("제출 기한이 다가온 과제·퀴즈가 %d개 있습니다.", upcoming);
+        }
+        return upcoming == 0
+                ? String.format("제출 기한이 다가온 과제·퀴즈는 없고, 기한이 지난 미제출 항목이 %d개 있습니다.", overdue)
+                : String.format("제출 기한이 다가온 과제·퀴즈가 %d개, 기한이 지난 미제출 항목이 %d개 있습니다.", upcoming, overdue);
+    }
+
+    private static boolean isPast(String dueDate, Instant now) {
+        try {
+            return Instant.parse(dueDate).isBefore(now);
+        } catch (DateTimeParseException exception) {
+            return false;
+        }
     }
 }
