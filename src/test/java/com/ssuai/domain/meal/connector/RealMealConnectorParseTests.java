@@ -71,4 +71,16 @@ class RealMealConnectorParseTests {
                         "잡곡밥"
                 );
     }
+
+    @Test
+    void parseKeepsOnlyDishesFromSpecialMenuNoticeBlock() throws Exception {
+        Document document = Jsoup.parse(
+                Path.of("src/test/resources/fixtures/meal/special-menu-notice.html").toFile(),
+                StandardCharsets.UTF_8.name());
+
+        MealResponse response = RealMealConnector.parse(DATE, "학생식당", document);
+
+        assertThat(response.meals()).singleElement().satisfies(meal -> assertThat(meal.menu())
+                .containsExactly("장어덮밥", "왕새우튀김*", "타르타르소스", "락교&꼬들단무지", "유부미소장국", "청귤주스"));
+    }
 }
