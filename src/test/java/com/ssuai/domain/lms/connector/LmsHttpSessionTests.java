@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssuai.domain.auth.lms.LmsCookies;
@@ -70,6 +73,47 @@ class LmsHttpSessionTests {
         assertThat(second.getHeader("Cookie")).contains("route=rotated");
         assertThat(store.health("owner-a").orElseThrow().health())
                 .isEqualTo(McpProviderHealth.VALID);
+    }
+
+    @Test
+    void expiredBearerTokenAsksForLoginWithoutCallingTheUpstream() {
+        putToken(jwtExpiringAt(Instant.now().minusSeconds(60)));
+
+        assertThatThrownBy(() -> store.withSession("owner-a", provider -> {
+            http(provider.cookies()).getJson(url("/api"), true);
+            return null;
+        })).isInstanceOf(LmsSessionExpiredException.class);
+
+        assertThat(server.getRequestCount()).isZero();
+        assertThat(store.health("owner-a").orElseThrow().health()).isEqualTo(McpProviderHealth.EXPIRED);
+    }
+
+    @Test
+    void unexpiredBearerTokenIsSent() throws Exception {
+        String token = jwtExpiringAt(Instant.now().plusSeconds(3600));
+        putToken(token);
+        server.enqueue(json("{\"ok\":true}"));
+
+        store.withSession("owner-a", provider -> {
+            http(provider.cookies()).getJson(url("/api"), true);
+            return null;
+        });
+
+        assertThat(server.takeRequest().getHeader("Authorization")).isEqualTo("Bearer " + token);
+    }
+
+    private void putToken(String token) {
+        LmsCookieJar jar = LmsCookieJar.fromLegacyHeader("xn_api_token=" + token, URI.create(url("/")));
+        store.putForSession("owner-a", "upstream-user",
+                new LmsCookies("xn_api_token=" + token, null, 0L, jar.serialize()));
+    }
+
+    private static String jwtExpiringAt(Instant expiry) {
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        return encoder.encodeToString("{\"alg\":\"HS256\"}".getBytes(StandardCharsets.UTF_8))
+                + "." + encoder.encodeToString(
+                        ("{\"exp\":" + expiry.getEpochSecond() + "}").getBytes(StandardCharsets.UTF_8))
+                + ".signature";
     }
 
     @Test

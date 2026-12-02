@@ -8,6 +8,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
@@ -85,6 +87,12 @@ final class LmsHttpSession {
                 if (bearer == null || bearer.isBlank()) {
                     throw new LmsSessionExpiredException("LMS bearer credential is missing");
                 }
+                // The stored session can outlive the token (its TTL slides on every call), and the
+                // upstream answers an expired token with HTTP 400, not 401 (seen 2026-12-02) — which
+                // would be reported as a protocol change instead of asking the user to sign in again.
+                if (isExpiredJwt(bearer)) {
+                    throw new LmsSessionExpiredException("LMS bearer credential has expired");
+                }
                 builder.header("Authorization", "Bearer " + bearer);
             }
             try {
@@ -147,6 +155,20 @@ final class LmsHttpSession {
             return;
         }
         snapshot = sessionStore.mergeCookieJar(snapshot, cookieHandler.jar().serialize());
+    }
+
+    /** True only for a JWT whose {@code exp} has passed; anything unreadable is left to the upstream. */
+    private boolean isExpiredJwt(String token) {
+        String[] parts = token.split("\\.");
+        if (parts.length != 3) {
+            return false;
+        }
+        try {
+            JsonNode exp = objectMapper.readTree(Base64.getUrlDecoder().decode(parts[1])).path("exp");
+            return exp.isNumber() && Instant.ofEpochSecond(exp.asLong()).isBefore(Instant.now());
+        } catch (IOException | IllegalArgumentException exception) {
+            return false;
+        }
     }
 
     private static void classify(int status, URI finalUri, String body, String contentType) {
