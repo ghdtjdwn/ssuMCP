@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -13,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -69,18 +71,28 @@ class MealControllerTests {
 
     @Test
     void getWeeklyMealsWithStartDateReturnsSuccessEnvelope() throws Exception {
-        LocalDate startDate = LocalDate.of(2026, 5, 4);
-        WeeklyMealResponse response = new WeeklyMealResponse(startDate, LocalDate.of(2026, 5, 10), List.of());
+        LocalDate startDate = LocalDate.now(ZoneId.of("Asia/Seoul")).minusWeeks(2);
+        WeeklyMealResponse response = new WeeklyMealResponse(startDate, startDate.plusDays(6), List.of());
         when(weeklyMealService.fetchWeeklyMeals(startDate)).thenReturn(response);
 
-        mockMvc.perform(get("/api/meals/weekly").param("startDate", "2026-05-04"))
+        mockMvc.perform(get("/api/meals/weekly").param("startDate", startDate.toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.startDate").value("2026-05-04"))
-                .andExpect(jsonPath("$.data.endDate").value("2026-05-10"))
+                .andExpect(jsonPath("$.data.startDate").value(startDate.toString()))
+                .andExpect(jsonPath("$.data.endDate").value(startDate.plusDays(6).toString()))
                 .andExpect(jsonPath("$.error").value(nullValue()))
                 .andExpect(jsonPath("$.traceId").value(not(emptyOrNullString())));
 
         verify(weeklyMealService).fetchWeeklyMeals(startDate);
+    }
+
+    @Test
+    void getWeeklyMealsRejectsStartDateFarFromToday() throws Exception {
+        for (String startDate : List.of("2020-01-06", "2099-01-05")) {
+            mockMvc.perform(get("/api/meals/weekly").param("startDate", startDate))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"));
+        }
+        verifyNoInteractions(weeklyMealService);
     }
 
     @Test

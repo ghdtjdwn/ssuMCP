@@ -59,6 +59,8 @@ class RealMealConnector implements MealConnector {
     private static final Pattern STAR_PREFIX_PATTERN = Pattern.compile("^★\\s*");
     private static final Pattern TRAILING_DASH_PATTERN = Pattern.compile("\\s*-\\s*$");
     private static final Pattern HANGUL_PATTERN = Pattern.compile("[가-힣]");
+    private static final Pattern NOTICE_SENTENCE_PATTERN = Pattern.compile("니다\\.?$");
+    private static final Set<String> NOTICE_LABELS = Set.of("제공일시", "메뉴 구성");
     private static final List<String> METADATA_MARKERS = List.of(
             "*알러지유발식품", "알러지유발식품", "*원산지", "원산지");
     private static final long DEFAULT_MIN_INTERVAL_MS = 1_000L;
@@ -280,6 +282,10 @@ class RealMealConnector implements MealConnector {
                 && !token.startsWith("[")
                 && !token.startsWith("*")
                 && !token.startsWith("-")  // filters add-on items like "-면추가", "-삶은계란"
+                // special-menu notice block: "제공일시: 12. 02.(수) 11:20~", "메뉴 구성", "... 특식 제공됩니다."
+                && !token.startsWith(":")
+                && !NOTICE_LABELS.contains(token)
+                && !NOTICE_SENTENCE_PATTERN.matcher(token).find()
                 && !token.contains("알러지")
                 && !token.contains("원산지")
                 && HANGUL_PATTERN.matcher(token).find();
