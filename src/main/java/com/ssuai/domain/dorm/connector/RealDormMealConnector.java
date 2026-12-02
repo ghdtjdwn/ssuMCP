@@ -56,6 +56,8 @@ class RealDormMealConnector implements DormMealConnector {
     private static final String CHARSET = "EUC-KR";
     static final String RESTAURANT = "레지던스홀 기숙사 식당";
 
+    private static final String MAINTENANCE_MARKER = "업데이트 준비중";
+
     private static final long DEFAULT_MIN_INTERVAL_MS = 1_000L;
     private static final int DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -138,6 +140,10 @@ class RealDormMealConnector implements DormMealConnector {
     static WeeklyMealResponse parse(Document document) {
         Elements rows = document.select("table.boxstyle02 tbody tr");
         if (rows.isEmpty()) {
+            // Upstream serves a vendor "업데이트 준비중" placeholder (HTTP 200) to blocked IPs: not a layout change.
+            if (document.text().contains(MAINTENANCE_MARKER)) {
+                throw new ConnectorUnavailableException();
+            }
             throw new ConnectorParseException();
         }
 
