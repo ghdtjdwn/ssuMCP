@@ -5,7 +5,7 @@
 | 관찰일 | 2026-07-16 |
 | 영향 | 일반 첨부 ZIP이 포함된 LMS 전체 강의자료 다운로드 링크가 파일 생성 실패 페이지를 표시함 |
 | 비교군 | PDF 70개 성공, `contentType=file` ZIP 4개 실패, 두 집합을 합치면 전체 실패 |
-| 상태 | resolver·worker 회귀 수정 및 fixture 검증 완료, 실계정 일반 첨부 종단 재검증 대기 |
+| 상태 | 2026-12-02 실계정 재검증으로 원인 확정, 일반 첨부 전용 다운로드 경로 추가 |
 
 ## 기대 동작과 실제 동작
 
@@ -52,3 +52,19 @@
 - 실제 일반 첨부 4개가 다른 trusted-origin 또는 별도 attachment API를 요구한다면 부분 ZIP은 전체 실패를 막지만 해당 파일 복구에는 추가 resolver가 필요하다. 새 계측과 누락 보고서로 metadata와 download 단계를 구분한 뒤 보완한다.
 - 5분을 넘는 멀티포드 build에는 별도의 lease heartbeat와 owner별 `.part` 파일이 필요하다. 이번 비교 작업은 이 시간 경계를 넘지 않았으므로 원인 수정과 분리한다.
 - 다운로드 TTL이 확인 시점부터 시작해 긴 build가 사용 시간을 잠식하는 계약은 별도 후속 결정으로 남긴다.
+
+## 2026-12-02 실계정 재검증과 원인 확정
+
+부분 ZIP과 누락 보고서는 의도대로 동작했다. PDF 1개와 일반 첨부 2개를 선택한 작업은 `READY`가 되었고, ZIP에는 PDF와 `_ssuAI_export_report.txt`(누락 2건, "다운로드 정보 응답 오류")가 들어 있었다. 일반 첨부 자체는 여전히 받지 못했다.
+
+원인은 위 1번 가설(절대 URL)이 아니었다. Commons의 player metadata 엔드포인트(`content.php?content_id=…`)는 문서형(`sharedocs`) 자료에는 XML을 돌려주지만, `contentType=file`인 일반 첨부에는 XML 대신 `Not Supported Content Type`이라는 26바이트 본문을 돌려준다. resolver는 이를 XML 파싱 실패로 처리해 항목을 제외했다. 2026학년도 2학기 한 과목에서 자료 44개 중 18개가 이 유형이었다.
+
+일반 첨부의 viewer 페이지(`/em/<content_id>`)에 있는 다운로드 버튼은 콘텐츠 단위 엔드포인트(`act=dispXn_media_content2013DownloadContent&content_id=…`)를 쓴다. 이 주소로 일반 첨부 2건과 문서형 PDF 1건이 모두 `Content-Disposition: attachment`와 함께 내려오는 것을 확인했다.
+
+같은 점검에서 아직 열리지 않은 주차의 항목이 모두 `content_id: "not_open"`으로 내려오고, 이것이 내려받을 수 있는 자료처럼 목록에 들어가는 것도 확인했다. 이 placeholder로 다운로드를 요청하면 HTTP 200 `text/html` 안내 스크립트가 온다.
+
+### 추가 수정
+
+- metadata 응답이 `Not Supported Content Type`이면 콘텐츠 단위 다운로드 주소를 쓴다. 문서형 자료는 기존 metadata 경로를 그대로 쓴다.
+- `content_id`가 `not_open`인 항목은 자료 목록에서 제외하고, 다운로드 해석 대상에서도 뺀다.
+- 실제 다운로드 단계는 지금처럼 `text/html` 응답을 파일로 받아들이지 않는다.
