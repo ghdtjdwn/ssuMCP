@@ -1,6 +1,7 @@
 package com.ssuai.domain.library.connector;
 
 import java.util.List;
+import java.util.Set;
 
 import com.ssuai.domain.library.dto.LibraryFloor;
 import com.ssuai.domain.library.dto.LibrarySeatStatusResponse;
@@ -21,4 +22,13 @@ public interface LibrarySeatConnector {
      * @param token  Pyxis-Auth-Token; null for mock connector
      */
     List<PyxisSeatInfo> fetchRoomSeats(int roomId, String token);
+
+    /**
+     * Rooms the seat-rooms list marks as not taking reservations right now ({@code isChargeable=false}).
+     * Such a room lists every seat as available while refusing every reservation. Rooms the list does
+     * not mention are not included. Empty for a connector without that list.
+     */
+    default Set<Integer> fetchClosedRoomIds(String token) {
+        return Set.of();
+    }
 }

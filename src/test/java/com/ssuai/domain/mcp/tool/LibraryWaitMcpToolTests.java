@@ -142,6 +142,31 @@ class LibraryWaitMcpToolTests {
     }
 
     @Test
+    void aSeatTakenBetweenPrepareAndConfirmTellsTheCallerToPickAnotherSeat() {
+        // prepare -> confirm race: the confirmed reservation intent ends FAILED_RACE.
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+        when(transactions.isOwnedByMcpSession(eq(22L), eq(SESSION_ID), eq(SESSION_KEY))).thenReturn(true);
+        when(transactions.findById(22L))
+                .thenReturn(Optional.of(intentView(22L, LibraryReservationIntentStatus.FAILED_RACE)));
+
+        McpPrivateToolResponse<String> response = tool.getLibraryWaitStatus(SESSION_ID, 22L);
+
+        assertThat(response.data())
+                .contains("FAILED_RACE")
+                .contains("recommend_library_seats")
+                .contains("do not retry the same seat")
+                .doesNotContain("to poll");
+    }
+
+    @Test
+    void everyStatusHasANextAction() {
+        for (LibraryReservationIntentStatus status : LibraryReservationIntentStatus.values()) {
+            assertThat(LibraryWaitMcpTool.nextAction(status)).isNotBlank();
+        }
+    }
+
+    @Test
     void getWaitStatusWithIntentIdNotOwnedByCallerReturnsNoIntentMessage() {
         // IDOR guard (mirrors the SSE subscribe endpoint): a guessable intentId belonging to
         // another session must not leak that session's reservation outcome.

@@ -5,8 +5,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -105,6 +107,41 @@ public class RealLibrarySeatConnector implements LibrarySeatConnector {
     public List<PyxisSeatInfo> fetchRoomSeats(int roomId, String token) {
         String body = callRoomSeatsUpstream(roomId, token);
         return parseRoomSeatsBody(body);
+    }
+
+    @Override
+    public Set<Integer> fetchClosedRoomIds(String token) {
+        JsonNode list = roomList(callUpstream(token));
+        Set<Integer> closed = new LinkedHashSet<>();
+        for (JsonNode room : list) {
+            if (room.path("isChargeable").isBoolean() && !room.path("isChargeable").asBoolean()) {
+                closed.add(room.path("id").asInt(-1));
+            }
+        }
+        return Set.copyOf(closed);
+    }
+
+    private JsonNode roomList(String body) {
+        if (body == null || body.isBlank()) {
+            throw new ConnectorParseException();
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(body);
+        } catch (Exception exception) {
+            throw new ConnectorParseException(exception);
+        }
+        if (!root.path("success").asBoolean(false)) {
+            if (NEED_LOGIN_CODE.equals(root.path("code").asText(""))) {
+                throw new LibraryAuthRequiredException();
+            }
+            throw new ConnectorParseException();
+        }
+        JsonNode list = root.path("data").path("list");
+        if (!list.isArray()) {
+            throw new ConnectorParseException();
+        }
+        return list;
     }
 
     private String callUpstream(String token) {
