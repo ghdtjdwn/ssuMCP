@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentTransactions;
+import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentStatus;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentView;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationPreferenceNormalizer;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationRegistrationResult;
@@ -175,7 +176,7 @@ public class LibraryWaitMcpTool {
     }
 
     private String statusMessage(LibraryReservationIntentView view) {
-        return "intentId=%d, status=%s, attempts=%d, targetSeatId=%s, nextAttemptAt=%s, expiresAt=%s, completedAt=%s, outcome=%s, message=%s. Next action: use get_library_wait_status to poll, or cancel_library_wait before reservation starts."
+        return "intentId=%d, status=%s, attempts=%d, targetSeatId=%s, nextAttemptAt=%s, expiresAt=%s, completedAt=%s, outcome=%s, message=%s. Next action: %s"
                 .formatted(
                         view.intentId(),
                         view.status(),
@@ -185,7 +186,24 @@ public class LibraryWaitMcpTool {
                         view.expiresAt(),
                         view.completedAt(),
                         view.outcomeCode(),
-                        view.outcomeMessage());
+                        view.outcomeMessage(),
+                        nextAction(view.status()));
+    }
+
+    /** What the caller should do next; a finished intent is not polled again. */
+    static String nextAction(LibraryReservationIntentStatus status) {
+        return switch (status) {
+            case REQUESTED, WAITING_FOR_SEAT, RESERVING ->
+                    "use get_library_wait_status to poll, or cancel_library_wait before reservation starts.";
+            case SUCCEEDED -> "none; the seat is reserved. get_my_library_seat shows it.";
+            case FAILED_RACE -> "this seat could not be reserved: someone else took it first, or its room is "
+                    + "not taking reservations now. Tell the user the seat is gone (자리가 이미 배정됐어요) and "
+                    + "pick another seat with recommend_library_seats or get_room_available_seats, then prepare "
+                    + "it again; do not retry the same seat.";
+            case FAILED_AUTH -> "the library connection expired; the user must reconnect the library.";
+            case FAILED_UPSTREAM -> "the library system did not answer; try again shortly.";
+            case CANCELLED, EXPIRED -> "none; register a new wait if the user still wants a seat.";
+        };
     }
 
     private String cancelMessage(LibraryReservationIntentView view) {

@@ -6,7 +6,7 @@
 | 상태 | Accepted — 구현 |
 | 범위 | `domain.library.reservation.intent`(`LibraryReservationWorker`·`LibraryReservationSeatSelector`), `domain.library.recommendation.LibrarySeatCatalogService` |
 | 연관 ADR | [0022](0022-library-reservation-intent-queue.md)(intent queue), [0059](0059-reservation-audit-single-source-of-truth.md)(worker가 예약 감사의 단일 진실원천), [0080](0080-multipod-shared-ratelimit-dualcap.md)(Pyxis read/write dual cap) |
-| 후속 결정 | [0097](0097-pyxis-read-cap-fanout-sizing.md)에서 read cap을 cluster 20/s, per-user 8/s로 조정했다. |
+| 후속 결정 | [0097](0097-pyxis-read-cap-fanout-sizing.md)에서 read cap을 cluster 20/s, per-user 8/s로 조정했다. [0108](0108-wait-keeps-looking-and-closed-rooms.md)부터 대기 intent는 좌석을 잃어도 `FAILED_RACE`로 끝나지 않고 대기로 돌아간다. 도서관 거절은 대기당 최대 3번이다(즉시 예약은 그대로). |
 
 ---
 

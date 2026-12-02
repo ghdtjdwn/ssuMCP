@@ -411,8 +411,9 @@ class MockMealConnector implements MealConnector { ... }
 
 학식 메뉴는 학교 측에서 주 1회 일괄 갱신된다. 채팅 턴마다 또는 REST 요청마다 `soongguri.com`을 스크래핑하는 대신, `WeeklyMealCache`가 데이터를 선적재한다:
 
-- `@PostConstruct`가 애플리케이션 시작 시 현재 주 데이터를 워밍한다 (6개 식당 × 7일 = 42개 항목).
-- `@Scheduled(cron = "0 0 6 ? * MON", zone = "Asia/Seoul")`이 매주 월요일 06:00 KST에 캐시를 갱신한다.
+- 애플리케이션 시작 시 이번 주와 다음 주 데이터를 전용 스레드 하나에서 한 건씩 워밍한다(6개 식당 × 14일 = 84개 항목, 약 3분). 시작과 사용자 조회용 fan-out pool을 막지 않고, 학교 페이지에 동시 요청을 보내지 않는다.
+- `@Scheduled(cron = "0 0 6 * * *", zone = "Asia/Seoul")`이 매일 06:00 KST에 같은 전용 스레드로 두 주를 다시 채우고, 지난주보다 오래된 항목을 지운다. 주중에 올라오는 다음 주 메뉴와 바뀐 메뉴가 하루 안에 반영된다.
+- 학교 페이지는 요청마다 약 2초가 걸리고 동시에 초당 약 4건만 처리한다(2026-12-03 측정). 캐시에 없는 주를 조회하면 약 14초가 걸린다. 다음 주를 미리 채우기 전에는 운영에서 다음 주 조회가 14.5초였다(로컬 재측정 17.2초). 미리 채운 뒤에는 0.003초다.
 - `MealService.getMealForRestaurant(date, restaurant)`가 캐시 미스 시 Connector 폴백을 포함한 캐시-어사이드 조회를 수행한다.
 
 도서관 좌석/도서와 SAINT 캐싱도 동일한 서비스 소유 경계 패턴을 따른다. 도서관 층별 좌석 캐시 키는 `floor + upstream token 존재 여부`이며 token 원문이나 사용자 식별자는 포함하지 않는다. 좌석 수는 전역 aggregate라 token-authenticated 호출끼리 공유하고, production 공개 REST/MCP도 내부 sampler token을 사용해 이 category를 사용한다. token 없이 upstream을 호출할 수 있는 mock/anonymous category만 별도다.

@@ -64,6 +64,18 @@ class RealLibrarySeatConnectorTests {
     }
 
     @Test
+    void closedRoomsAreTheOnesListedAsNotChargeable() {
+        // Recorded 2026-12-03 00:59 KST: 5F and 6F rooms were outside their reservable period
+        // ("사용할 수 없는 기간입니다.", isChargeable=false) while listing every seat as available.
+        server.expect(requestTo(SEAT_ROOMS_URL))
+                .andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess(loadFixture("library/seat-rooms-outside-hours.json"),
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(connector.fetchClosedRoomIds(null)).containsExactlyInAnyOrder(57, 58, 59, 60);
+    }
+
+    @Test
     void parsesFixtureForFloor2() {
         // 2층에는 숭실스퀘어ON(total=112, avail=110) + 오픈열람실(total=232, avail=231) 두 열람실
         server.expect(requestTo(SEAT_ROOMS_URL))

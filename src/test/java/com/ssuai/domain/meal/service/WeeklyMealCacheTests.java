@@ -22,16 +22,16 @@ import com.ssuai.global.exception.ConnectorUnavailableException;
 class WeeklyMealCacheTests {
 
     private final MealConnector mealConnector = mock(MealConnector.class);
-    private final WeeklyMealCache cache = new WeeklyMealCache(mealConnector, Runnable::run);
+    private final WeeklyMealCache cache = new WeeklyMealCache(mealConnector);
 
     @Test
-    void warmCacheOnStartupFillsAllRestaurantsForAllSevenDays() {
+    void refreshFillsAllRestaurantsForThisWeekAndNextWeek() {
         when(mealConnector.fetchMeal(any(LocalDate.class), any(MealRestaurant.class)))
                 .thenAnswer(invocation -> new MealResponse(invocation.getArgument(0), List.of()));
 
-        cache.warmCacheOnStartup();
+        cache.refreshCurrentAndNextWeek();
 
-        int expected = MealRestaurant.values().length * 7;
+        int expected = MealRestaurant.values().length * 14;
         verify(mealConnector, times(expected)).fetchMeal(any(LocalDate.class), any(MealRestaurant.class));
         assertThat(cache.size()).isEqualTo(expected);
     }
@@ -52,7 +52,7 @@ class WeeklyMealCacheTests {
                                     List.of("밥"))));
                 });
 
-        cache.warmCacheOnStartup();
+        cache.refreshCurrentAndNextWeek();
 
         assertThat(cache.find(LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
                         .with(java.time.DayOfWeek.MONDAY), MealRestaurant.STUDENT))
@@ -74,10 +74,25 @@ class WeeklyMealCacheTests {
                     return new MealResponse(invocation.getArgument(0), List.of());
                 });
 
-        cache.warmCacheOnStartup();
+        cache.refreshCurrentAndNextWeek();
 
-        int expectedSuccess = (MealRestaurant.values().length - 1) * 7;
+        int expectedSuccess = (MealRestaurant.values().length - 1) * 14;
         assertThat(cache.size()).isEqualTo(expectedSuccess);
+    }
+
+    @Test
+    void refreshCoversNextWeekAndDropsEntriesOlderThanLastWeek() {
+        LocalDate monday = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).with(java.time.DayOfWeek.MONDAY);
+        when(mealConnector.fetchMeal(any(LocalDate.class), any(MealRestaurant.class)))
+                .thenAnswer(invocation -> new MealResponse(invocation.getArgument(0), List.of()));
+        cache.put(monday.minusWeeks(1), MealRestaurant.STUDENT, new MealResponse(monday.minusWeeks(1), List.of()));
+        cache.put(monday.minusWeeks(2), MealRestaurant.STUDENT, new MealResponse(monday.minusWeeks(2), List.of()));
+
+        cache.refreshCurrentAndNextWeek();
+
+        assertThat(cache.find(monday.plusWeeks(1).plusDays(6), MealRestaurant.FACULTY_LOUNGE)).isPresent();
+        assertThat(cache.find(monday.minusWeeks(1), MealRestaurant.STUDENT)).isPresent();
+        assertThat(cache.find(monday.minusWeeks(2), MealRestaurant.STUDENT)).isEmpty();
     }
 
     @Test
