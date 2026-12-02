@@ -24,7 +24,8 @@
     "captureNotes": [
       "2F floor summary combines this room with open-reading-2f.",
       "Legend includes general, sound booth, sofa, monitor, separated, unavailable.",
-      "Need Pyxis room id and seat-list endpoint capture before exact per-seat coordinates are committed."
+      "Need Pyxis room id and seat-list endpoint capture before exact per-seat coordinates are committed.",
+      "Live check 2026-12-02: seats 111-120 exist but are inactive, and booths B1-B2 are live seats without seat-level catalog entries; both are intentionally left out until their zone and attributes are verified on site."
     ]
   },
   {
