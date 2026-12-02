@@ -407,7 +407,11 @@ public class LmsMaterialExportService {
                 expiresAt);
         LmsExportJob savedJob = jobRepository.save(job);
 
-        actionService.completeAction(claimed, ActionService.OUTCOME_SUCCESS, "export job " + savedJob.getId() + " queued");
+        // The pending lookup above left this transaction holding the pre-claim (PENDING) copy of the row,
+        // while the claim committed in its own transaction. Merging the claimed entity back here fails the
+        // version check, so finish the action by id in a fresh transaction, like the other MCP confirm paths.
+        actionService.completeMcpActionDurably(
+                claimed.getId(), ActionService.OUTCOME_SUCCESS, "export job " + savedJob.getId() + " queued");
 
         String downloadUrl = properties.getPublicBaseUrl() + "/api/lms/exports/" + savedJob.getId() + "/download?token=" + rawToken;
 
