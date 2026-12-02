@@ -212,7 +212,7 @@ and operations. Production Actuator endpoints exist only on the container-intern
   a connector.
 - Dormitory menus (`get_dorm_weekly_meal`, `GET /api/dorm/meals/this-week`) do not work in production
   right now. The dormitory site answers requests from cloud-provider networks with a placeholder page
-  instead of the menu, so the server reports `CONNECTOR_UNAVAILABLE` (HTTP 503). The connector and
+  instead of the menu, so the server reports `SOURCE_ACCESS_BLOCKED` (HTTP 503) with a notice. The connector and
   parser work from other networks, including local runs.
 - Private tools require a valid university account and authentication for the relevant provider.
   Provider session tokens are stored AES-GCM encrypted and never surface in tool responses or logs.

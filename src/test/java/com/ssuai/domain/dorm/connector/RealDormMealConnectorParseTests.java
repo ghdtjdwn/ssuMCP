@@ -17,7 +17,7 @@ import com.ssuai.domain.meal.dto.MealResponse;
 import com.ssuai.domain.meal.dto.MealType;
 import com.ssuai.domain.meal.dto.WeeklyMealResponse;
 import com.ssuai.global.exception.ConnectorParseException;
-import com.ssuai.global.exception.ConnectorUnavailableException;
+import com.ssuai.global.exception.ConnectorAccessBlockedException;
 
 class RealDormMealConnectorParseTests {
 
@@ -200,6 +200,6 @@ class RealDormMealConnectorParseTests {
                 + "불편사항 신고 : webmaster@worldbestkorea.net</body></html>");
 
         assertThatThrownBy(() -> RealDormMealConnector.parse(document))
-                .isInstanceOf(ConnectorUnavailableException.class);
+                .isInstanceOf(ConnectorAccessBlockedException.class);
     }
 }
