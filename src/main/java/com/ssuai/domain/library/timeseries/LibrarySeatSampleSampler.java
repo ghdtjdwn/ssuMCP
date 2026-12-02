@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +25,7 @@ public class LibrarySeatSampleSampler {
 
     private static final Logger log = LoggerFactory.getLogger(LibrarySeatSampleSampler.class);
 
+    private final AtomicBoolean credentialsWarningLogged = new AtomicBoolean();
     private final LibrarySeatRoomCatalogService roomCatalogService;
     private final LibraryRoomSeatCache roomSeatCache;
     private final LibrarySeatSampleRepository sampleRepository;
@@ -93,7 +95,13 @@ public class LibrarySeatSampleSampler {
             try {
                 return sampleAt(sampledAt, null);
             } catch (LibraryAuthRequiredException exception) {
-                log.warn("library seat sampler skipped: service credentials are not configured");
+                // Intentionally unconfigured in some deployments: warn once so a
+                // misconfiguration stays visible after startup, not on every tick.
+                if (credentialsWarningLogged.compareAndSet(false, true)) {
+                    log.warn("library seat sampler skipped: service credentials are not configured");
+                } else {
+                    log.debug("library seat sampler skipped: service credentials are not configured");
+                }
                 return 0;
             }
         }
