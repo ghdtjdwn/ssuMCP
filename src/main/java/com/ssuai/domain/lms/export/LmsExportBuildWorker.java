@@ -3,9 +3,7 @@ package com.ssuai.domain.lms.export;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FilterOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,6 +43,7 @@ import com.ssuai.domain.lms.connector.LmsMaterialsConnector;
 import com.ssuai.domain.lms.dto.ContentDownloadInfo;
 import com.ssuai.domain.lms.dto.LmsExportSelectionItem;
 import com.ssuai.domain.lms.dto.SelectionPayload;
+import com.ssuai.domain.lms.util.BoundedOutputStream;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorParseException;
 import com.ssuai.global.exception.ConnectorRateLimitedException;
@@ -359,7 +358,8 @@ public class LmsExportBuildWorker {
             long maxBytes) throws IOException {
         for (int attempt = 1; attempt <= 2; attempt++) {
             try (FileOutputStream fileOut = new FileOutputStream(target);
-                 BoundedOutputStream boundedOut = new BoundedOutputStream(fileOut, maxBytes)) {
+                 BoundedOutputStream boundedOut = new BoundedOutputStream(
+                         fileOut, maxBytes, ExportLimitExceededException::new)) {
                 connector.download(cookies, downloadUrl, boundedOut);
                 return;
             } catch (ConnectorUnavailableException unavailable) {
@@ -629,42 +629,6 @@ class RevokedExportException extends RuntimeException {
 
 /** The archive would contain no requested source material. */
 class AllExportItemsFailedException extends RuntimeException {
-}
-
-/**
- * Caps the number of bytes that may be written through it. As soon as a write would push the
- * running total past {@code maxBytes}, it throws {@link ExportLimitExceededException} instead of
- * forwarding the bytes — turning the streaming download into a hard, mid-flight byte cap rather
- * than an after-the-fact size check.
- */
-class BoundedOutputStream extends FilterOutputStream {
-    private final long maxBytes;
-    private long written;
-
-    BoundedOutputStream(OutputStream out, long maxBytes) {
-        super(out);
-        this.maxBytes = maxBytes;
-    }
-
-    @Override
-    public void write(int b) throws IOException {
-        ensureCapacity(1);
-        out.write(b);
-        written++;
-    }
-
-    @Override
-    public void write(byte[] b, int off, int len) throws IOException {
-        ensureCapacity(len);
-        out.write(b, off, len);
-        written += len;
-    }
-
-    private void ensureCapacity(long incoming) {
-        if (written + incoming > maxBytes) {
-            throw new ExportLimitExceededException();
-        }
-    }
 }
 
 @Component

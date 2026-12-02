@@ -356,7 +356,24 @@ class LlmChatServiceTests {
                 "prepare_swap_library_seat",
                 "prepare_lms_material_export",
                 "confirm_lms_material_export",
-                "export_all_lms_materials");
+                "export_all_lms_materials",
+                "read_lms_material");
+    }
+
+    @Test
+    void courseMaterialTextIsRefusedEvenWhenAProviderNamesTheTool() {
+        FakeProvider provider = new FakeProvider("gemini")
+                .toolCall("gemini-model", new OpenAiToolCall(
+                        "call-1",
+                        "function",
+                        new OpenAiToolCall.FunctionCall("read_lms_material", "{\"content_id\":\"c1\"}")
+                ))
+                .reply("gemini-model", "채팅에서는 강의자료 본문을 읽을 수 없어요.");
+        LlmChatService chatService = chatService(List.of(provider), List.of("gemini"), List.of(), 0);
+
+        chatService.reply("c-test", "강의자료 요약해줘");
+
+        verify(mcpClient, never()).callTool(any());
     }
 
     @Test
@@ -1291,7 +1308,9 @@ class LlmChatServiceTests {
                         canonicalTool("prepare_swap_library_seat", "좌석 이동 준비.", emptyObjectSchema()),
                         canonicalTool("prepare_lms_material_export", "자료 내보내기 준비.", emptyObjectSchema()),
                         canonicalTool("confirm_lms_material_export", "자료 내보내기 확정.", emptyObjectSchema()),
-                        canonicalTool("export_all_lms_materials", "전체 자료 내보내기.", emptyObjectSchema())
+                        canonicalTool("export_all_lms_materials", "전체 자료 내보내기.", emptyObjectSchema()),
+                        // course material text must not reach server-side chat providers
+                        canonicalTool("read_lms_material", "강의자료 본문 읽기.", emptyObjectSchema())
                 ),
                 null
         );

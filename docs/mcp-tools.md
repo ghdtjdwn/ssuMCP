@@ -224,6 +224,8 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `ACTION_CONFLICT` | 여러 owner action이 있어 `action_id` 지정이 필요 | 해소된 owner만 반환 가능 |
 | `UPSTREAM_UNAVAILABLE` | upstream 일시 실패; `retryable=true` | 해소된 owner만 반환 가능 |
 | `EXECUTION_PENDING` | write 응답 유실로 적용 여부를 재조정 중; 동일 write 반복 금지 | 해소된 owner만 반환 가능 |
+| `MATERIAL_NOT_AVAILABLE` / `UNSUPPORTED_FORMAT` / `FILE_TOO_LARGE` / `MATERIAL_UNREADABLE` / `EXTRACTION_TIMEOUT` / `TEMPORARILY_DISABLED` | `read_lms_material` 거절(본인 목록에 없음·미공개, 미지원 형식·영상/음성, 크기·페이지·본문 한도 초과, 암호/손상, 추출 시간 초과, 운영자가 끔); `retryable=false` | 해소된 owner만 반환 가능 |
+| `BUSY` / `TEMPORARY_FAILURE` | `read_lms_material` 동시 추출 슬롯이 모두 사용 중이거나 같은 사용자의 읽기가 진행 중, 또는 서버 임시 파일 오류; `retryable=true` | 해소된 owner만 반환 가능 |
 
 | tool name | 설명 | 필요 provider | 인자 |
 | --- | --- | --- | --- |
@@ -239,6 +241,7 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `get_lms_dashboard` | 미제출 과제·학사일정·공지사항을 모아보는 대시보드 | LMS | `mcp_session_id`, `term_id` (선택) |
 | `get_my_lms_courses` | 수강 과목을 **각 과목의 비영상 자료(파일 수·용량·확장자별 그룹·content_id)와 함께** 한 번에 조회 (전 과목 materials를 묶어 반환 → 로그인 직후 과목+파일을 한 번에 표시, content_id로 바로 prepare 가능). 전 과목 자료 fetch와 비신뢰 크기의 HEAD 보정 때문에 응답이 다소 느림 | LMS | `mcp_session_id`, `term_id` (선택) |
 | `get_my_lms_materials` | 특정 과목들의 비영상 주차학습 자료 목록 조회 (course_ids 지정). `get_my_lms_courses`가 전 과목을 이미 반환하므로 보통 불필요, 특정 과목 재조회용. 비신뢰 크기는 HEAD로 보정 | LMS | `mcp_session_id`, `course_ids`, `term_id` (선택) |
+| `read_lms_material` | 본인 LMS 강의자료 하나의 본문을 텍스트로 나눠 읽기(PDF·DOCX·PPTX·HWPX·TXT 계열). 본인 자료 목록에 있는 content_id만 받으며 강의 영상·음성은 읽지 않음. `nextCursor`로 이어 읽기. 아래 [LMS 강의자료 본문 읽기](#lms-강의자료-본문-읽기) 참고 | LMS | `mcp_session_id`, `content_id`, `course_id`·`term_id`·`cursor`·`max_chars` (선택) |
 | `prepare_lms_material_export` | 선택 자료 내보내기 준비 (용량/개수 제한 검증 및 ActionAudit 생성). content_id는 `get_my_lms_courses` 응답에 포함됨 | LMS | `mcp_session_id`, `content_ids`, `term_id` (선택) |
 | `confirm_lms_material_export` | 내보내기 최종 승인 및 다운로드 링크 발급 (기본 20분, `SSUAI_LMS_EXPORT_DOWNLOAD_TTL` 설정 가능) | LMS | `mcp_session_id` |
 | `get_library_seat_status` | 도서관 층별 공개 좌석 현황 (room-level) | 불필요 | `floor` (2/5/6), `compact` (선택) |
@@ -260,6 +263,25 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 - HEAD 실패·비-2xx·`Content-Length` 부재 시 `sizeBytes`는 `null`이다. 원래 API의 `0` 또는 센티널 값을 노출하지 않는다.
 - 과목 `totalBytes`와 내보내기 예상 용량은 보정 후 알려진(non-null) 크기만 합산한다. 따라서 unknown 파일이 있으면 실제 총량보다 작을 수 있다.
 - 상세 결정과 운영 증거(ZIP 4개가 모두 `64238`)는 [ADR 0044](adr/0044-lms-file-size-head-correction.md)를 참고한다.
+
+### LMS 강의자료 본문 읽기
+
+`read_lms_material`은 LLM 클라이언트가 사용자 본인의 강의자료로 학습 정리·문제 만들기·과제 이해를 돕도록 자료 하나의 본문을 텍스트로 돌려준다. 결정과 근거는 [ADR 0103](adr/0103-lms-material-text-read.md).
+
+- **입력**: `content_id`(필수, `get_my_lms_courses` 응답), `course_id`(선택, 자료 항목의 `courseId` — 주면 그 과목 목록만 확인), `term_id`(선택, 지난 학기 자료), `cursor`(선택, 직전 응답의 `nextCursor`), `max_chars`(선택, 1000~20000, 기본 12000).
+- **응답 `data`**: `contentId`, `courseId`, `courseName`, `weekTitle`, `title`, `fileName`, `format`, `pages`(`{unit, from, to, total}` — PDF 페이지·PPTX 슬라이드, 그 외 `null`), `text`, `offset`, `chars`, `totalChars`, `remainingChars`, `truncated`, `nextCursor`, `textAvailable`, `reason`. 본문에는 인용용 `[페이지 n/N]`·`[슬라이드 n/N]` 표시가 들어 있고, `nextCursor` 순서로 이어 붙이면 전체 본문과 정확히 같다. 스캔 PDF는 `OK` + `textAvailable=false`, `reason="NO_TEXT_LAYER"`, PDF가 아닌 빈 파일은 `reason="EMPTY"`.
+- **권한**: 호출자 본인의 LMS 모듈 목록에 있는 `content_id`만 내려받는다. Commons 다운로드 주소는 쿠키 없이도 응답하므로 서버가 임의 content id의 프록시가 되지 않게 하는 장치다. 목록에 없거나 아직 열리지 않은 주차(`not_open`)는 `MATERIAL_NOT_AVAILABLE`.
+- **경계(ADR 0032·0033)**: 강의 영상·음성은 내보내기와 같은 `MaterialFileFilter` 기준으로 거절하고 가져오지도 처리하지도 않는다. 읽는 형식은 PDF(텍스트 레이어), DOCX, PPTX, HWPX, TXT·MD·CSV·HTML·JSON·XML·JAVA·PY·C·CPP. HWP·DOC·PPT·XLS·XLSX·ZIP·이미지는 `UNSUPPORTED_FORMAT`이며 `prepare_lms_material_export`를 안내한다. 추출을 금지한 PDF 권한은 우회하지 않는다(`MATERIAL_UNREADABLE`).
+- **한도(기본값, `ssuai.lms.read.*`/`SSUAI_LMS_READ_*`로 조정)**:
+  - 파일 25 MiB, 다운로드 본문은 무응답 20초·전체 120초(넘으면 `UPSTREAM_UNAVAILABLE`).
+  - PDF 300페이지, 추출 본문 1,000,000자, 추출 15초(PDF 슬롯 대기 시간은 빼고).
+  - 동시 추출 2개·사용자당 1개·PDF는 1개(각각 대기 5초 후 `BUSY`).
+  - DOCX/PPTX/HWPX 항목 2,000개·항목당 압축 해제 20 MiB·합계 60 MiB.
+  - PDF는 PDFBox가 힙에 올릴 양을 미리 추정한다: 폰트 프로그램 32 MiB, 콘텐츠 스트림 16 MiB, 페이지 힙 추정 160 MiB(콘텐츠·폼 파싱 비용 + 폰트 4배), 파일 전체 객체 구문 힙 추정 64 MiB, 페이지당 글리프 30,000개, CMap bfrange 매핑 262,144개.
+  - 텍스트 추출이 디코딩하는 스트림에 이미지 코덱·Crypt·모르는 필터가 있거나, 복구가 필요한 파일에 객체 스트림이 있으면 `MATERIAL_UNREADABLE`.
+  - 응답 본문은 JSON 직렬화 기준 22,000자를 넘지 않는다. 로컬 임시 파일 디스크 오류는 `TEMPORARY_FAILURE`(재시도 가능).
+- **운영 스위치**: `SSUAI_LMS_READ_ENABLED=false`면 도구 전체, `SSUAI_LMS_READ_PDF_ENABLED=false`면 PDF만 업스트림 호출 없이 `TEMPORARILY_DISABLED`(재시도 불가, 내보내기 안내)를 돌려준다. 환경 변수 변경과 컨테이너 재생성만 필요하다(ADR 0103 "운영 스위치").
+- **캐시**: 추출 본문은 `(LMS 자격 키, content_id)`의 SHA-256 이름으로 디스크(`${java.io.tmpdir}/ssuai-lms-text`)에 30분 보관해 이어 읽을 때 다시 내려받지 않는다. 사용자 간 공유는 없고, 100개·200 MiB를 넘으면 오래 읽지 않은 항목부터 지우며 서버 시작 시 비운다. 본문은 로그·메트릭 라벨·감사 기록에 남기지 않는다.
 
 **보안 참고:** `mcp_session_id` 는 secret 취급. 로그에 남기지 말고 공유하지 말 것. 응답 JSON 에 studentId/loginId/principalKey 가 포함되지 않는다.
 
@@ -380,7 +402,7 @@ npx @modelcontextprotocol/inspector
 
 개인(LMS):
   get_my_assignments, get_my_lms_terms, get_lms_dashboard,
-  get_my_lms_courses, get_my_lms_materials,
+  get_my_lms_courses, get_my_lms_materials, read_lms_material,
   prepare_lms_material_export, confirm_lms_material_export,
   export_all_lms_materials
 개인(LIBRARY):
@@ -514,9 +536,10 @@ ssuAI 의 가장 중요한 write tool 범위는 도서관 좌석 예약/이석/�
 - 예외: `wait_for_library_seat`는 오래 기다리는 intent 등록 도구라서 prepare gate를 두지 않는다. 등록 호출이 동의이고, 실행 단위는 `library_reservation_intents` row다. 세부 설계는 [ADR 0022](adr/0022-library-reservation-intent-queue.md)를 따른다.
 - `pending_action_id` TTL 은 5분.
 - 비밀번호, session cookie, token, 학생 개인정보, upstream HTML 은 audit row 와 log 어디에도 포함하지 않는다 (`docs/security.md` §4 / §5).
-- **`/api/chat` 챗봇은 read-only (ADR 0060)** — 백엔드 `/api/chat`(`LlmChatService`)은 read-only Q&A surface다. 챗 LLM에는 아래 13종(`CHAT_EXCLUDED_TOOLS`)이 도구 discovery에서 제외되고 `executeToolCall`에서도 거부되므로, 챗 LLM은 좌석 write/LMS export/confirm을 실행할 수 없다. write 실행은 HITL 확인이 있는 ssuAgent 흐름에만 속한다. (외부 MCP 클라이언트가 `mcp_session_id`로 직접 호출하는 경로에는 이 제외가 적용되지 않으며, 그 경로의 write는 `prepare_*` + `confirm_action` 2단계 게이트로 보호된다.)
+- **`/api/chat` 챗봇은 read-only (ADR 0060)** — 백엔드 `/api/chat`(`LlmChatService`)은 read-only Q&A surface다. 챗 LLM에는 아래 14종(`CHAT_EXCLUDED_TOOLS`)이 도구 discovery에서 제외되고 `executeToolCall`에서도 거부되므로, 챗 LLM은 좌석 write/LMS export/confirm을 실행할 수 없다. write 실행은 HITL 확인이 있는 ssuAgent 흐름에만 속한다. (외부 MCP 클라이언트가 `mcp_session_id`로 직접 호출하는 경로에는 이 제외가 적용되지 않으며, 그 경로의 write는 `prepare_*` + `confirm_action` 2단계 게이트로 보호된다.)
   - auth 4종: `start_auth`, `get_auth_status`, `logout_provider`, `logout_all`
   - write/confirm 9종: `confirm_action`, `wait_for_library_seat`, `cancel_library_wait`, `prepare_reserve_library_seat`, `prepare_cancel_library_seat`, `prepare_swap_library_seat`, `prepare_lms_material_export`, `confirm_lms_material_export`, `export_all_lms_materials`
+  - 강의자료 본문 1종: `read_lms_material` — 본인 MCP 클라이언트용이며, 이 엔드포인트의 서버 측(제3자일 수 있는) LLM 공급자에게 강의자료 원문을 보내지 않는다(ADR 0103)
 
 ### export_all_lms_materials
 **Type**: Write (creates pending action) | **Auth**: LMS  

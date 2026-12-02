@@ -52,7 +52,7 @@ spring:
 
           [인증 도구 — u-SAINT·LMS·도서관 로그인 필요]
           시간표, 성적·GPA 시뮬레이터, 채플, 졸업 요건,
-          장학금, LMS 과제, 도서관 대출 현황.
+          장학금, LMS 과제·강의자료 본문 읽기, 도서관 대출 현황.
 
           [인증 플로우]
           1. start_auth(provider) 호출 → loginUrl + mcp_session_id 반환.
@@ -119,6 +119,13 @@ management:
   health:
     redis:
       enabled: ${SSUAI_REDIS_HEALTH_ENABLED:false}
+
+logging:
+  level:
+    # PDFBox/FontBox warn with stack traces on odd fonts and on a cancelled parse;
+    # read_lms_material already maps those to per-request outcomes.
+    org.apache.pdfbox: ERROR
+    org.apache.fontbox: ERROR
 
 springdoc:
   api-docs:
@@ -400,6 +407,20 @@ ssuai:
       temp-dir: ${SSUAI_LMS_EXPORT_TEMP_DIR:${java.io.tmpdir}/ssuai-lms-export}
       poll-interval: ${SSUAI_LMS_EXPORT_POLL_INTERVAL:5s}
       public-base-url: ${SSUAI_LMS_EXPORT_PUBLIC_BASE_URL:}
+    # read_lms_material limits (ADR 0103). Defaults live in LmsMaterialReadProperties.
+    read:
+      # Kill switches: false makes read_lms_material answer TEMPORARILY_DISABLED (env change + restart, no deploy).
+      enabled: ${SSUAI_LMS_READ_ENABLED:true}
+      pdf-enabled: ${SSUAI_LMS_READ_PDF_ENABLED:true}
+      max-file-bytes: ${SSUAI_LMS_READ_MAX_FILE_BYTES:26214400} # 25 MiB
+      max-pages: ${SSUAI_LMS_READ_MAX_PAGES:300}
+      max-text-chars: ${SSUAI_LMS_READ_MAX_TEXT_CHARS:1000000}
+      download-timeout: ${SSUAI_LMS_READ_DOWNLOAD_TIMEOUT:120s}
+      download-idle-timeout: ${SSUAI_LMS_READ_DOWNLOAD_IDLE_TIMEOUT:20s}
+      extraction-timeout: ${SSUAI_LMS_READ_EXTRACTION_TIMEOUT:15s}
+      max-concurrent-extractions: ${SSUAI_LMS_READ_MAX_CONCURRENT:2}
+      cache-dir: ${SSUAI_LMS_READ_CACHE_DIR:${java.io.tmpdir}/ssuai-lms-text}
+      cache-ttl: ${SSUAI_LMS_READ_CACHE_TTL:30m}
 
   auth:
     # Public origin of THIS backend, used to build the SmartID

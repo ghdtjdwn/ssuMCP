@@ -767,6 +767,7 @@ Claude Desktop / IDE
 | `get_lms_dashboard` | LMS | `LmsDashboardService` | |
 | `get_my_lms_courses` | LMS | `LmsMaterialsService` | |
 | `get_my_lms_materials` | LMS | `LmsMaterialsService` | |
+| `read_lms_material` | LMS | `LmsMaterialReadService` | 본인 목록의 content_id만, 텍스트 추출·페이지 나눔, 영상·음성 제외 |
 | `prepare_lms_material_export` | LMS | `LmsMaterialExportService` | |
 | `confirm_lms_material_export` | LMS | `LmsMaterialExportService` | |
 | `export_all_lms_materials` | LMS | `LmsMaterialExportService` | |
@@ -951,7 +952,7 @@ LLM provider 순회는 `LlmProviderChain`이 담당한다. `LlmChatService`는 �
 
 ### `/api/chat` 챗봇은 read-only (ADR 0060)
 
-`/api/chat`(`LlmChatService`)은 read-only Q&A surface다. u-SAINT로 로그인한 사용자만 호출할 수 있고, 비로그인 요청은 LLM을 부르기 전에 `401 UNAUTHORIZED`로 끝난다. `CHAT_EXCLUDED_TOOLS`(13종 = auth 4 + write/confirm 9)를 도구 discovery에서 제외하고 `executeToolCall`에서도 방어적으로 거부하므로, 챗 LLM은 좌석 예약·이석·반납·LMS export·confirm을 실행할 수 없다. 학교 상태를 바꾸는 write 실행은 HITL(human-in-the-loop) 확인이 있는 **ssuAgent** 흐름(`/agent` graph interrupt → 사용자 확인 → `confirm_action` 재개)에만 속한다. 제외 도구 전체 목록은 `docs/mcp-tools.md` 참조.
+`/api/chat`(`LlmChatService`)은 read-only Q&A surface다. u-SAINT로 로그인한 사용자만 호출할 수 있고, 비로그인 요청은 LLM을 부르기 전에 `401 UNAUTHORIZED`로 끝난다. `CHAT_EXCLUDED_TOOLS`(14종 = auth 4 + write/confirm 9 + 강의자료 본문 `read_lms_material` 1)를 도구 discovery에서 제외하고 `executeToolCall`에서도 방어적으로 거부하므로, 챗 LLM은 좌석 예약·이석·반납·LMS export·confirm을 실행할 수 없다. 학교 상태를 바꾸는 write 실행은 HITL(human-in-the-loop) 확인이 있는 **ssuAgent** 흐름(`/agent` graph interrupt → 사용자 확인 → `confirm_action` 재개)에만 속한다. 제외 도구 전체 목록은 `docs/mcp-tools.md` 참조.
 
 ---
 

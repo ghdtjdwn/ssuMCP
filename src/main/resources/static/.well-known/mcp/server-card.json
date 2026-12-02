@@ -927,6 +927,39 @@
       }
     },
     {
+      "name": "read_lms_material",
+      "description": "본인 LMS 강의자료 하나의 본문을 텍스트로 나눠 읽습니다(PDF·DOCX·PPTX·HWPX·TXT 등, 페이지·슬라이드 표시 포함). 강의 영상·음성은 읽지 않으며 HWP·DOC·PPT·XLS·ZIP은 UNSUPPORTED_FORMAT. LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "읽을 자료의 content_id(get_my_lms_courses 응답)"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "자료가 속한 과목 ID(선택)"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "자료가 속한 학기 ID(선택). 생략 시 현재 학기"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "이어 읽기 위치. 직전 응답의 nextCursor(선택)"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "한 번에 받을 최대 글자 수(1000~20000, 기본 12000)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": ["content_id"]
+      }
+    },
+    {
       "name": "prepare_lms_material_export",
       "description": "선택한 과목의 LMS 학습 자료 내보내기를 검증하고 대기열 등록을 준비합니다. confirm_lms_material_export로 최종 실행. LMS 로그인 필요.",
       "inputSchema": {

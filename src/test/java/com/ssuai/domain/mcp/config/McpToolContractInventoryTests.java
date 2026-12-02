@@ -59,7 +59,7 @@ class McpToolContractInventoryTests {
 
     @Test
     void inventoryContainsEveryRegisteredToolExactlyOnce() {
-        assertThat(CONTRACTS).hasSize(52);
+        assertThat(CONTRACTS).hasSize(53);
         assertThat(CONTRACTS).extracting(ToolContract::name).doesNotHaveDuplicates();
         assertThat(CONTRACTS).extracting(ToolContract::name).containsExactlyInAnyOrderElementsOf(callbacks.keySet());
     }
@@ -529,6 +529,14 @@ class McpToolContractInventoryTests {
                     "get_my_lms_materials", Provider.LMS, inputs("course_ids"), inputs("term_id"),
                     "LmsMaterialsResponse", "empty/invalid course ids -> VALIDATION_ERROR", "OK with materials=[]",
                     "bounded caller-selected course set", "com.ssuai.domain.mcp.tool.LmsMaterialsMcpToolTests"),
+            privateOwnedRead(
+                    "read_lms_material", Provider.LMS, inputs("content_id"),
+                    inputs("course_id", "term_id", "cursor", "max_chars"), "LmsMaterialTextResponse",
+                    "blank content_id, max_chars outside 1000-20000 or a malformed cursor -> VALIDATION_ERROR",
+                    "OK with textAvailable=false for a scanned PDF; ids outside the owner's listing -> "
+                            + "MATERIAL_NOT_AVAILABLE",
+                    "text slice capped by max_chars and 22,000 serialized chars; nextCursor pages the rest",
+                    "com.ssuai.domain.mcp.tool.LmsMaterialReadMcpToolTests"),
             privateWrite(
                     "prepare_lms_material_export", Provider.LMS, Operation.PREPARE, inputs("content_ids"),
                     inputs("term_id"), "LmsExportPrepareResponse", "empty/invalid content ids -> VALIDATION_ERROR",
