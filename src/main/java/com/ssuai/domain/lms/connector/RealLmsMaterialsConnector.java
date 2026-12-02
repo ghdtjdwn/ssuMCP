@@ -34,6 +34,9 @@ import com.ssuai.global.exception.LmsSessionExpiredException;
 @ConditionalOnProperty(name = "ssuai.connector.lms-materials", havingValue = "real")
 public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
 
+    private static final String NOT_OPEN_CONTENT_ID = "not_open";
+    private static final String UNSUPPORTED_PLAYER_CONTENT = "Not Supported Content Type";
+
     private static final Logger log = LoggerFactory.getLogger(RealLmsMaterialsConnector.class);
 
     private final LmsSsoProperties properties;
@@ -122,7 +125,9 @@ public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
                 continue;
             }
             String contentId = item.path("content_id").asText("");
-            if (contentId.isBlank()) {
+            // LearningX reports every item of a week that has not opened yet with this placeholder id;
+            // such an item cannot be identified or downloaded, so it is not a material yet.
+            if (contentId.isBlank() || NOT_OPEN_CONTENT_ID.equals(contentId)) {
                 continue;
             }
             String fileName = item.path("file_name").isTextual()
@@ -154,7 +159,15 @@ public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
             LmsCookies cookies,
             String contentId,
             LmsHttpSession http) {
+        if (NOT_OPEN_CONTENT_ID.equals(contentId)) {
+            return Optional.empty();
+        }
         String body = http.getText(contentUrl(contentId), false);
+        if (UNSUPPORTED_PLAYER_CONTENT.equals(body.strip())) {
+            // General attachments (content_type "file") have no player metadata: Commons answers this
+            // literal instead of XML. Their viewer page downloads through the content-level endpoint.
+            return Optional.of(new ContentDownloadInfo(contentId, null, directDownloadUrl(contentId)));
+        }
         CommonsXmlParser.ParsedContent parsed = CommonsXmlParser.parse(body);
         if (parsed.downloadUri() == null || parsed.downloadUri().isBlank()) {
             return Optional.empty();
@@ -284,6 +297,12 @@ public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
         }
         return sessionStore.cookies(cookies.sessionKey())
                 .orElseThrow(com.ssuai.global.exception.LmsSessionExpiredException::new);
+    }
+
+    private String directDownloadUrl(String contentId) {
+        return properties.getCommonsBaseUrl()
+                + "/index.php?module=xn_media_content2013&act=dispXn_media_content2013DownloadContent&content_id="
+                + URLEncoder.encode(contentId, StandardCharsets.UTF_8);
     }
 
     private String contentUrl(String contentId) {
