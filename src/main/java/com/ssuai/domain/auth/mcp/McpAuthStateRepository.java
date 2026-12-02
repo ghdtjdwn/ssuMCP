@@ -12,6 +12,9 @@ public interface McpAuthStateRepository extends JpaRepository<McpAuthStateEntity
 
     Optional<McpAuthStateEntity> findByStateAndExpiresAtAfter(String state, Instant now);
 
+    Optional<McpAuthStateEntity> findFirstBySessionIdAndProviderAndExpiresAtAfterOrderByExpiresAtDesc(
+            String sessionId, String provider, Instant expiresAfter);
+
     /**
      * Atomically claims an active (non-expired) state token by deleting it in a single
      * statement. Returns the number of rows deleted: {@code 1} for the caller that won the

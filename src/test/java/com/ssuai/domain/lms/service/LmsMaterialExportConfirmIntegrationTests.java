@@ -39,8 +39,10 @@ class LmsMaterialExportConfirmIntegrationTests {
 
     @BeforeEach
     void clean() {
-        exportJobs.deleteAll();
-        actionRepository.deleteAll();
+        // The export build worker may claim a queued job from an earlier test at any moment; a batch
+        // delete has no per-row version check to lose that race.
+        exportJobs.deleteAllInBatch();
+        actionRepository.deleteAllInBatch();
     }
 
     @Test

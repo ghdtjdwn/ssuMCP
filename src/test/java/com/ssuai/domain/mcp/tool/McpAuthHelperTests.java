@@ -171,7 +171,7 @@ class McpAuthHelperTests {
         McpAuthSession session = new McpAuthSession(SESSION_ID, NOW, EXPIRES, Map.of());
         McpAuthStateEntry state = new McpAuthStateEntry("state-token", SESSION_ID, McpProviderType.LMS, EXPIRES);
         when(mcpAuthService.find(SESSION_ID.value())).thenReturn(Optional.of(session));
-        when(mcpAuthService.generateState(SESSION_ID, McpProviderType.LMS)).thenReturn(state);
+        when(mcpAuthService.pendingOrNewState(SESSION_ID, McpProviderType.LMS)).thenReturn(state);
         when(urlFactory.buildLoginUrl(McpProviderType.LMS, "state-token")).thenReturn("https://login.example/lms");
 
         McpPrivateToolResponse<Object> response = helper.buildAuthRequired(SESSION_ID.value(), McpProviderType.LMS);
@@ -179,5 +179,7 @@ class McpAuthHelperTests {
         assertThat(response.status()).isEqualTo("AUTH_REQUIRED");
         assertThat(response.loginUrl()).isEqualTo("https://login.example/lms");
         verify(mcpAuthService, never()).createSession();
+        // An ordinary tool must not start a new attempt: that would cancel a login in progress.
+        verify(mcpAuthService, never()).generateState(any(), any());
     }
 }
