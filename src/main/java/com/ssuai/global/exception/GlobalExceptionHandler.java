@@ -161,6 +161,17 @@ public class GlobalExceptionHandler {
         return error(ErrorCode.CONNECTOR_UNAVAILABLE);
     }
 
+    @ExceptionHandler(ConnectorAccessBlockedException.class)
+    public ResponseEntity<ApiResponse<ErrorResponse>> handleConnectorAccessBlockedException(
+            ConnectorAccessBlockedException exception
+    ) {
+        // Expected while the source keeps refusing this server, so no stack trace.
+        log.warn("Connector exception: code={} type={}",
+                ErrorCode.SOURCE_ACCESS_BLOCKED.name(), exception.getClass().getSimpleName());
+
+        return error(ErrorCode.SOURCE_ACCESS_BLOCKED);
+    }
+
     @ExceptionHandler(ConnectorRateLimitedException.class)
     public ResponseEntity<ApiResponse<ErrorResponse>> handleConnectorRateLimitedException(
             ConnectorRateLimitedException exception

@@ -383,6 +383,7 @@ class MockMealConnector implements MealConnector { ... }
 | `ApiException` (도메인에서 throw) | 4xx | 예외 자체 코드 |
 | `ConnectorTimeoutException` | 504 | `CONNECTOR_TIMEOUT` |
 | `ConnectorUnavailableException` | 503 | `CONNECTOR_UNAVAILABLE` |
+| `ConnectorAccessBlockedException` (제공처가 서버 접속을 차단, 재시도 무의미) | 503 | `SOURCE_ACCESS_BLOCKED` |
 | `CallNotPermittedException` | 503 | `CIRCUIT_OPEN` |
 | 그 외 | 500 | `INTERNAL_ERROR` |
 

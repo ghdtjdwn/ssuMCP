@@ -37,6 +37,7 @@ import com.ssuai.domain.meal.dto.MealResponse;
 import com.ssuai.domain.meal.dto.MealType;
 import com.ssuai.domain.meal.dto.WeeklyMealResponse;
 import com.ssuai.global.connector.ConnectorUserAgent;
+import com.ssuai.global.exception.ConnectorAccessBlockedException;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorParseException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
@@ -140,9 +141,10 @@ class RealDormMealConnector implements DormMealConnector {
     static WeeklyMealResponse parse(Document document) {
         Elements rows = document.select("table.boxstyle02 tbody tr");
         if (rows.isEmpty()) {
-            // Upstream serves a vendor "업데이트 준비중" placeholder (HTTP 200) to blocked IPs: not a layout change.
+            // Upstream serves a vendor "업데이트 준비중" placeholder (HTTP 200) to data-centre networks instead of
+            // the meal table: an access block, not a layout change and not a transient outage.
             if (document.text().contains(MAINTENANCE_MARKER)) {
-                throw new ConnectorUnavailableException();
+                throw new ConnectorAccessBlockedException();
             }
             throw new ConnectorParseException();
         }

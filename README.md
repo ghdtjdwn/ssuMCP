@@ -201,7 +201,7 @@ http://localhost:8080/mcp                   MCP Streamable HTTP (POST 전용)
 - 비공식 프로젝트다. 학교 웹페이지나 비공개 API가 바뀌면 connector가 일시적으로 동작하지 않을 수 있다.
 - 기숙사 식단(`get_dorm_weekly_meal`, `GET /api/dorm/meals/this-week`)은 현재 운영 환경에서 동작하지
   않는다. 기숙사 사이트가 클라우드 사업자 네트워크의 요청에 식단 대신 안내 페이지를 응답해 서버가
-  `CONNECTOR_UNAVAILABLE`(HTTP 503)을 반환한다. 커넥터와 파서는 그 밖의 네트워크(로컬 실행 포함)에서 동작한다.
+  `SOURCE_ACCESS_BLOCKED`(HTTP 503)와 안내 문구를 반환한다. 커넥터와 파서는 그 밖의 네트워크(로컬 실행 포함)에서 동작한다.
 - 개인 도구는 유효한 학교 계정과 해당 provider 인증이 필요하다. provider 세션 토큰은 AES-GCM으로
   암호화해 저장하고 도구 응답이나 로그에 노출하지 않는다.
 - 공개 endpoint는 단일 VM(Docker Compose, 인스턴스 1개) 위의 프로젝트 운영 환경이며 상용 SLA를 제공하지
