@@ -12,6 +12,8 @@ logging:
     com.ssuai.global.exception.GlobalExceptionHandler: OFF
     org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver: ERROR
     org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver: ERROR
+    # Access events are asserted by capturing the logger; keep them out of the test output.
+    ssuai.access: OFF
 
 spring:
   autoconfigure:

@@ -70,7 +70,7 @@ class LmsMaterialExportServiceTests {
         objectMapper = new ObjectMapper();
 
         service = new LmsMaterialExportService(
-                connector, sessionStore, assignmentsService, actionService,
+                com.ssuai.domain.lms.LmsTestListings.uncached(connector), sessionStore, assignmentsService, actionService,
                 jobRepository, properties, objectMapper
         );
 
@@ -188,7 +188,7 @@ class LmsMaterialExportServiceTests {
         assertThat(savedJob.getTokenHash()).isEqualTo(expectedHash);
         assertThat(savedJob.getTokenHash()).isNotEqualTo(rawToken);
 
-        verify(actionService).completeAction(eq(claimed), eq(ActionService.OUTCOME_SUCCESS), any());
+        verify(actionService).completeMcpActionDurably(eq(51L), eq(ActionService.OUTCOME_SUCCESS), any());
     }
 
     @Test

@@ -24,6 +24,18 @@ public final class LmsCookieJar {
 
     private static final String FORMAT = "SSU_LMS_COOKIE_JAR_V1";
 
+    /** Canvas' session cookies (ADR 0106). While a login's Canvas session is recorded, none outlives it. */
+    public static final Set<String> CANVAS_SESSION_COOKIES = Set.of(
+            "_normandy_session", "_legacy_normandy_session", "log_session_id", "_csrf_token",
+            "pseudonym_credentials");
+    /**
+     * Not a cookie: the record that this login established a Canvas session, until when. It is
+     * stored like one (so the jar format and rollbacks are unchanged) under a domain no request
+     * can match, and is left out of every Cookie header.
+     */
+    private static final String CANVAS_SESSION_RECORD = "ssuai_canvas_session";
+    private static final String RECORD_DOMAIN = "canvas-session.ssuai.invalid";
+
     private final Set<String> allowedOrigins;
     private final Map<CookieKey, StoredCookie> cookies;
 
@@ -120,6 +132,48 @@ public final class LmsCookieJar {
         }
     }
 
+    /**
+     * Records that this login established a Canvas session usable until {@code until}, and caps
+     * the Canvas session cookies at that instant (also those Canvas sets later, see {@link #apply}).
+     */
+    public void recordCanvasSession(Instant until) {
+        StoredCookie record = new StoredCookie(CANVAS_SESSION_RECORD, "1", RECORD_DOMAIN, "/", true, true, until,
+                1, false);
+        cookies.put(record.key(), record);
+        capExpiry(CANVAS_SESSION_COOKIES, until);
+    }
+
+    /** Whether this login established a Canvas session that is still within its lifetime. */
+    public boolean canvasSessionEstablished(Instant now) {
+        StoredCookie record = canvasSessionRecord();
+        return record != null && !record.expired(now);
+    }
+
+    private StoredCookie canvasSessionRecord() {
+        return cookies.get(new CookieKey(CANVAS_SESSION_RECORD, RECORD_DOMAIN, "/", true));
+    }
+
+    /** A Canvas session cookie never outlives the recorded Canvas session; other cookies are unchanged. */
+    private StoredCookie capped(StoredCookie cookie) {
+        StoredCookie record = canvasSessionRecord();
+        if (record == null || !CANVAS_SESSION_COOKIES.contains(cookie.name())
+                || (cookie.expiry() != null && !cookie.expiry().isAfter(record.expiry()))) {
+            return cookie;
+        }
+        return cookie.withExpiry(record.expiry());
+    }
+
+    /** Drops every cookie with one of these names, whatever its domain and path. */
+    public void removeNamed(Set<String> names) {
+        cookies.keySet().removeIf(key -> names.contains(key.name()));
+    }
+
+    /** Lets every cookie with one of these names expire no later than {@code until}. */
+    private void capExpiry(Set<String> names, Instant until) {
+        cookies.replaceAll((key, cookie) -> names.contains(cookie.name())
+                && (cookie.expiry() == null || cookie.expiry().isAfter(until)) ? cookie.withExpiry(until) : cookie);
+    }
+
     public void apply(URI responseUri, HttpCookie parsed) {
         apply(responseUri, parsed, nextVersion(parsed, responseUri));
     }
@@ -139,7 +193,7 @@ public final class LmsCookieJar {
             if (currentVersion > snapshotVersion) {
                 continue;
             }
-            cookies.put(entry.getKey(), candidate.withVersion(newVersion));
+            cookies.put(entry.getKey(), capped(candidate.withVersion(newVersion)));
             changed = true;
         }
         return changed;
@@ -161,8 +215,8 @@ public final class LmsCookieJar {
         boolean deleted = parsed.getMaxAge() == 0 || parsed.hasExpired();
         Instant expiry = deleted ? Instant.now() : parsed.getMaxAge() > 0
                 ? Instant.now().plusSeconds(parsed.getMaxAge()) : null;
-        StoredCookie candidate = new StoredCookie(parsed.getName(), parsed.getValue(), domain, path,
-                hostOnly, parsed.getSecure(), expiry, version, deleted);
+        StoredCookie candidate = capped(new StoredCookie(parsed.getName(), parsed.getValue(), domain, path,
+                hostOnly, parsed.getSecure(), expiry, version, deleted));
         StoredCookie previous = cookies.get(key);
         if (previous != null && previous.equivalent(candidate)) {
             return;
@@ -208,6 +262,7 @@ public final class LmsCookieJar {
         Instant now = Instant.now();
         return cookies.values().stream()
                 .filter(cookie -> !cookie.deleted() && !cookie.expired(now))
+                .filter(cookie -> !CANVAS_SESSION_RECORD.equals(cookie.name()))
                 .sorted(Comparator.comparing(StoredCookie::name))
                 .map(cookie -> cookie.name() + "=" + cookie.value())
                 .collect(Collectors.joining("; "));
@@ -329,6 +384,9 @@ public final class LmsCookieJar {
         boolean matches(URI uri, Instant now) {
             return !deleted && !expired(now) && domainMatches(host(uri), domain, hostOnly)
                     && pathMatches(uri.getPath(), path) && (!secure || "https".equalsIgnoreCase(uri.getScheme()));
+        }
+        StoredCookie withExpiry(Instant value) {
+            return new StoredCookie(name, this.value, domain, path, hostOnly, secure, value, version, deleted);
         }
         StoredCookie withVersion(long value) {
             return new StoredCookie(name, this.value, domain, path, hostOnly, secure,

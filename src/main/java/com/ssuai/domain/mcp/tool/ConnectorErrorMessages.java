@@ -13,6 +13,8 @@ final class ConnectorErrorMessages {
                     + " 정보를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.";
             case CONNECTOR_UNAVAILABLE -> "외부 사이트에 연결할 수 없어 " + resourceLabel
                     + " 정보를 가져오지 못했습니다.";
+            case SOURCE_ACCESS_BLOCKED -> "제공처 사이트가 외부 서버의 접속을 차단하고 있어 " + resourceLabel
+                    + " 정보를 제공하지 못하고 있습니다. 일시적인 장애가 아니므로 다시 시도하지 말고, 해당 사이트에서 직접 확인하도록 안내해 주세요.";
             case CONNECTOR_PARSE_ERROR -> "외부 사이트의 응답 구조가 변경되어 " + resourceLabel
                     + " 정보를 분석하지 못했습니다.";
             default -> "외부 사이트 호출 중 알 수 없는 오류로 " + resourceLabel

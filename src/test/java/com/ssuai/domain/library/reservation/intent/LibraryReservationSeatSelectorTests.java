@@ -2,6 +2,7 @@ package com.ssuai.domain.library.reservation.intent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -58,6 +59,53 @@ class LibraryReservationSeatSelectorTests {
         Optional<LibraryReservationSeatSelection> selection = selector.findAvailableSeat(broadIntent());
 
         assertThat(selection).contains(new LibraryReservationSeatSelection(STALE_SEAT_ID, ROOM_ID));
+    }
+
+    @Test
+    void waitSkipsARoomListedAsClosedButKeepsUnlistedRooms() {
+        int closedRoom = 60;  // 숭실멀티라운지: "사용할 수 없는 기간입니다", every seat listed as available
+        int unlistedRoom = 15;  // the catalog's B1 room, which the public list does not mention
+        when(availableSeatsService.getAllAvailableSeats(SESSION_KEY))
+                .thenReturn(availability(
+                        room(closedRoom, 5001),
+                        room(unlistedRoom, 1501),
+                        room(ROOM_ID, (int) STALE_SEAT_ID)));
+        when(seatConnector.fetchClosedRoomIds(null)).thenReturn(Set.of(closedRoom));
+
+        Optional<LibraryReservationSeatSelection> first = selector.findAvailableSeat(broadIntent());
+        Optional<LibraryReservationSeatSelection> second = selector.findAvailableSeat(broadIntent());
+
+        assertThat(first).contains(new LibraryReservationSeatSelection(1501, unlistedRoom));
+        assertThat(second).isEqualTo(first);
+        verify(seatConnector, times(1)).fetchClosedRoomIds(null);  // cached for a minute
+    }
+
+    @Test
+    void roomsThisWaitFoundClosedAreSkipped() {
+        when(availableSeatsService.getAllAvailableSeats(SESSION_KEY))
+                .thenReturn(availability(room(15, 1501), room(ROOM_ID, (int) STALE_SEAT_ID)));
+
+        assertThat(selector.findAvailableSeat(broadIntent(), Set.of(15)))
+                .contains(new LibraryReservationSeatSelection(STALE_SEAT_ID, ROOM_ID));
+    }
+
+    @Test
+    void noSeatIsChosenWhileTheRoomListCannotBeRead() {
+        when(availableSeatsService.getAllAvailableSeats(SESSION_KEY))
+                .thenReturn(availability(room(ROOM_ID, (int) STALE_SEAT_ID)));
+        when(seatConnector.fetchClosedRoomIds(null)).thenThrow(new IllegalStateException("down"));
+
+        // A closed room would look fully available without the list, so this tick writes nothing.
+        assertThat(selector.findAvailableSeat(broadIntent())).isEmpty();
+    }
+
+    private static LibraryAllAvailableSeatsResponse availability(LibraryAllAvailableSeatsRoomSummary... rooms) {
+        return new LibraryAllAvailableSeatsResponse(rooms.length, 0, NOW, List.of(rooms));
+    }
+
+    private static LibraryAllAvailableSeatsRoomSummary room(int roomId, int seatId) {
+        return new LibraryAllAvailableSeatsRoomSummary(
+                roomId, "room " + roomId, 1, 1, 0, List.of(seatId), List.of("1"));
     }
 
     @Test

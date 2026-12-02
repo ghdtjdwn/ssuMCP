@@ -19,6 +19,7 @@ import com.ssuai.domain.library.redis.LibrarySchedulerLeadership;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentRepository;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentStatus;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationOutboxRepository;
+import com.ssuai.global.access.AccessEventStore;
 
 /**
  * Daily DB retention sweep (ADR 0072, security follow-up #3). Deletes ONLY terminal rows past
@@ -56,6 +57,7 @@ public class DataRetentionJob {
     private final ActionAuditRepository actionAuditRepository;
     private final LibraryReservationOutboxRepository outboxRepository;
     private final LibraryReservationIntentRepository intentRepository;
+    private final AccessEventStore accessEventStore;
     private final DataRetentionProperties properties;
     private final LibrarySchedulerLeadership schedulerLeadership;
     private final TransactionTemplate transactionTemplate;
@@ -65,6 +67,7 @@ public class DataRetentionJob {
             ActionAuditRepository actionAuditRepository,
             LibraryReservationOutboxRepository outboxRepository,
             LibraryReservationIntentRepository intentRepository,
+            AccessEventStore accessEventStore,
             DataRetentionProperties properties,
             LibrarySchedulerLeadership schedulerLeadership,
             PlatformTransactionManager transactionManager,
@@ -72,6 +75,7 @@ public class DataRetentionJob {
         this.actionAuditRepository = actionAuditRepository;
         this.outboxRepository = outboxRepository;
         this.intentRepository = intentRepository;
+        this.accessEventStore = accessEventStore;
         this.properties = properties;
         this.schedulerLeadership = schedulerLeadership;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -98,6 +102,8 @@ public class DataRetentionJob {
                 outboxRepository.deletePublishedCreatedBefore(cutoff));
         sweep("library_reservation_intents", cutoff(now, properties.getReservationIntentDays()), cutoff ->
                 intentRepository.deleteByStatusInAndCreatedAtBefore(INTENT_TERMINAL_STATUSES, cutoff));
+        // Every access event is terminal; age alone decides (ADR 0107).
+        sweep("access_events", cutoff(now, properties.getAccessEventDays()), accessEventStore::deleteBefore);
     }
 
     private void sweep(String table, Instant cutoff, TableSweep deleteOperation) {

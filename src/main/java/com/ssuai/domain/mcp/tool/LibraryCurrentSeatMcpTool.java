@@ -71,7 +71,7 @@ public class LibraryCurrentSeatMcpTool {
                     current.chargeId()));
         } catch (LibraryAuthRequiredException exception) {
             log.debug("get_my_library_seat: library token expired, returning AUTH_REQUIRED");
-            return authHelper.<String>buildAuthRequired(mcpSessionId, McpProviderType.LIBRARY);
+            return authHelper.<String>buildLibraryReauthRequired(mcpSessionId);
         }
     }
 }

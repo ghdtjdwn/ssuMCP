@@ -9,6 +9,11 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -59,5 +64,26 @@ class LibrarySamplerSessionManagerTests {
         assertThat(manager.hasCredentials()).isFalse();
         assertThat(manager.loginForRun()).isEmpty();
         verifyNoInteractions(credentialLoginService);
+    }
+
+    @Test
+    void missingCredentialsWarnsOnlyOnceAcrossLogins() {
+        LibrarySamplerSessionManager manager = new LibrarySamplerSessionManager(
+                mock(LibrarySessionStore.class),
+                mock(LibraryCredentialLoginService.class),
+                new LibraryPasswordEncryptor(),
+                new LibrarySamplerSessionProperties());
+        Logger logger = (Logger) LoggerFactory.getLogger(LibrarySamplerSessionManager.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            manager.loginForRun();
+            manager.loginForRun();
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list.stream().filter(event -> event.getLevel() == Level.WARN).count()).isEqualTo(1);
     }
 }

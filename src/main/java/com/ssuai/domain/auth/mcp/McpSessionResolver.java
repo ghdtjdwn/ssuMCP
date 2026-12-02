@@ -10,6 +10,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 
+import com.ssuai.global.access.AccessLog;
+
 /**
  * Authoritative resolver for every MCP authentication-session lookup.
  *
@@ -33,6 +35,19 @@ public class McpSessionResolver {
     }
 
     public Resolution resolve(String explicitSessionId, OperationContext context) {
+        Resolution resolution = resolveSession(explicitSessionId, context);
+        if (resolution.resolved()) {
+            try {
+                // Lets the call's access event name the person behind the session (ADR 0107).
+                request.setAttribute(AccessLog.MCP_SESSION_ATTRIBUTE, resolution.session().id().value());
+            } catch (RuntimeException ignored) {
+                // No request scope (background work): nothing to annotate.
+            }
+        }
+        return resolution;
+    }
+
+    private Resolution resolveSession(String explicitSessionId, OperationContext context) {
         String explicit = normalize(explicitSessionId);
         String oauthSubject = currentOauthSubject();
         String transportId = currentTransportId();

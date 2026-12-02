@@ -37,6 +37,7 @@ import com.ssuai.domain.meal.dto.MealResponse;
 import com.ssuai.domain.meal.dto.MealType;
 import com.ssuai.domain.meal.dto.WeeklyMealResponse;
 import com.ssuai.global.connector.ConnectorUserAgent;
+import com.ssuai.global.exception.ConnectorAccessBlockedException;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorParseException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
@@ -55,6 +56,8 @@ class RealDormMealConnector implements DormMealConnector {
     private static final String ACCEPT_LANGUAGE = "ko-KR,ko;q=0.9";
     private static final String CHARSET = "EUC-KR";
     static final String RESTAURANT = "레지던스홀 기숙사 식당";
+
+    private static final String MAINTENANCE_MARKER = "업데이트 준비중";
 
     private static final long DEFAULT_MIN_INTERVAL_MS = 1_000L;
     private static final int DEFAULT_TIMEOUT_MS = 10_000;
@@ -138,6 +141,11 @@ class RealDormMealConnector implements DormMealConnector {
     static WeeklyMealResponse parse(Document document) {
         Elements rows = document.select("table.boxstyle02 tbody tr");
         if (rows.isEmpty()) {
+            // Upstream serves a vendor "업데이트 준비중" placeholder (HTTP 200) to data-centre networks instead of
+            // the meal table: an access block, not a layout change and not a transient outage.
+            if (document.text().contains(MAINTENANCE_MARKER)) {
+                throw new ConnectorAccessBlockedException();
+            }
             throw new ConnectorParseException();
         }
 

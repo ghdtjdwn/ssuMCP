@@ -1,13 +1,13 @@
 package com.ssuai.global.kafka;
 
-import static net.logstash.logback.argument.StructuredArguments.kv;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
+
+import com.ssuai.global.observability.ToolCallAuditLog;
 
 @Component
 @ConditionalOnProperty(prefix = "ssuai.kafka", name = "enabled", havingValue = "true")
@@ -28,12 +28,7 @@ public class ToolCallEventConsumer {
     public void onEvent(String json) {
         try {
             ToolCallEvent event = objectMapper.readValue(json, ToolCallEvent.class);
-            auditLog.info("mcp tool call event {} {} {} {} {}",
-                    kv("toolName", event.toolName()),
-                    kv("requestId", event.requestId()),
-                    kv("durationMs", event.durationMs()),
-                    kv("outcome", event.outcome()),
-                    kv("timestampEpochMs", event.timestampEpochMs()));
+            ToolCallAuditLog.write(event);
         } catch (Exception ex) {
             auditLog.warn("dropped malformed mcp tool call event: {}", ex.getClass().getSimpleName());
         }

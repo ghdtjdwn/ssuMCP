@@ -20,7 +20,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.library.auth.dto.LibraryCredentialLoginRequest;
+import com.ssuai.global.observability.AuthMetrics;
 import com.ssuai.global.response.ApiResponse;
 
 @RestController
@@ -33,16 +35,19 @@ public class LibrarySessionController {
     private final LibraryCredentialLoginService credentialLoginService;
     private final LibrarySessionProperties properties;
     private final LibrarySessionKeyResolver sessionKeyResolver;
+    private final AuthMetrics authMetrics;
 
     public LibrarySessionController(
             LibrarySessionStore sessionStore,
             LibraryCredentialLoginService credentialLoginService,
             LibrarySessionProperties properties,
-            LibrarySessionKeyResolver sessionKeyResolver) {
+            LibrarySessionKeyResolver sessionKeyResolver,
+            AuthMetrics authMetrics) {
         this.sessionStore = sessionStore;
         this.credentialLoginService = credentialLoginService;
         this.properties = properties;
         this.sessionKeyResolver = sessionKeyResolver;
+        this.authMetrics = authMetrics;
     }
 
     /**
@@ -62,10 +67,18 @@ public class LibrarySessionController {
             @Valid @RequestBody LibraryCredentialLoginRequest request,
             HttpServletResponse httpResponse
     ) {
-        String accessToken = credentialLoginService.authenticate(request.loginId(), request.password());
-        String sessionKey = UUID.randomUUID().toString();
-        credentialLoginService.bind(sessionKey, accessToken);
-        httpResponse.addHeader(HttpHeaders.SET_COOKIE, buildSessionCookie(sessionKey).toString());
+        // The library has no separate login page on our side: the form submit is the start.
+        authMetrics.start(McpProviderType.LIBRARY, AuthMetrics.Channel.WEB);
+        try {
+            String accessToken = credentialLoginService.authenticate(request.loginId(), request.password());
+            String sessionKey = UUID.randomUUID().toString();
+            credentialLoginService.bind(sessionKey, accessToken);
+            httpResponse.addHeader(HttpHeaders.SET_COOKIE, buildSessionCookie(sessionKey).toString());
+        } catch (RuntimeException exception) {
+            authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.WEB, false);
+            throw exception;
+        }
+        authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.WEB, true, request.loginId(), null);
         return ApiResponse.success(null);
     }
 

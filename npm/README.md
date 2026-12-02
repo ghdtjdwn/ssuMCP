@@ -66,7 +66,7 @@ Claude Desktop 설정 파일 위치:
 
 ## 도구
 
-52개 도구(공개 21 · 인증 관리 4 · 개인 27)의 전체 목록과 인자, 인증 흐름은 저장소의
+운영 서버와 main은 58개 도구(공개 21 · 인증 관리 4 · 개인 33), Release 0.2.0 JAR은 52개 도구다. 전체 목록과 인자, 인증 흐름은 저장소의
 [docs/mcp-tools.md](https://github.com/ghdtjdwn/ssuMCP/blob/main/docs/mcp-tools.md)와 서버가 직접
 제공하는 [`/.well-known/mcp/server-card.json`](https://ssumcp.duckdns.org/.well-known/mcp/server-card.json)에
 있다.

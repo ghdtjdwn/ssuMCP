@@ -140,10 +140,22 @@ public class McpAuthHelper {
             return McpPrivateToolResponse.noSession(provider.name());
         }
 
-        McpAuthStateEntry state = mcpAuthService.generateState(session.id(), provider);
+        McpAuthStateEntry state = mcpAuthService.pendingOrNewState(session.id(), provider);
         String loginUrl = urlFactory.buildLoginUrl(provider, state.state());
         return McpPrivateToolResponse.authRequired(
                 session.id().value(), provider.name(), loginUrl, state.expiresAt());
+    }
+
+    /**
+     * AUTH_REQUIRED for a library token the upstream just rejected (needLogin). The dead token is
+     * unlinked first, so get_auth_status stops reporting LIBRARY as linked until the user signs in again.
+     */
+    public <T> McpPrivateToolResponse<T> buildLibraryReauthRequired(String idValue) {
+        Resolution resolution = sessionResolver.resolve(idValue, OperationContext.ORDINARY);
+        if (resolution.code() == Code.OK && resolution.session() != null) {
+            mcpAuthService.unlinkProvider(resolution.session().id(), McpProviderType.LIBRARY);
+        }
+        return buildAuthRequired(idValue, McpProviderType.LIBRARY);
     }
 
     /**

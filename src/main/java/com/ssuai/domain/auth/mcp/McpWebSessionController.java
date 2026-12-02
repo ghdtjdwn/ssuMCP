@@ -24,6 +24,7 @@ import com.ssuai.domain.auth.saint.SaintSessionStore;
 import com.ssuai.global.auth.AuthUser;
 import com.ssuai.global.exception.UnauthorizedException;
 import com.ssuai.global.response.ApiResponse;
+import com.ssuai.global.access.AccessIdentity;
 
 /**
  * Issues an mcp_session_id for ssuAI web users authenticated by either the
@@ -55,6 +56,7 @@ public class McpWebSessionController {
     private final SaintSessionStore saintSessionStore;
     private final LmsSessionStore lmsSessionStore;
     private final McpProviderCredentialService credentialService;
+    private final AccessIdentity accessIdentity;
 
     public McpWebSessionController(
             McpAuthService mcpAuthService,
@@ -62,13 +64,15 @@ public class McpWebSessionController {
             LibrarySessionKeyResolver librarySessionKeyResolver,
             SaintSessionStore saintSessionStore,
             LmsSessionStore lmsSessionStore,
-            McpProviderCredentialService credentialService) {
+            McpProviderCredentialService credentialService,
+            AccessIdentity accessIdentity) {
         this.mcpAuthService = mcpAuthService;
         this.librarySessionStore = librarySessionStore;
         this.librarySessionKeyResolver = librarySessionKeyResolver;
         this.saintSessionStore = saintSessionStore;
         this.lmsSessionStore = lmsSessionStore;
         this.credentialService = credentialService;
+        this.accessIdentity = accessIdentity;
     }
 
     @PostMapping
@@ -134,6 +138,10 @@ public class McpWebSessionController {
             throw failure;
         }
 
+        if (studentId != null) {
+            // Tool calls on this session (the chat agent's) then carry the person's access ref (ADR 0107).
+            accessIdentity.linkMcpSession(sessionId.value(), studentId);
+        }
         log.debug(
                 "web-session: created session={} linkedProviders={} availableProviders={} providerHealth={}",
                 sessionId.fingerprint(),

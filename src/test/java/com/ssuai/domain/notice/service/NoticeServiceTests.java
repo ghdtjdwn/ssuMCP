@@ -250,6 +250,15 @@ class NoticeServiceTests {
     }
 
     @Test
+    void getDepartmentNoticesRejectsUnsupportedDepartmentWithSupportedList() {
+        assertThatThrownBy(() -> service.getDepartmentNotices("없는학과", 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("지원하지 않는 학과/부서")
+                .hasMessageContaining("컴퓨터학부")
+                .hasMessageContaining("'없는학과'");
+    }
+
+    @Test
     void getDepartmentNoticesWithNullThrows() {
         assertThatThrownBy(() -> service.getDepartmentNotices(null, 1))
                 .isInstanceOf(IllegalArgumentException.class)

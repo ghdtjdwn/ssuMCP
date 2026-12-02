@@ -1,7 +1,6 @@
 package com.ssuai.domain.lms.service;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +10,6 @@ import org.springframework.stereotype.Service;
 
 import com.ssuai.domain.auth.lms.LmsSessionStore;
 import com.ssuai.domain.lms.connector.LmsMaterialEnrichmentBudget;
-import com.ssuai.domain.lms.connector.LmsMaterialsConnector;
 import com.ssuai.domain.lms.dto.LmsCourse;
 import com.ssuai.domain.lms.dto.LmsCourseMaterials;
 import com.ssuai.domain.lms.dto.LmsMaterial;
@@ -25,15 +23,15 @@ import com.ssuai.global.exception.UnauthorizedException;
 @Service
 public class LmsMaterialsService {
 
-    private final LmsMaterialsConnector connector;
     private final LmsSessionStore sessionStore;
     private final LmsAssignmentsService assignmentsService;
+    private final LmsListingService listing;
 
-    public LmsMaterialsService(LmsMaterialsConnector connector, LmsSessionStore sessionStore,
-                               LmsAssignmentsService assignmentsService) {
-        this.connector = connector;
+    public LmsMaterialsService(LmsSessionStore sessionStore,
+                               LmsAssignmentsService assignmentsService, LmsListingService listing) {
         this.sessionStore = sessionStore;
         this.assignmentsService = assignmentsService;
+        this.listing = listing;
     }
 
     public List<LmsCourseMaterials> listMaterials(String studentId, List<Long> courseIds, Long termId) {
@@ -49,8 +47,7 @@ public class LmsMaterialsService {
         LmsTermSelection selection = LmsTermResolver.select(terms, termId);
 
         List<LmsCourseMaterials> coursesWithMaterials = sessionStore.withSession(studentId, session -> {
-            List<LmsCourse> courses = connector.fetchCourses(
-                    session.studentId(), session.cookies(), selection.selectedTermId());
+            List<LmsCourse> courses = listing.courses(studentId, session, selection.selectedTermId()).value();
             if (courseIds != null && !courseIds.isEmpty()) {
                 courses = courses.stream()
                         .filter(c -> courseIds.contains(c.id()))
@@ -60,8 +57,8 @@ public class LmsMaterialsService {
             List<LmsCourseMaterials> result = new ArrayList<>();
             LmsMaterialEnrichmentBudget enrichmentBudget = new LmsMaterialEnrichmentBudget();
             for (LmsCourse course : courses) {
-                List<LmsMaterial> materials = connector.fetchMaterials(
-                        session.studentId(), session.cookies(), course, enrichmentBudget);
+                List<LmsMaterial> materials = listing.materials(
+                        studentId, session, course, enrichmentBudget).value().materials();
 
                 // Filter materials
                 List<LmsMaterial> filtered = materials.stream()

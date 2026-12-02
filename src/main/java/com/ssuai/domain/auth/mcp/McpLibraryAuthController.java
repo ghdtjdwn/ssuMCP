@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ssuai.domain.library.auth.LibraryCredentialLoginService;
 import com.ssuai.domain.library.auth.dto.LibraryCredentialLoginRequest;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
+import com.ssuai.global.observability.AuthMetrics;
 import com.ssuai.global.response.ApiResponse;
 import com.ssuai.global.response.ErrorResponse;
 
@@ -55,12 +56,14 @@ public class McpLibraryAuthController {
     private final McpAuthService mcpAuthService;
     private final LibraryCredentialLoginService credentialLoginService;
     private final McpProviderCredentialService credentialService;
+    private final AuthMetrics authMetrics;
     private final String frontendOrigin;
 
     public McpLibraryAuthController(
             McpAuthService mcpAuthService,
             LibraryCredentialLoginService credentialLoginService,
             McpProviderCredentialService credentialService,
+            AuthMetrics authMetrics,
             @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
@@ -70,6 +73,7 @@ public class McpLibraryAuthController {
         this.mcpAuthService = mcpAuthService;
         this.credentialLoginService = credentialLoginService;
         this.credentialService = credentialService;
+        this.authMetrics = authMetrics;
         this.frontendOrigin = frontendOrigin;
     }
 
@@ -78,6 +82,7 @@ public class McpLibraryAuthController {
      */
     @GetMapping("/start")
     public ResponseEntity<Void> start(@RequestParam String state) {
+        authMetrics.start(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP);
         String encoded = URLEncoder.encode(state, StandardCharsets.UTF_8);
         URI destination = URI.create(frontendOrigin + "/mcp/auth/library?state=" + encoded);
         log.debug("mcp library start: redirecting to frontend login page");
@@ -95,7 +100,21 @@ public class McpLibraryAuthController {
     @PostMapping("/callback")
     public ResponseEntity<ApiResponse<Void>> callback(
             @Valid @RequestBody McpLibraryCallbackRequest request) {
+        ResponseEntity<ApiResponse<Void>> response;
+        try {
+            response = complete(request);
+        } catch (RuntimeException exception) {
+            authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
+            throw exception;
+        }
+        // Success is counted inside complete(), where the linked session is known.
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
+        }
+        return response;
+    }
 
+    private ResponseEntity<ApiResponse<Void>> complete(McpLibraryCallbackRequest request) {
         // Claim the one-time state before any external side effect. This prevents two
         // concurrent callbacks from logging in and overwriting the same owner namespace.
         McpAuthStateEntry entry = mcpAuthService.consumeState(request.state()).orElse(null);
@@ -147,6 +166,8 @@ public class McpLibraryAuthController {
         }
         credentialService.invalidate(previousLink);
         log.debug("mcp library callback: linked session={}", entry.mcpSessionId().fingerprint());
+        authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, true, request.loginId(),
+                entry.mcpSessionId().value());
         return ResponseEntity.ok(ApiResponse.success(null));
     }
 

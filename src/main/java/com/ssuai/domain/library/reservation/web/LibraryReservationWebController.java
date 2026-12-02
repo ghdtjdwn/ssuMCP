@@ -24,9 +24,11 @@ import com.ssuai.domain.action.ActionService;
 import com.ssuai.domain.library.auth.LibrarySessionKeyResolver;
 import com.ssuai.domain.library.auth.LibrarySessionStore;
 import com.ssuai.domain.library.events.LibrarySeatEventPublisher;
+import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
 import com.ssuai.domain.library.recommendation.LibrarySeatPreference;
 import com.ssuai.domain.library.recommendation.LibrarySeatRecommendationResponse;
 import com.ssuai.domain.library.recommendation.LibrarySeatRecommendationService;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
 import com.ssuai.domain.mcp.tool.LibraryCancelMcpTool;
 import com.ssuai.domain.mcp.tool.LibraryReservationMcpTool;
 import com.ssuai.domain.mcp.tool.LibrarySwapMcpTool;
@@ -70,6 +72,8 @@ public class LibraryReservationWebController {
     private final LibrarySeatEventPublisher seatEventPublisher;
     private final LibrarySeatRecommendationService recommendationService;
     private final LibraryIntentSseRegistry intentSseRegistry;
+    private final LibraryAvailableSeatsService availableSeatsService;
+    private final LibrarySeatCatalogService catalogService;
 
     public LibraryReservationWebController(
             ActionService actionService,
@@ -79,7 +83,9 @@ public class LibraryReservationWebController {
             LibraryReservationIntentTransactions intentTransactions,
             LibrarySeatEventPublisher seatEventPublisher,
             LibrarySeatRecommendationService recommendationService,
-            LibraryIntentSseRegistry intentSseRegistry) {
+            LibraryIntentSseRegistry intentSseRegistry,
+            LibraryAvailableSeatsService availableSeatsService,
+            LibrarySeatCatalogService catalogService) {
         this.actionService = actionService;
         this.librarySessionStore = librarySessionStore;
         this.librarySessionKeyResolver = librarySessionKeyResolver;
@@ -88,6 +94,8 @@ public class LibraryReservationWebController {
         this.seatEventPublisher = seatEventPublisher;
         this.recommendationService = recommendationService;
         this.intentSseRegistry = intentSseRegistry;
+        this.availableSeatsService = availableSeatsService;
+        this.catalogService = catalogService;
     }
 
     @GetMapping("/recommend")
@@ -435,6 +443,7 @@ public class LibraryReservationWebController {
         if (request.seatId() == null) {
             throw new IllegalArgumentException("seatId is required for RESERVE.");
         }
+        requireReservableLiveSeat(sessionKey, request.seatId());
         ActionAudit action = actionService.createPendingAction(
                 sessionKey,
                 LibraryReservationMcpTool.ACTION_TYPE,
@@ -444,6 +453,19 @@ public class LibraryReservationWebController {
                 action.getActionType(),
                 "Reserve seat " + request.seatId() + " prepared.",
                 action.getCreatedAt().plus(ActionService.ACTION_TTL));
+    }
+
+    /** Rejects ids that are not in the live seat list or not available now, instead of preparing a doomed action. */
+    private void requireReservableLiveSeat(String sessionKey, long seatId) {
+        Integer hintRoomId = catalogService.findRoomIdByExternalSeatId(Long.toString(seatId)).orElse(null);
+        LibraryAvailableSeatsService.LiveSeatLocation seat = availableSeatsService
+                .findSeat(seatId, sessionKey, hintRoomId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "좌석ID " + seatId + "에 해당하는 좌석을 도서관 실시간 좌석 목록에서 찾을 수 없습니다."));
+        if (!"available".equals(seat.seat().status())) {
+            throw new IllegalArgumentException(
+                    seat.roomName() + " " + seat.seat().label() + "번 좌석은 지금 예약할 수 없습니다.");
+        }
     }
 
     private LibraryReservationPrepareResponse prepareCancel(String sessionKey, String token) {
@@ -467,6 +489,7 @@ public class LibraryReservationWebController {
         if (request.targetSeatId() == null) {
             throw new IllegalArgumentException("targetSeatId is required for SWAP.");
         }
+        requireReservableLiveSeat(sessionKey, request.targetSeatId());
         LibraryReservationResult current = reservationConnector.getCurrentCharge(token).orElseThrow(
                 () -> new ApiException(ErrorCode.NOT_FOUND));
         if (request.seatId() != null && !request.seatId().equals(current.seatId())) {

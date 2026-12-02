@@ -413,6 +413,58 @@ class RealLmsMaterialsConnectorTests {
     }
 
     @Test
+    void resolveDownloadUsesContentEndpointForGeneralAttachment() {
+        // Commons answers this literal (not XML) for content_type "file".
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/xml; charset=UTF-8")
+                .setBody("Not Supported Content Type"));
+
+        Optional<ContentDownloadInfo> download = connector.resolveDownload(
+                new LmsCookies("xn_api_token=tok;"), "c 123");
+
+        assertThat(download).isPresent();
+        assertThat(download.get().absoluteDownloadUrl()).isEqualTo(properties.getCommonsBaseUrl()
+                + "/index.php?module=xn_media_content2013&act=dispXn_media_content2013DownloadContent&content_id=c+123");
+    }
+
+    @Test
+    void resolveDownloadSkipsNotOpenPlaceholderWithoutCallingUpstream() {
+        Optional<ContentDownloadInfo> download = connector.resolveDownload(
+                new LmsCookies("xn_api_token=tok;"), "not_open");
+
+        assertThat(download).isEmpty();
+        assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
+    void fetchMaterialsLeavesOutItemsOfWeeksThatHaveNotOpened() {
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""
+                        [
+                          {
+                            "title": "Week 7",
+                            "module_items": [
+                              {"title": "Open", "content_data": {"item_content_data": {
+                                "content_id": "c123", "content_type": "pdf", "file_name": "note.pdf",
+                                "title": "Note", "total_file_size": 500}}},
+                              {"title": "Locked", "content_data": {"item_content_data": {
+                                "content_id": "not_open", "content_type": "file", "file_name": "lab.zip",
+                                "title": "Lab", "total_file_size": 600}}}
+                            ]
+                          }
+                        ]
+                        """));
+
+        List<LmsMaterial> materials = connector.fetchMaterials(
+                "student1", new LmsCookies("xn_api_token=tok;"), new LmsCourse(1L, "Course 1", "C1", 10L));
+
+        assertThat(materials).extracting(LmsMaterial::contentId).containsExactly("c123");
+    }
+
+    @Test
     void resolveDownloadStillRejectsHtmlForActualDownloadFlow() {
         server.enqueue(new MockResponse()
                 .setResponseCode(200)

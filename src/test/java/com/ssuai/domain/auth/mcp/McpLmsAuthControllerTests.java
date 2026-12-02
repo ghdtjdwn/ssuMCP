@@ -29,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.ssuai.domain.auth.AuthProperties;
 import com.ssuai.domain.auth.lms.LmsSsoService;
 import com.ssuai.global.exception.LmsAuthFailedException;
+import com.ssuai.global.observability.AuthMetrics;
 
 @ActiveProfiles("test")
 @WebMvcTest(McpLmsAuthController.class)
@@ -41,6 +42,9 @@ class McpLmsAuthControllerTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthMetrics authMetrics;
 
     @MockitoBean
     private LmsSsoService lmsSsoService;

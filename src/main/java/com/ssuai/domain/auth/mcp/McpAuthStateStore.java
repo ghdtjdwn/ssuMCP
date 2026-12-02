@@ -1,6 +1,7 @@
 package com.ssuai.domain.auth.mcp;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -80,6 +81,23 @@ public class McpAuthStateStore {
             return Optional.empty();
         }
         return repository.findByStateAndExpiresAtAfter(state, clock.instant())
+                .map(this::toEntry);
+    }
+
+    /**
+     * Returns the login attempt already in progress for this session and provider, if its state
+     * still has at least {@code minRemaining} left. Lets callers hand the same link out again
+     * instead of starting a new attempt that would invalidate the one the user is completing.
+     */
+    @Transactional(readOnly = true)
+    public Optional<McpAuthStateEntry> findPending(
+            McpAuthSessionId sessionId, McpProviderType provider, Duration minRemaining) {
+        if (sessionId == null || provider == null) {
+            return Optional.empty();
+        }
+        return repository
+                .findFirstBySessionIdAndProviderAndExpiresAtAfterOrderByExpiresAtDesc(
+                        sessionId.value(), provider.name(), clock.instant().plus(minRemaining))
                 .map(this::toEntry);
     }
 

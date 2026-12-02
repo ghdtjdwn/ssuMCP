@@ -203,6 +203,10 @@ public class AcademicPolicyService {
             Boolean internationalStudent,
             Boolean live,
             Integer limit) {
+        requireRange("gpa", gpa, 0, 4.5);
+        requireRange("earnedCredits", earnedCredits, 0, 200);
+        requireRange("admissionYear", admissionYear, 1900, 2100);
+        requireRange("topikLevel", topikLevel, 0, 6);
         List<String> facts = new ArrayList<>();
         if (gpa != null) facts.add("gpa=" + gpa);
         if (earnedCredits != null) facts.add("earnedCredits=" + earnedCredits);
@@ -578,7 +582,25 @@ public class AcademicPolicyService {
         if (normalized.contains("일정") || normalized.contains("calendar")) {
             return "calendar";
         }
+        if (normalized.equals("학사") || normalized.equals("전체") || normalized.equals("일반")
+                || normalized.equals("all") || normalized.equals("general")) {
+            return "academic";
+        }
+        if (!"academic".equals(normalized)) {
+            throw new IllegalArgumentException(
+                    "category: 지원하지 않는 학사 정책 분류입니다. 가능한 값: graduation, scholarship, academic, calendar. 받은 값: '"
+                            + category.strip() + "'.");
+        }
         return normalized;
+    }
+
+    private static void requireRange(String name, Number value, double min, double max) {
+        if (value != null && (value.doubleValue() < min || value.doubleValue() > max)) {
+            throw new IllegalArgumentException(
+                    name + ": " + java.math.BigDecimal.valueOf(min).stripTrailingZeros().toPlainString() + " 이상 "
+                            + java.math.BigDecimal.valueOf(max).stripTrailingZeros().toPlainString()
+                            + " 이하여야 합니다. 받은 값: " + value + ".");
+        }
     }
 
     private static boolean matchesCategory(AcademicPolicySource source, String category) {

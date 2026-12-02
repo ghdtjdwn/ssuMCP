@@ -33,6 +33,8 @@ public class LibrarySeatRoomCatalogService {
 
     public LibrarySeatRoomCatalogResponse catalog(
             String floorCode, String roomCode, Boolean includeLayout, Boolean debug) {
+        requireKnownFloor(floorCode);
+        requireKnownRoom(roomCode);
         boolean withLayout = Boolean.TRUE.equals(includeLayout);
         boolean withCaptureNotes = Boolean.TRUE.equals(debug);
         List<LibrarySeatRoomCatalogEntry> filtered = rooms.stream()
@@ -70,6 +72,34 @@ public class LibrarySeatRoomCatalogService {
         }
     }
 
+    private void requireKnownFloor(String floorCode) {
+        if (floorCode == null || floorCode.isBlank()) {
+            return;
+        }
+        List<String> known = rooms.stream().map(LibrarySeatRoomCatalogEntry::floorCode).distinct().toList();
+        if (known.stream().noneMatch(code -> normalizeFloorCode(code).equals(normalizeFloorCode(floorCode)))) {
+            throw new IllegalArgumentException(
+                    "floor_code: 지원하지 않는 도서관 층입니다. 가능한 값: " + String.join(", ", known)
+                            + ". 받은 값: '" + floorCode.strip() + "'.");
+        }
+    }
+
+    private void requireKnownRoom(String roomCode) {
+        if (roomCode == null || roomCode.isBlank()) {
+            return;
+        }
+        String requested = roomCode.trim();
+        boolean known = rooms.stream().anyMatch(room -> room.roomCode().equalsIgnoreCase(requested)
+                || room.aliases().stream().anyMatch(alias -> alias.equalsIgnoreCase(requested)));
+        if (!known) {
+            throw new IllegalArgumentException(
+                    "room_code: 지원하지 않는 열람실입니다. 가능한 값: "
+                            + rooms.stream().map(LibrarySeatRoomCatalogEntry::roomCode).collect(
+                                    java.util.stream.Collectors.joining(", "))
+                            + ". 받은 값: '" + requested + "'.");
+        }
+    }
+
     private static boolean matchesFloor(LibrarySeatRoomCatalogEntry room, String floorCode) {
         if (floorCode == null || floorCode.isBlank()) {
             return true;
@@ -88,6 +118,9 @@ public class LibrarySeatRoomCatalogService {
 
     private static String normalizeFloorCode(String value) {
         String normalized = value.trim().toUpperCase(Locale.ROOT);
+        if (normalized.equals("B1F")) {
+            return "B1";
+        }
         if (normalized.equals("2") || normalized.equals("5") || normalized.equals("6")) {
             return normalized + "F";
         }

@@ -1,5 +1,7 @@
 package com.ssuai.domain.library.reservation.intent;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -7,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
@@ -35,6 +38,11 @@ public class LibraryReservationWorker {
 
     private static final Logger log = LoggerFactory.getLogger(LibraryReservationWorker.class);
     private static final int MAX_FRESH_RESELECTIONS = 2;
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    // Bounds on how often one wait may be refused by the library (ADR 0108): a refusal other
+    // than "seat taken" twice in a row, or any three refusals, ends the wait.
+    private static final int MAX_SAME_REFUSALS_IN_A_ROW = 2;
+    private static final int MAX_REFUSALS = 3;
 
     private final LibraryReservationIntentTransactions transactions;
     private final LibraryReservationSeatSelector seatSelector;
@@ -46,6 +54,9 @@ public class LibraryReservationWorker {
     private final LibraryRedisProperties redisProperties;
     private final McpAuthService mcpAuthService;
     private final AtomicBoolean polling = new AtomicBoolean(false);
+    // In-process memory of library refusals per wait. A restart forgets it, which costs at most
+    // the bounds above once more.
+    private final Map<Long, Refusals> refusals = new ConcurrentHashMap<>();
 
     @Autowired
     public LibraryReservationWorker(
@@ -103,6 +114,8 @@ public class LibraryReservationWorker {
     }
 
     private void pollInternal() {
+        // A wait lives at most a day; older refusal memory belongs to finished intents.
+        refusals.values().removeIf(memory -> memory.day().isBefore(today().minusDays(1)));
         transactions.expireWaiting();
         recoverExpiredLeases();
 
@@ -164,7 +177,8 @@ public class LibraryReservationWorker {
                                 + successMessage(result));
                 return Optional.empty();
             }
-            Optional<LibraryReservationSeatSelection> selection = seatSelector.findAvailableSeat(intent);
+            Optional<LibraryReservationSeatSelection> selection =
+                    seatSelector.findAvailableSeat(intent, closedRoomsToday(intent.getId()));
             if (selection.isEmpty()) {
                 transactions.returnToWaiting(intent.getId());
                 return Optional.empty();
@@ -182,17 +196,13 @@ public class LibraryReservationWorker {
 
     private void processSeatGroup(Long seatId, List<ReadyIntent> intents) {
         if (transactions.hasActiveCompletedImmediateAttemptForSeat(seatId)) {
-            intents.forEach(intent -> transactions.failRace(
-                    intent.intentId(),
-                    seatId,
+            intents.forEach(intent -> seatLost(intent, seatId,
                     "Another recent immediate reservation intent already resolved this seat."));
             return;
         }
         ReadyIntent winner = intents.get(0);
         for (int index = 1; index < intents.size(); index++) {
-            transactions.failRace(
-                    intents.get(index).intentId(),
-                    seatId,
+            seatLost(intents.get(index), seatId,
                     "Another local wait intent already attempted this seat in the same worker tick.");
         }
         executeWithSeatLock(winner, winner.selection());
@@ -208,9 +218,7 @@ public class LibraryReservationWorker {
                 return;
             }
             if (reselections >= MAX_FRESH_RESELECTIONS) {
-                transactions.failRace(
-                        intent.intentId(),
-                        selection.seatId(),
+                seatLost(intent, selection.seatId(),
                         "Fresh library seat availability changed too many times before reservation.");
                 return;
             }
@@ -278,7 +286,7 @@ public class LibraryReservationWorker {
                 return SeatLockAttemptResult.completed();
             }
             if (freshSelection.isEmpty()) {
-                transactions.failRace(intent.intentId(), seatId, "Seat was already taken upstream.");
+                seatLost(intent, seatId, "Seat was already taken upstream.");
                 return SeatLockAttemptResult.completed();
             }
             if (freshSelection.get().seatId() != seatId) {
@@ -346,9 +354,10 @@ public class LibraryReservationWorker {
             LibraryReservationResult result = reservationConnector.reserve(
                     intent.token(), new LibraryReservationRequest(seatId));
             transactions.succeed(intent.intentId(), seatId, successMessage(result));
+            refusals.remove(intent.intentId());
             seatEventPublisher.reserve(result.roomId(), result.seatId() == null ? seatId : result.seatId());
         } catch (LibrarySeatNotAvailableException exception) {
-            transactions.failRace(intent.intentId(), seatId, "Seat was already taken upstream.");
+            refused(intent, seatId, exception.getPyxisCode());
         } catch (LibraryAuthRequiredException exception) {
             transactions.failAuth(intent.intentId(), "Library session was rejected by upstream.");
         } catch (ConnectorTimeoutException exception) {
@@ -357,6 +366,84 @@ public class LibraryReservationWorker {
             log.warn("library reservation intent reserve failed: intentId={} seatId={}",
                     intent.intentId(), seatId, exception);
             transactions.failUpstream(intent.intentId(), "Library reservation upstream failed.");
+        }
+    }
+
+    /**
+     * The chosen seat could not be reserved. A confirmed one-off reservation ends here; a wait the
+     * user registered keeps waiting (with backoff) for another matching seat until it expires.
+     */
+    private void seatLost(ReadyIntent intent, Long seatId, String reason) {
+        if (intent.intent().isImmediateReservation()) {
+            transactions.failRace(intent.intentId(), seatId, reason);
+        } else {
+            transactions.returnToWaiting(intent.intentId(), reason + " Waiting for another seat.");
+        }
+    }
+
+    /**
+     * The library refused the reservation. A seat taken first keeps a wait looking; a room out of
+     * its reservable hours is skipped by this wait for the rest of the day; any other refusal
+     * repeated, or too many refusals in all, end the wait instead of posting again and again.
+     */
+    private void refused(ReadyIntent intent, Long seatId, String code) {
+        String pyxisCode = code == null ? "" : code;
+        boolean outOfHours = pyxisCode.contains("notAvailablePeriod");
+        String reason = outOfHours
+                ? "Seat cannot be reserved right now: outside the room's reservable hours."
+                : pyxisCode.contains("occupied") || pyxisCode.isBlank()
+                        ? "Seat was already taken upstream."
+                        : "The library refused the reservation (" + pyxisCode + ").";
+        if (intent.intent().isImmediateReservation()) {
+            transactions.failRace(intent.intentId(), seatId, reason);
+            return;
+        }
+        Refusals updated = refusals.compute(intent.intentId(), (id, previous) ->
+                (previous == null ? Refusals.none(today()) : previous.on(today()))
+                        .after(pyxisCode, outOfHours ? intent.selection().roomId() : null));
+        boolean taken = pyxisCode.contains("occupied") || pyxisCode.isBlank();
+        if (updated.total() >= MAX_REFUSALS
+                || (!outOfHours && !taken && updated.sameInARow() >= MAX_SAME_REFUSALS_IN_A_ROW)) {
+            refusals.remove(intent.intentId());
+            transactions.failUpstream(intent.intentId(),
+                    reason + " The library refused this wait " + updated.total()
+                            + " times, so the wait was stopped.");
+            return;
+        }
+        transactions.returnToWaiting(intent.intentId(), reason
+                + (outOfHours ? " Skipping that room today; waiting for another seat."
+                        : " Waiting for another seat."));
+    }
+
+    private Set<Integer> closedRoomsToday(Long intentId) {
+        Refusals memory = refusals.get(intentId);
+        return memory == null || !memory.day().equals(today()) ? Set.of() : memory.closedRooms();
+    }
+
+    private static LocalDate today() {
+        return LocalDate.now(SEOUL);
+    }
+
+    private record Refusals(LocalDate day, Set<Integer> closedRooms, String lastCode, int sameInARow, int total) {
+
+        static Refusals none(LocalDate day) {
+            return new Refusals(day, Set.of(), "", 0, 0);
+        }
+
+        /** Rooms closed for the hours of one day only. */
+        Refusals on(LocalDate today) {
+            return day.equals(today) ? this : new Refusals(today, Set.of(), lastCode, sameInARow, total);
+        }
+
+        Refusals after(String code, Integer closedRoom) {
+            Set<Integer> rooms = closedRoom == null ? closedRooms : plus(closedRooms, closedRoom);
+            return new Refusals(day, rooms, code, code.equals(lastCode) ? sameInARow + 1 : 1, total + 1);
+        }
+
+        private static Set<Integer> plus(Set<Integer> rooms, int room) {
+            Set<Integer> copy = new LinkedHashSet<>(rooms);
+            copy.add(room);
+            return Set.copyOf(copy);
         }
     }
 

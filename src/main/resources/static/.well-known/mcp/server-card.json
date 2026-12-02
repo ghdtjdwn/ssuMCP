@@ -193,13 +193,13 @@
     },
     {
       "name": "get_department_notices",
-      "description": "특정 학과/부서 공지만 반환합니다. 예: 컴퓨터학부, 장학팀, 소프트웨어학부.",
+      "description": "특정 학과/부서 공지만 반환합니다. 예: 컴퓨터학부, 소프트웨어학부, 학생처, 교무학사지원팀. 장학 공지는 get_recent_notices 의 category 장학을 사용하세요.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "department": {
             "type": "string",
-            "description": "학과/부서 이름. 예: 컴퓨터학부, 장학팀, 국제팀, 소프트웨어학부"
+            "description": "학과/부서 이름. 예: 컴퓨터학부, 소프트웨어학부, 학생처, 교무학사지원팀"
           },
           "page": {
             "type": "integer",
@@ -827,7 +827,7 @@
           },
           "expires_in_minutes": {
             "type": "integer",
-            "description": "대기 만료 시간(분, 선택)"
+            "description": "대기 만료 시간(분, 선택). 기본 120, 최대 1440"
           }
         }
       }
@@ -924,6 +924,193 @@
           }
         },
         "required": ["course_ids"]
+      }
+    },
+    {
+      "name": "read_lms_material",
+      "description": "본인 LMS 강의자료 하나의 본문을 텍스트로 나눠 읽습니다(PDF·DOCX·PPTX·HWPX·TXT 등, 페이지·슬라이드 표시 포함). 강의 영상·음성은 읽지 않으며 HWP·DOC·PPT·XLS·ZIP은 UNSUPPORTED_FORMAT. LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "읽을 자료의 content_id(get_my_lms_courses 응답)"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "자료가 속한 과목 ID(선택)"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "자료가 속한 학기 ID(선택). 생략 시 현재 학기"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "이어 읽기 위치. 직전 응답의 nextCursor(선택)"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "한 번에 받을 최대 글자 수(1000~20000, 기본 12000)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": ["content_id"]
+      }
+    },
+    {
+      "name": "get_lms_course_assignments",
+      "description": "본인 LMS 과제 목록(마감·잠금, 배점, 제출 방식, 본인 제출 상태·점수)을 마감 순으로 조회합니다. scope=upcoming(기본)/all. 다른 학생 정보는 제공하지 않습니다. LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "integer",
+            "description": "과목 ID(선택). 생략 시 학기의 모든 과목"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "학기 ID(선택). 생략 시 현재 학기"
+          },
+          "scope": {
+            "type": "string",
+            "description": "upcoming(기본) 또는 all"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "이어 보기 위치. 직전 응답의 nextCursor(선택)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "read_lms_assignment",
+      "description": "본인 과목의 과제 하나를 읽습니다: 설명 전문 텍스트(목록·표·링크 주소 유지), 마감·배점·제출 방식, 본인 제출 상태, 첨부 파일 이름·크기. 첨부 내용과 본문 링크는 가져오지 않습니다. LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "integer",
+            "description": "과목 ID"
+          },
+          "assignment_id": {
+            "type": "integer",
+            "description": "과제 ID"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "학기 ID(선택). 생략 시 현재 학기"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "이어 읽기 위치. 직전 응답의 nextCursor(선택)"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "한 번에 받을 최대 글자 수(1000~20000, 기본 12000)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": ["course_id", "assignment_id"]
+      }
+    },
+    {
+      "name": "get_lms_announcements",
+      "description": "본인 과목의 LMS 공지 목록(제목, 게시 시각, 본문 앞부분)을 최신순으로 조회합니다. LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_ids": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "과목 ID 목록(선택, 최대 20개)"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "학기 ID(선택). 생략 시 현재 학기"
+          },
+          "since_days": {
+            "type": "integer",
+            "description": "며칠 전까지(1~120, 기본 30)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "최대 개수(1~20, 기본 10)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "read_lms_announcement",
+      "description": "본인 과목의 LMS 공지 하나를 전문 텍스트로 읽습니다(첨부 파일은 이름·크기만). LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "integer",
+            "description": "과목 ID"
+          },
+          "announcement_id": {
+            "type": "integer",
+            "description": "공지 ID"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "학기 ID(선택). 생략 시 현재 학기"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "이어 읽기 위치. 직전 응답의 nextCursor(선택)"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "한 번에 받을 최대 글자 수(1000~20000, 기본 12000)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": ["course_id", "announcement_id"]
+      }
+    },
+    {
+      "name": "read_lms_syllabus",
+      "description": "본인 과목의 LMS 강의계획서를 텍스트로 읽습니다(평가 비율 표·주차 계획·링크 주소 유지). LMS 로그인 필요.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "integer",
+            "description": "과목 ID"
+          },
+          "term_id": {
+            "type": "integer",
+            "description": "학기 ID(선택). 생략 시 현재 학기"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "이어 읽기 위치. 직전 응답의 nextCursor(선택)"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "한 번에 받을 최대 글자 수(1000~20000, 기본 12000)"
+          },
+          "mcp_session_id": {
+            "type": "string"
+          }
+        },
+        "required": ["course_id"]
       }
     },
     {

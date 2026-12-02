@@ -55,8 +55,7 @@ public class LibraryLoansMcpTool {
                                 principal.sessionId(), McpProviderType.LIBRARY.name(), data);
                     } catch (LibraryAuthRequiredException exception) {
                         log.debug("get_my_library_loans: library token expired, returning AUTH_REQUIRED");
-                        return authHelper.<LibraryLoansResponse>buildAuthRequired(
-                                mcp_session_id, McpProviderType.LIBRARY);
+                        return authHelper.<LibraryLoansResponse>buildLibraryReauthRequired(mcp_session_id);
                     }
                 })
                 .orElseGet(() -> {

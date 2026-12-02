@@ -41,7 +41,7 @@ public class LibrarySeatRecommendationMcpTool {
     )
     public McpPrivateToolResponse<LibrarySeatRecommendationResponse> recommendLibrarySeats(
             @ToolParam(description = "조회할 도서관 층 코드. 가능한 값: 2, 5, 6.")
-            int floor,
+            Integer floor,
             @ToolParam(description = "true면 창가 좌석 선호, false면 회피.", required = false)
             Boolean window,
             @ToolParam(description = "true면 콘센트 있는 좌석 선호, false면 회피.", required = false)
@@ -62,6 +62,9 @@ public class LibrarySeatRecommendationMcpTool {
             @ToolParam(required = false, description = "선택 MCP session ID. 생략하면 현재 MCP transport에 안전하게 바인딩된 세션을 사용합니다.")
             String mcp_session_id
     ) {
+        if (floor == null) {
+            throw new IllegalArgumentException("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+        }
         LibraryFloor target = LibraryFloor.fromCode(floor);
         LibrarySeatPreference preference = new LibrarySeatPreference(
                 window, outlet, standing, edge, quiet, near_entrance);
@@ -89,8 +92,7 @@ public class LibrarySeatRecommendationMcpTool {
             return McpPrivateToolResponse.ok(mcpSessionId, McpProviderType.LIBRARY.name(), data);
         } catch (LibraryAuthRequiredException exception) {
             log.debug("recommend_library_seats: library token expired, returning AUTH_REQUIRED");
-            return authHelper.<LibrarySeatRecommendationResponse>buildAuthRequired(
-                    mcpSessionId, McpProviderType.LIBRARY);
+            return authHelper.<LibrarySeatRecommendationResponse>buildLibraryReauthRequired(mcpSessionId);
         } catch (ConnectorException exception) {
             throw new IllegalStateException(
                     ConnectorErrorMessages.forResource("library seats", exception), exception);

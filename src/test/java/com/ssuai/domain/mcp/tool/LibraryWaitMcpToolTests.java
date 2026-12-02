@@ -1,6 +1,7 @@
 package com.ssuai.domain.mcp.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -54,6 +55,18 @@ class LibraryWaitMcpToolTests {
                 tool.waitForLibrarySeat(null, null, null, null, null, null);
 
         assertThat(response.status()).isEqualTo("AUTH_REQUIRED");
+        verifyNoInteractions(transactions);
+    }
+
+    @Test
+    void rejectsAWaitLongerThanADay() {
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+
+        assertThatThrownBy(
+                        () -> tool.waitForLibrarySeat(SESSION_ID, "6F", null, null, null, 100000))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expires_in_minutes");
         verifyNoInteractions(transactions);
     }
 
@@ -126,6 +139,31 @@ class LibraryWaitMcpToolTests {
         assertThat(response.data()).contains("intentId=21").contains("SUCCEEDED");
         verify(transactions, never()).latestForMcpSession(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void aSeatTakenBetweenPrepareAndConfirmTellsTheCallerToPickAnotherSeat() {
+        // prepare -> confirm race: the confirmed reservation intent ends FAILED_RACE.
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+        when(transactions.isOwnedByMcpSession(eq(22L), eq(SESSION_ID), eq(SESSION_KEY))).thenReturn(true);
+        when(transactions.findById(22L))
+                .thenReturn(Optional.of(intentView(22L, LibraryReservationIntentStatus.FAILED_RACE)));
+
+        McpPrivateToolResponse<String> response = tool.getLibraryWaitStatus(SESSION_ID, 22L);
+
+        assertThat(response.data())
+                .contains("FAILED_RACE")
+                .contains("recommend_library_seats")
+                .contains("do not retry the same seat")
+                .doesNotContain("to poll");
+    }
+
+    @Test
+    void everyStatusHasANextAction() {
+        for (LibraryReservationIntentStatus status : LibraryReservationIntentStatus.values()) {
+            assertThat(LibraryWaitMcpTool.nextAction(status)).isNotBlank();
+        }
     }
 
     @Test

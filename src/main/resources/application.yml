@@ -52,7 +52,7 @@ spring:
 
           [인증 도구 — u-SAINT·LMS·도서관 로그인 필요]
           시간표, 성적·GPA 시뮬레이터, 채플, 졸업 요건,
-          장학금, LMS 과제, 도서관 대출 현황.
+          장학금, LMS 과제·강의자료 본문 읽기, 도서관 대출 현황.
 
           [인증 플로우]
           1. start_auth(provider) 호출 → loginUrl + mcp_session_id 반환.
@@ -119,6 +119,20 @@ management:
   health:
     redis:
       enabled: ${SSUAI_REDIS_HEALTH_ENABLED:false}
+  # Fixed, few buckets for the usage timers (ADR 0104). Percentile histograms stay off so each
+  # tag combination costs 6 buckets + +Inf + count/sum/max instead of ~70 buckets.
+  metrics:
+    distribution:
+      slo:
+        mcp.tool.calls: 100ms,500ms,1s,3s,10s,30s
+        connector.calls: 100ms,500ms,1s,3s,10s,30s
+
+logging:
+  level:
+    # PDFBox/FontBox warn with stack traces on odd fonts and on a cancelled parse;
+    # read_lms_material already maps those to per-request outcomes.
+    org.apache.pdfbox: ERROR
+    org.apache.fontbox: ERROR
 
 springdoc:
   api-docs:
@@ -127,6 +141,19 @@ springdoc:
     path: /swagger-ui.html
 
 ssuai:
+  # Access events (ADR 0107). The key is the same secret as ssuAgent's USAGE_HMAC_KEY, so a person
+  # has one pseudonymous ref (u:<16 hex>) across chat and MCP. Without it every user is "anon".
+  access:
+    # Same value as ssuAgent USAGE_HMAC_KEY, so the pseudonymous user ref matches (ADR 0107).
+    hmac-key: ${SSUAI_USAGE_HMAC_KEY:}
+    hmac-key-file: ${SSUAI_USAGE_HMAC_KEY_FILE:}
+    # Optional DB-IP Lite files (CC BY 4.0). Without them location fields are "none".
+    geoip:
+      city-db: ${SSUAI_ACCESS_GEOIP_CITY_DB:}
+      asn-db: ${SSUAI_ACCESS_GEOIP_ASN_DB:}
+    store:
+      enabled: ${SSUAI_ACCESS_STORE_ENABLED:true}
+      queue-capacity: ${SSUAI_ACCESS_STORE_QUEUE_CAPACITY:20000}
   kafka:
     enabled: false
     bootstrap-servers: ${SSUAI_KAFKA_BOOTSTRAP_SERVERS:${SPRING_KAFKA_BOOTSTRAP_SERVERS:}}
@@ -158,6 +185,7 @@ ssuai:
     saint-scholarship: mock # mock | rusaint
     lms-assignments: mock # mock | real
     lms-materials: mock # mock | real
+    lms-canvas: mock # mock | real (Canvas REST /api/v1 with the session cookies, ADR 0105)
     academic-calendar: mock # mock | real
     academic-policy: mock # mock | real
     chat: ${SSUAI_CONNECTOR_CHAT:mock} # mock | llm
@@ -253,6 +281,8 @@ ssuai:
     action-audit-days: ${SSUAI_RETENTION_ACTION_AUDIT_DAYS:180}
     reservation-outbox-days: ${SSUAI_RETENTION_RESERVATION_OUTBOX_DAYS:30}
     reservation-intent-days: ${SSUAI_RETENTION_RESERVATION_INTENT_DAYS:30}
+    # access_events + access_anon_daily: who/when/where/what, identifiable, private to this DB (ADR 0107).
+    access-event-days: ${SSUAI_RETENTION_ACCESS_EVENT_DAYS:365}
   academic-policy:
     # Official-source RAG refresh. The seed corpus is only a fast fallback;
     # scheduled refresh pulls rule.ssu.ac.kr / ssu.ac.kr source documents into
@@ -388,6 +418,10 @@ ssuai:
   lms:
     gw-callback-url: ${SSUAI_LMS_GW_CALLBACK_URL:https://lms.ssu.ac.kr/xn-sso/gw-cb.php}
     canvas-base-url: ${SSUAI_LMS_CANVAS_BASE_URL:https://canvas.ssu.ac.kr}
+    gw-start-url: ${SSUAI_LMS_GW_START_URL:https://lms.ssu.ac.kr/xn-sso/gw.php}
+    # Canvas web session for the course-work tools (ADR 0106); false = LearningX login only.
+    canvas-session-enabled: ${SSUAI_LMS_CANVAS_SESSION_ENABLED:true}
+    canvas-session-budget: ${SSUAI_LMS_CANVAS_SESSION_BUDGET:10s}
     timeout: 10s
     session:
       ttl: ${SSUAI_LMS_SESSION_TTL:7d}
@@ -400,6 +434,20 @@ ssuai:
       temp-dir: ${SSUAI_LMS_EXPORT_TEMP_DIR:${java.io.tmpdir}/ssuai-lms-export}
       poll-interval: ${SSUAI_LMS_EXPORT_POLL_INTERVAL:5s}
       public-base-url: ${SSUAI_LMS_EXPORT_PUBLIC_BASE_URL:}
+    # read_lms_material limits (ADR 0103). Defaults live in LmsMaterialReadProperties.
+    read:
+      # Kill switches: false makes read_lms_material answer TEMPORARILY_DISABLED (env change + restart, no deploy).
+      enabled: ${SSUAI_LMS_READ_ENABLED:true}
+      pdf-enabled: ${SSUAI_LMS_READ_PDF_ENABLED:true}
+      max-file-bytes: ${SSUAI_LMS_READ_MAX_FILE_BYTES:26214400} # 25 MiB
+      max-pages: ${SSUAI_LMS_READ_MAX_PAGES:300}
+      max-text-chars: ${SSUAI_LMS_READ_MAX_TEXT_CHARS:1000000}
+      download-timeout: ${SSUAI_LMS_READ_DOWNLOAD_TIMEOUT:120s}
+      download-idle-timeout: ${SSUAI_LMS_READ_DOWNLOAD_IDLE_TIMEOUT:20s}
+      extraction-timeout: ${SSUAI_LMS_READ_EXTRACTION_TIMEOUT:15s}
+      max-concurrent-extractions: ${SSUAI_LMS_READ_MAX_CONCURRENT:2}
+      cache-dir: ${SSUAI_LMS_READ_CACHE_DIR:${java.io.tmpdir}/ssuai-lms-text}
+      cache-ttl: ${SSUAI_LMS_READ_CACHE_TTL:30m}
 
   auth:
     # Public origin of THIS backend, used to build the SmartID

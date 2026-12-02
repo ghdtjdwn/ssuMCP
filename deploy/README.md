@@ -11,8 +11,10 @@ This is the operator guide for ssuMCP's production environment as it runs today
 - **Pull-based rollout**: a systemd timer on the VM checks GHCR every 15 minutes, swaps the image,
   verifies the public URL and rolls back on failure.
 - Next.js frontend on Vercel (`https://ssuai.vercel.app`).
-- PostgreSQL 17 + pgvector, Redis 8 and a single-node Kafka (KRaft) run as sibling containers on an
-  internal Docker network with no host ports.
+- PostgreSQL 17 + pgvector and Redis 8 run as sibling containers on an internal Docker network with no
+  host ports. Kafka is not run in production (`SSUAI_KAFKA_ENABLED=false`); the code keeps it as an
+  optional feature.
+- Grafana Alloy on the VM ships metrics and logs to Grafana Cloud (section 5).
 
 The Compose file, systemd units, Caddy site configuration and the autodeploy script are **not in this
 repository**; they live in a private infrastructure repository. This repository owns the `Dockerfile`,
@@ -40,16 +42,15 @@ Internet ──443──▶ Caddy (TLS, HTTP→HTTPS 308, HSTS/nosniff/no-referr
                     └──▶ ssu-ai-service:8000   (ghdtjdwn/ssu-ai-service)
                          │  internal network (no host ports, no egress)
                          ├── postgres (PostgreSQL 17 + pgvector)
-                         ├── redis    (volatile)
-                         └── kafka    (KRaft, single node)
+                         └── redis    (volatile)
 ```
 
-- Only 80/443 (and SSH) are open on the VM. Database, Redis and Kafka are reachable from the backend
+- Only 80/443 (and SSH) are open on the VM. Database and Redis are reachable from the backend
   container only.
-- The backend starts after PostgreSQL, Redis and Kafka report healthy (`depends_on` with health
+- The backend starts after PostgreSQL and Redis report healthy (`depends_on` with health
   conditions). Every container has `restart: unless-stopped`, a healthcheck and bounded json-file logs.
 - Memory budget on the 6 GB VM (container limits): backend 1 GiB with `-Xmx600m` (G1, periodic GC,
-  `ExitOnOutOfMemoryError`), Kafka 512 MiB (256 MiB heap), PostgreSQL 512 MiB, Redis 128 MiB,
+  `ExitOnOutOfMemoryError`), PostgreSQL 512 MiB, Redis 128 MiB,
   Caddy 128 MiB. A 2 GiB swap (`swappiness=10`) is an OOM safety net, and `oom_score_adj` prefers
   killing stateless app containers before the database.
 - The backend runs as **one** instance. The multi-instance safeguards in the code (claim leases, Redis
@@ -175,10 +176,15 @@ Common causes, in observed order of likelihood:
 
 ## 5. Observability and backups
 
-- The former Prometheus/Grafana/Loki/Tempo stack was **not migrated** and is not running;
+- Grafana Alloy (a container on the same VM) scrapes the backend's internal metrics and reads container
+  logs, and ships both to Grafana Cloud.
+  - Metrics: tool and university-system calls, the login funnel, users, JVM and HTTP.
+  - Logs: JSON lines, including the pseudonymous access-record lines of [ADR 0107](../docs/adr/0107-access-events.md).
+  - Identifiable access records stay in PostgreSQL.
+- The former self-hosted Prometheus/Grafana/Loki/Tempo stack was **not migrated**;
   `https://ssumcp.duckdns.org/grafana` returns 404 and the backend's OTLP trace export is disabled.
-  Health today is the Docker healthcheck plus the public URL check at deploy time. Compose does not
-  restart a container that turns unhealthy on its own.
+- Health at deploy time is the Docker healthcheck plus the public URL check. Compose does not restart a
+  container that turns unhealthy on its own.
 - Container logs are json-file with rotation (10 MB × 3); read them with `docker logs`.
 - A daily `pg_dump -Fc` of the backend PostgreSQL database is uploaded to a private object-storage
   bucket with 7-day retention; a restore test script exists in the infrastructure repository.

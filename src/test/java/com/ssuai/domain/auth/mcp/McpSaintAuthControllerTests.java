@@ -29,8 +29,10 @@ import com.ssuai.domain.auth.AuthProperties;
 import com.ssuai.domain.auth.lms.LmsSsoService;
 import com.ssuai.domain.auth.saint.SaintSsoService;
 import com.ssuai.domain.auth.saint.UsaintAuthResult;
+import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.exception.SaintAuthFailedException;
 import com.ssuai.global.exception.SaintPortalUnavailableException;
+import com.ssuai.global.observability.AuthMetrics;
 
 @ActiveProfiles("test")
 @WebMvcTest(McpSaintAuthController.class)
@@ -43,6 +45,9 @@ class McpSaintAuthControllerTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthMetrics authMetrics;
 
     @MockitoBean
     private SaintSsoService saintSsoService;
@@ -91,6 +96,20 @@ class McpSaintAuthControllerTests {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("로그인 실패")));
 
         verify(saintSsoService, never()).authenticateForSession(any(), any(), any());
+        verify(authMetrics).result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, false, null, null, null);
+    }
+
+    @Test
+    void callbackThatEndsInAnExceptionStillCountsAFailure() {
+        when(mcpAuthService.consumeState("valid-state")).thenThrow(new IllegalStateException("db down"));
+
+        try {
+            mockMvc.perform(get("/api/mcp/auth/saint/callback").param("state", "valid-state"));
+        } catch (Exception ignored) {
+            // The exception reaches the servlet layer; only the counter matters here.
+        }
+
+        verify(authMetrics).result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, false);
     }
 
     @Test
@@ -188,6 +207,8 @@ class McpSaintAuthControllerTests {
 
         verify(mcpAuthService).linkProviderIfCurrentAttempt(
                 eq(SESSION_ID), eq(McpProviderType.SAINT), anyString(), eq(1L));
+        verify(authMetrics).result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, true, "20231234", SESSION_ID.value(),
+                new AccessLog.Profile("홍길동", "CS"));
     }
 
     @Test

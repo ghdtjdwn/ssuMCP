@@ -23,6 +23,26 @@
         </root>
     </springProfile>
 
+    <!--
+      Access events (ADR 0107): one JSON line per event, already serialised by AccessLog, on stdout in
+      every profile so the collector can select them by their {"kind":"access" prefix. Asynchronous
+      and lossy under overload: a full queue drops events instead of blocking a request.
+    -->
+    <appender name="ACCESS_STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%msg%n</pattern>
+        </encoder>
+    </appender>
+    <appender name="ACCESS" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>4096</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <neverBlock>true</neverBlock>
+        <appender-ref ref="ACCESS_STDOUT"/>
+    </appender>
+    <logger name="ssuai.access" level="INFO" additivity="false">
+        <appender-ref ref="ACCESS"/>
+    </logger>
+
     <!-- Default (incl. prod without the flag, local, test): Spring Boot console base. -->
     <springProfile name="!json-logs">
         <include resource="org/springframework/boot/logging/logback/base.xml"/>

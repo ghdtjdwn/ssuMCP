@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -37,6 +38,7 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
     private static final String CURRENT_CHARGE_PATH = "/pyxis-api/1/api/seat-charges";
     private static final String RESERVE_PATH = "/pyxis-api/1/api/seat-charges";
     private static final String DISCHARGE_PATH = "/pyxis-api/1/api/seat-discharges";
+    private static final String CANCEL_RESERVATION_PATH_PREFIX = "/pyxis-api/1/api/seat-charges/";
     private static final String NO_RECORD_CODE = "success.noRecord";
     private static final String NEED_LOGIN_CODE = "error.authentication.needLogin";
     private static final String NOT_AVAILABLE_STATE_CODE = "warning.smuf.notAvailableState";
@@ -80,8 +82,45 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
                 "seatCharge", chargeId,
                 "smufMethodCode", "PC"
         );
-        String response = post(pyxisAuthToken, DISCHARGE_PATH, properties.getDischargeReferer(), body);
-        parseDischargeResponse(response);
+        // A charge the user has not checked in to cannot be "returned"; the library web app releases it
+        // with a separate reservation-cancel call (verified in its client code, 2026-12-02). Both calls
+        // run under ONE write permit: releasing a seat is a single user action, and a second permit
+        // inside the same second is refused by the per-user write limit.
+        String[] responses = pyxisResilience.write(PyxisResilience.principalOf(pyxisAuthToken), () -> {
+            String discharged = exchange(HttpMethod.POST, pyxisAuthToken, DISCHARGE_PATH,
+                    properties.getDischargeReferer(), body);
+            if (!isNotAvailableState(discharged)) {
+                return new String[] {discharged, null};
+            }
+            log.info("library discharge refused for a not-checked-in charge; cancelling the reservation instead");
+            // The web app never sends a raw DELETE: its HTTP layer rewrites it to POST with
+            // _method=delete, and the library's firewall answers a real DELETE with 403.
+            return new String[] {discharged, exchange(HttpMethod.POST, pyxisAuthToken,
+                    CANCEL_RESERVATION_PATH_PREFIX + chargeId + "?smufMethodCode=PC&_method=delete",
+                    properties.getDischargeReferer(), null)};
+        });
+        if (responses[1] == null) {
+            parseDischargeResponse(responses[0]);
+            return;
+        }
+        JsonNode root = parseJson(responses[1]);
+        if (!root.path("success").asBoolean(false)) {
+            checkNeedLogin(root);
+            String code = root.path("code").asText("");
+            log.warn("library reservation cancel upstream returned success=false: code={}", code);
+            // Keep the caller's existing "cannot release in this state" handling.
+            throw new LibrarySeatNotAvailableException(code.isBlank() ? NOT_AVAILABLE_STATE_CODE : code);
+        }
+    }
+
+    private boolean isNotAvailableState(String responseBody) {
+        try {
+            JsonNode root = parseJson(responseBody);
+            return !root.path("success").asBoolean(false)
+                    && NOT_AVAILABLE_STATE_CODE.equals(root.path("code").asText(""));
+        } catch (ConnectorParseException malformed) {
+            return false;
+        }
     }
 
     // Reads are idempotent → circuit breaker + retry.
@@ -117,35 +156,41 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
 
     // Writes (reserve/discharge) are NOT idempotent → circuit breaker only, never retried.
     private String post(String pyxisAuthToken, String path, String referer, Map<String, Object> body) {
-        return pyxisResilience.write(PyxisResilience.principalOf(pyxisAuthToken), () -> {
-            try {
-                return restClient.post()
-                        .uri(path)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .accept(MediaType.APPLICATION_JSON)
-                        .header("Pyxis-Auth-Token", pyxisAuthToken != null ? pyxisAuthToken : "")
-                        .header("Referer", referer)
-                        .header("Accept-Language", "ko")
-                        .body(body)
-                        .retrieve()
-                        .body(String.class);
-            } catch (ResourceAccessException exception) {
-                log.warn("library reservation connector timeout/io: path={}", path);
-                throw new ConnectorTimeoutException(exception);
-            } catch (RestClientResponseException exception) {
-                HttpStatusCode status = exception.getStatusCode();
-                log.warn("library reservation connector http error: path={} status={}", path, status.value());
-                if (status.is5xxServerError()) {
-                    throw new ConnectorUnavailableException(exception);
-                }
-                if (status.value() == 429) {
-                    Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
-                            ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
-                    throw new ConnectorRateLimitedException(retryAfter, exception);
-                }
-                throw new ConnectorParseException(exception);
+        return pyxisResilience.write(PyxisResilience.principalOf(pyxisAuthToken),
+                () -> exchange(HttpMethod.POST, pyxisAuthToken, path, referer, body));
+    }
+
+    /** One upstream write call, with no resilience of its own: callers wrap it in a write permit. */
+    private String exchange(
+            HttpMethod method, String pyxisAuthToken, String path, String referer, Map<String, Object> body) {
+        String logPath = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+        try {
+            RestClient.RequestBodySpec request = restClient.method(method)
+                    .uri(path)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .header("Pyxis-Auth-Token", pyxisAuthToken != null ? pyxisAuthToken : "")
+                    .header("Referer", referer)
+                    .header("Accept-Language", "ko");
+            if (body != null) {
+                request.contentType(MediaType.APPLICATION_JSON).body(body);
             }
-        });
+            return request.retrieve().body(String.class);
+        } catch (ResourceAccessException exception) {
+            log.warn("library reservation connector timeout/io: path={}", logPath);
+            throw new ConnectorTimeoutException(exception);
+        } catch (RestClientResponseException exception) {
+            HttpStatusCode status = exception.getStatusCode();
+            log.warn("library reservation connector http error: path={} status={}", logPath, status.value());
+            if (status.is5xxServerError()) {
+                throw new ConnectorUnavailableException(exception);
+            }
+            if (status.value() == 429) {
+                Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
+                        ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
+                throw new ConnectorRateLimitedException(retryAfter, exception);
+            }
+            throw new ConnectorParseException(exception);
+        }
     }
 
     private Optional<LibraryReservationResult> parseCurrentChargeResponse(String body) {
