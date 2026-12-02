@@ -80,8 +80,10 @@ Cursor setup, and the ChatGPT OAuth flow are in the
    - u-SAINT: read the timetable, grades and GPA simulation, graduation requirements with policy
      evidence, and scholarships.
    - LMS: read your own courses' assignments (with descriptions), announcements, syllabus, and course
-     material text (PDF, DOCX, PPTX, HWPX, and text-like formats) as text. Material files can be exported as
-     a ZIP after approval.
+     material text (PDF, DOCX, PPTX, HWPX, and text-like formats) as text. Assignments, announcements, and
+     syllabi are read through the Canvas web session obtained at LMS sign-in
+     ([ADR 0106](docs/adr/0106-lms-canvas-web-session-login.md)). Material files can be exported as a ZIP
+     after approval.
    - Library: look up and recommend live seats, reserve, release, swap, and wait. A reservation that has
      not been checked in is cancelled through release.
 4. Seat reservation/release/swap and LMS export do not run before user approval (`confirm_*`). Registering
@@ -96,7 +98,9 @@ Limits:
   time, and LMS requests have per-user rate limits. Exceeding them returns responses such as
   `FILE_TOO_LARGE` or `RATE_LIMITED` (caps are `ssuai.lms.read.*`; listing and response caches are
   `ssuai.lms.cache.*`).
-- A seat wait expires after at most 24 hours.
+- A seat wait expires after at most 24 hours. A wait that loses its seat looks for another, never picks a
+  closed reading room, and accepts at most three library refusals
+  ([ADR 0108](docs/adr/0108-wait-keeps-looking-and-closed-rooms.md)).
 - Dormitory menus are unavailable in production (see Scope and limitations).
 
 | Authenticated graduation check | Library reservation after approval |
@@ -157,7 +161,7 @@ the full runtime, data, and deployment boundaries.
 ssuAI REST/BFF or MCP client
   → REST Controller / MCP Tool adapter
   → shared Service layer
-  → PostgreSQL · Redis/Redisson · (optional) Kafka
+  → PostgreSQL · Redis/Redisson
   → u-SAINT · LMS · library · university website connectors
 ```
 
@@ -174,13 +178,21 @@ ssuAI REST/BFF or MCP client
   a process loss, current-charge reconciliation converges to success, a safe retry, compensation,
   or an explicit partial failure.
 - Redis provides caching, shared rate limiting, and leader coordination with explicit fail-open or
-  fail-closed behavior at each boundary. Kafka is optional (`ssuai.kafka.enabled` and
-  `ssuai.kafka.intent-bus.enabled`, both off by default); without it, reservation-status fan-out uses a
-  Redisson topic.
+  fail-closed behavior at each boundary. Kafka is an optional feature (`ssuai.kafka.enabled` and
+  `ssuai.kafka.intent-bus.enabled`, both off by default) and is not used in production; without it,
+  reservation-status fan-out uses a Redisson topic.
 - Usage metrics for MCP tool calls and university-system calls, the login funnel, and user counts
   (`mcp.tool.calls`, `mcp.tool.results`, `connector.calls`, `connector.results`) are recorded regardless of
   Kafka settings, and the per-call audit log does not need Kafka either
   ([ADR 0104](docs/adr/0104-usage-metrics-without-kafka.md)).
+- Access records: each signed-in REST request, MCP tool call, sign-in, MCP session change, and sign-out
+  leaves one record.
+  - Rows with the student id, name, and major stay in this service's PostgreSQL for one year.
+  - The log line that leaves the server carries only a pseudonymous ref.
+  - The raw IP is stored nowhere; only country, city, network operator, and a truncated prefix are kept
+    ([ADR 0107](docs/adr/0107-access-events.md)).
+  - The privacy notice shown to users is at [ssuai.vercel.app/privacy](https://ssuai.vercel.app/privacy)
+    (Korean).
 
 ## Engineering evidence
 
@@ -195,13 +207,19 @@ ssuAI REST/BFF or MCP client
 | Safe course-material text extraction | PDF size, page, and heap-estimate caps with operator switches — [ADR 0103](docs/adr/0103-lms-material-text-read.md) · per-user listing cache and LMS request limiter — [ADR 0105](docs/adr/0105-lms-coursework-read-and-listing-cache.md) |
 | Reproducing and preventing operational failures | [Troubleshooting highlights](docs/troubleshooting-highlights.md) · [load experiment](docs/performance/library-agent-load-test.md) |
 
-The main stack is Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka (optional),
-Resilience4j, Testcontainers, Docker Compose, GitHub Actions, and GHCR. The u-SAINT connector calls
-the Rust library rusaint through a uniffi-generated Kotlin binding. Since 2026-10-15 production runs
-on Docker Compose and Caddy on a single VM ([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md));
-the former k3s/ArgoCD/Helm definitions and the Prometheus, Loki, and Tempo monitoring stack were not
-carried over in that move and remain under [`deploy/archive/k3s/`](deploy/archive/k3s/README.md) for
-reference only.
+The main stack is Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Resilience4j,
+Testcontainers, Docker Compose, GitHub Actions, and GHCR. Kafka support remains in the code as an
+optional feature. The u-SAINT connector calls the Rust library rusaint through a uniffi-generated Kotlin
+binding.
+
+Since 2026-10-15 production runs on Docker Compose and Caddy on a single VM
+([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md)).
+- Grafana Alloy on the same VM ships Prometheus-format metrics and JSON logs to Grafana Cloud.
+- What is measured: tool and university-system call counts, outcomes and latency, the login funnel,
+  user counts, JVM and HTTP metrics, and access-record lines.
+- The former k3s/ArgoCD/Helm definitions and the self-hosted Prometheus, Loki, and Tempo stack were not
+  carried over; they remain under [`deploy/archive/k3s/`](deploy/archive/k3s/README.md) for reference
+  only.
 
 ## Local development and verification
 

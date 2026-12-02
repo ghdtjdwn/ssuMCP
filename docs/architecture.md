@@ -1,7 +1,12 @@
 # ssuMCP 아키텍처
 
 > 패키지명은 `com.ssuai` 로 유지 (ssuAI 모노레포에서 분리됨, 리네임 예정 없음).
-> 현재 아키텍처 스냅샷 기준일: 2026-11-09. 운영은 2026-10-15부터 단일 VM Docker Compose에서 백엔드 컨테이너 1개로 실행한다(Kafka event backbone, 서버 타이머 pull 반영 — [ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). 이관 때 k3s 2–3 pod HA·GitOps(ArgoCD)와 Prometheus·Tempo·Loki·Grafana 모니터링 스택은 가져가지 않았고 n8n은 꺼 두었다. 과거 설계 결정은 `docs/adr/`에 기록으로만 남아 있고 현재 운영하지 않는다.
+> 현재 아키텍처 스냅샷 기준일: 2026-11-09. 운영은 2026-10-15부터 단일 VM Docker Compose에서 백엔드 컨테이너 1개로 실행한다(서버 타이머 pull 반영 — [ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). 이관 때 k3s 2–3 pod HA·GitOps(ArgoCD)와 자체 Prometheus·Tempo·Loki·Grafana 모니터링 스택은 가져가지 않았고 n8n은 꺼 두었다. 과거 설계 결정은 `docs/adr/`에 기록으로만 남아 있고 현재 운영하지 않는다.
+>
+> 2026-12 갱신:
+> - Kafka는 선택 기능이며 운영에서는 2026-12부터 끈다(`SSUAI_KAFKA_ENABLED=false`, Kafka 컨테이너 없음). 도구 감사 로그와 사용량 메트릭은 Kafka와 무관하게 남는다([ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
+> - 운영 관측은 같은 VM의 Grafana Alloy가 메트릭과 로그를 Grafana Cloud로 보낸다.
+> - 접속 기록은 `access_events`에 남긴다([ADR 0107](adr/0107-access-events.md)).
 
 ## 이 문서의 목적
 
@@ -59,9 +64,9 @@ flowchart TD
             BH[Bulkhead]
         end
         subgraph Storage["저장소"]
-            PG[(Postgres + Flyway)]
+            PG[(Postgres + Flyway · access_events)]
             REDIS[(Redis · EPIC 4/5)]
-            KAFKA[(Kafka · durable events)]
+            KAFKA[(Kafka · 선택, 운영에서 끔)]
         end
     end
 
@@ -72,9 +77,11 @@ flowchart TD
         MEAL_S[학식 scatch]
     end
 
-    subgraph Ops["운영 신호 (ADR 0101 · 모니터링 스택 미운영)"]
+    subgraph Ops["운영 신호 (ADR 0101)"]
         HC[Docker healthcheck · 8081 readiness]
-        LOGS[JSON stdout · docker logs]
+        LOGS[JSON stdout · 가명 접속 기록 줄]
+        ALLOY[Grafana Alloy]
+        GC[(Grafana Cloud · 메트릭·로그)]
     end
 
     STU -->|HTTPS| ssuAI
@@ -89,7 +96,7 @@ flowchart TD
     SVC --> CONN
     SVC --> PG
     SVC -->|EPIC 4/5| REDIS
-    SVC -->|tool + intent events| KAFKA
+    SVC -.->|선택: intent events| KAFKA
     CONN --> Resilience
     Resilience --> PYXIS
     CONN --> SAINT
@@ -97,6 +104,9 @@ flowchart TD
     CONN --> MEAL_S
     ssuMCP -->|컨테이너 내부| HC
     ssuMCP -->|json-file 로그| LOGS
+    LOGS --> ALLOY
+    ssuMCP -->|8081 /actuator/prometheus| ALLOY
+    ALLOY --> GC
     ssuAgent --> CKPT
 ```
 
@@ -121,7 +131,7 @@ flowchart LR
     subgraph LocalState["상태 저장소"]
         DB[(Postgres + Flyway)]
         REDIS[(Redis · cache/locks/limits)]
-        KAFKA[(Kafka · durable events)]
+        KAFKA[(Kafka · 선택, 운영에서 끔)]
     end
 
     subgraph School["숭실대 시스템"]
@@ -140,7 +150,7 @@ flowchart LR
     SVC --> CONN
     REPO --> DB
     SVC --> REDIS
-    SVC --> KAFKA
+    SVC -.-> KAFKA
     CONN --> MEAL
     CONN --> LIB
     CONN --> LMS
@@ -163,7 +173,7 @@ ssuMCP 컨테이너는 **하나의 Spring Boot 프로세스**로 다음 두 표�
 - 웹 대시보드와 챗봇 UI를 위한 REST API.
 - 외부 클라이언트를 위한 MCP 서버 (Spring AI Streamable HTTP `/mcp`).
 
-두 표면은 **동일한 Service 레이어**, 커넥터, repository, cache·session 정책을 공유한다. REST와 MCP 사이에 중복된 비즈니스 로직이 없다. PostgreSQL은 durable source of truth이고 Redis는 cache·lock·rate-limit·rollback pub/sub, Kafka는 영속 event fan-out을 담당한다.
+두 표면은 **동일한 Service 레이어**, 커넥터, repository, cache·session 정책을 공유한다. REST와 MCP 사이에 중복된 비즈니스 로직이 없다. PostgreSQL은 durable source of truth이고 Redis는 cache·lock·rate-limit·rollback pub/sub를 맡는다. Kafka는 켰을 때 영속 event fan-out을 맡는 선택 기능이며 운영에서는 끈다. 그래서 예약 상태 fan-out은 Redisson topic을 쓰고, 도구 감사 로그는 wrapper가 직접 쓴다([ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
 
 ```
 ┌────────────────────────────────────────────┐
@@ -182,10 +192,10 @@ ssuMCP 컨테이너는 **하나의 Spring Boot 프로세스**로 다음 두 표�
 └───────┬──────────────────────────┬─────────┘
         ▼                          ▼
  JPA/PostgreSQL              외부 학교 시스템
- Redis · Kafka
+ Redis · (Kafka, 선택)
 ```
 
-**컨테이너 안에서 단일 프로세스인 이유:** REST와 MCP가 같은 도메인 규칙과 transaction을 사용하므로 하나의 배포 단위와 설정 표면이 중복을 줄인다. scale-out이 필요하면 이 프로세스를 복제하고 PostgreSQL·Redis·Kafka가 인스턴스 간 상태와 이벤트를 조정한다(k3s 시절 2–3 replica로 검증했고, 현재는 1개만 실행하므로 이 경로는 코드에만 남아 있다). 두 adapter를 별도 서비스로 분리하는 것은 독립 부하나 릴리즈 주기가 실제로 생길 때 검토한다.
+**컨테이너 안에서 단일 프로세스인 이유:** REST와 MCP가 같은 도메인 규칙과 transaction을 사용하므로 하나의 배포 단위와 설정 표면이 중복을 줄인다. scale-out이 필요하면 이 프로세스를 복제하고 PostgreSQL·Redis(켰다면 Kafka도)가 인스턴스 간 상태와 이벤트를 조정한다(k3s 시절 2–3 replica로 검증했고, 현재는 1개만 실행하므로 이 경로는 코드에만 남아 있다). 두 adapter를 별도 서비스로 분리하는 것은 독립 부하나 릴리즈 주기가 실제로 생길 때 검토한다.
 
 ---
 
@@ -526,6 +536,8 @@ Pyxis outbound read limiter는 ADR 0080의 dual cap 구조를 유지하되, [ADR
 
 ## 7-2-1. 예약 intent-status fan-out — Kafka graduation (Phase 2-C)
 
+> 2026-12 갱신: 운영에서 Kafka를 껐으므로 지금 운영 경로는 아래의 fallback인 `RedissonLibraryIntentStatusBus`다. Kafka cutover 설명은 그 당시(2026-07-10)의 기록이다.
+
 예약 **intent-status**(대기 등록 → 좌석 발견 → 예약 성공/실패/취소/만료)의 크로스-포드 전파는 `LibraryIntentStatusBus`(publish/subscribe 인터페이스) 뒤에 있다. emitter는 클라이언트가 붙은 포드에 살지만 예약을 확정하는 relay는 리더 포드일 수 있어, 모든 포드에 **브로드캐스트**가 필요하다. 파이프라인: `library_reservation_outbox → LibraryReservationEventRelay(@Scheduled, claim/lease) → LibraryReservationEventListener → LibraryIntentStatusBus.publish → [각 포드] LibraryIntentSseRegistry → SseEmitter(per intentId)`.
 
 기본(fallback) 구현은 `RedissonLibraryIntentStatusBus`(RTopic, at-most-once·비영속)이고, **prod은 `ssuai.kafka.intent-bus.enabled=true`로 cutover 완료(2026-07-10)**되어 **`KafkaLibraryIntentStatusBus`**가 라이브다([ADR 0091](adr/0091-reservation-intent-bus-kafka.md)): 토픽 `library.reservation.events.v1`에 key=intentId로 발행(순서 보장), **포드마다 유일한 consumer group + `auto.offset.reset=latest`**로 브로드캐스트 fan-out(프로드 실측: 포드당 consumer group 1개씩). publish는 단일 스레드 bounded executor에 offload되어 relay 스레드를 절대 막지 않고(fail-open, 브로커 kill 드릴에서 health 200 유지 실측), 브로커가 죽어도 예약은 outbox로 진행되고 알림만 지연된다. 플래그 하나로 즉시 RTopic 롤백 가능(코드 재배포 불필요). `libraryIntentStatusBus`에 `@Primary`를 붙여 두 버스 빈의 모호성을 해소한다(cutover crash-loop 근본수정 — TROUBLESHOOTING 2026-07-10). 메트릭 `library.intent.bus.event{result=sent|dropped_queue_full|dropped_error}`. 두 Kafka flag(`SSUAI_KAFKA_ENABLED`, `SSUAI_KAFKA_INTENTBUS_ENABLED`)를 끄면 `RedissonLibraryIntentStatusBus`로 돌아가고, `ssuai.library.redis.enabled=false`면 noop이라 SSE 상태 알림이 오지 않는다(예약 실행은 outbox·LISTEN wake로 계속, [ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
@@ -655,10 +667,13 @@ application port 8080만 프록시하므로 actuator와 health detail은 공개 
 ([ADR 0100](adr/0100-production-security-boundaries.md)), 밖에서 확인할 수 있는 신호는
 `/.well-known/mcp/server-card.json`의 `serverInfo.version`과 `POST /mcp initialize`의 `serverInfo.version`이다.
 메트릭·분산 트레이싱·중앙 로그의 코드 쪽 구성(Micrometer·OTel·JSON 로그,
-[ADR 0069](adr/0069-observability-three-pillars.md))은 남아 있지만, 수집 스택 Prometheus·Tempo·Loki·Grafana는
-2026-10-15 단일 VM 이관 때 가져가지 않아 현재 운영하지
-않는다([ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). backend의 OTLP 트레이스 내보내기는
-꺼져 있고, 로그는 컨테이너 json-file 로그를 `docker logs`로 읽는다.
+[ADR 0069](adr/0069-observability-three-pillars.md))은 남아 있다. 자체 수집 스택 Prometheus·Tempo·Loki·Grafana는
+2026-10-15 단일 VM 이관 때 가져가지 않았다([ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)).
+지금은 같은 VM의 Grafana Alloy가 수집한다.
+- 메트릭: management port의 `/actuator/prometheus`를 읽어 Grafana Cloud로 보낸다. 아래 사용량 메트릭과 JVM·HTTP 지표다.
+- 로그: 컨테이너 json-file 로그를 읽어 Grafana Cloud로 보낸다. 접속 기록 줄(가명 ref만)도 여기에 들어간다.
+- 식별 가능한 접속 기록 행은 PostgreSQL에만 있다.
+- backend의 OTLP 트레이스 내보내기는 꺼져 있다. 서버에서는 `docker logs`로도 로그를 읽는다.
 
 ### 사용량 메트릭 계약 ([ADR 0104](adr/0104-usage-metrics-without-kafka.md))
 

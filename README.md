@@ -75,7 +75,8 @@
 3. 로그인 뒤 LLM이 할 수 있는 일:
    - u-SAINT: 시간표, 성적·GPA 시뮬레이션, 졸업요건과 학칙 근거, 장학금.
    - LMS: 본인 과목의 과제 목록·설명, 공지, 강의계획서와 강의자료 본문(PDF·DOCX·PPTX·HWPX·텍스트 계열)을
-     텍스트로 읽는다. 강의자료 파일은 승인 뒤 ZIP으로 내보낸다.
+     텍스트로 읽는다. 과제·공지·강의계획서는 LMS 로그인 때 함께 받은 Canvas 웹 세션으로 읽는다
+     ([ADR 0106](docs/adr/0106-lms-canvas-web-session-login.md)). 강의자료 파일은 승인 뒤 ZIP으로 내보낸다.
    - 도서관: 좌석 실시간 조회·추천, 예약·반납·이석·대기. 입실 전 예약도 반납으로 취소한다.
 4. 좌석 예약·반납·이석과 LMS 내보내기는 사용자 승인(`confirm_*`) 전에 실행되지 않는다. 좌석 대기 등록은 호출 자체가 자동 예약 동의다.
 
@@ -85,7 +86,9 @@
 - LMS 로그인은 약 2시간 뒤 만료될 수 있다. 만료되면 `AUTH_REQUIRED`가 오므로 `start_auth("LMS")`로 다시 로그인한다.
 - 강의자료·과제·공지 본문은 파일 크기, 페이지, 글자 수, 추출 시간에 상한이 있고 LMS 요청에는 사용자별 속도 제한이 있다.
   초과하면 `FILE_TOO_LARGE`, `RATE_LIMITED` 같은 응답이 온다(상한은 `ssuai.lms.read.*`, 목록과 응답 캐시는 `ssuai.lms.cache.*`).
-- `wait_for_library_seat`의 대기 만료는 최대 24시간이다.
+- `wait_for_library_seat`의 대기 만료는 최대 24시간이다. 대기는 고른 좌석을 잃어도 다른 좌석을 찾고, 닫힌
+  열람실은 고르지 않는다. 도서관이 예약을 거절하는 횟수는 대기당 최대 3번이다
+  ([ADR 0108](docs/adr/0108-wait-keeps-looking-and-closed-rooms.md)).
 - 기숙사 식단은 현재 운영에서 쓸 수 없다(아래 범위와 제약).
 
 | 인증된 졸업요건 조회 | 승인 후 도서관 좌석 예약 |
@@ -143,7 +146,7 @@ production profile은 모든 connector가 real/rusaint/llm인지 검증하고 mo
 ssuAI REST/BFF 또는 MCP client
   → REST Controller / MCP Tool adapter
   → shared Service layer
-  → PostgreSQL · Redis/Redisson · (선택) Kafka
+  → PostgreSQL · Redis/Redisson
   → u-SAINT · LMS · 도서관 · 학교 웹사이트 connector
 ```
 
@@ -157,11 +160,17 @@ ssuAI REST/BFF 또는 MCP client
 - 좌석 반납·변경의 claim과 종료 결과는 provider fence와 독립적으로 커밋한다. 프로세스가 upstream write
   중간에 종료되면 현재 예약을 다시 조회해 성공, 안전한 재실행, 원좌석 보상 또는 부분 실패로 수렴한다.
 - 캐시·공유 rate limit·리더 선출은 Redis를 사용하며 장애 시 경로별로 fail-open 또는 fail-closed 정책을
-  명시한다. Kafka는 선택이다(`ssuai.kafka.enabled`, `ssuai.kafka.intent-bus.enabled`, 기본 꺼짐). 꺼 두면
-  예약 상태 fan-out은 Redisson topic을 쓴다.
+  명시한다. Kafka는 선택 기능이며(`ssuai.kafka.enabled`, `ssuai.kafka.intent-bus.enabled`, 기본 꺼짐) 운영에서는
+  쓰지 않는다. 꺼 두면 예약 상태 fan-out은 Redisson topic을 쓴다.
 - MCP 도구·학교 시스템 호출 수와 결과, 로그인 퍼널, 사용자 수 메트릭(`mcp.tool.calls`, `mcp.tool.results`,
   `connector.calls`, `connector.results`)은 Kafka 설정과 무관하게 기록한다. 호출별 감사 로그도 Kafka 없이
   남는다([ADR 0104](docs/adr/0104-usage-metrics-without-kafka.md)).
+- 접속 기록: 로그인한 REST 요청, MCP 도구 호출, 로그인, MCP 세션 변화, 로그아웃을 한 건씩 남긴다.
+  - 학번·이름·학과가 들어간 행은 이 서비스의 PostgreSQL에만 1년 둔다.
+  - 로그로 나가는 줄에는 가명 ref만 담는다.
+  - 원시 IP는 어디에도 저장하지 않고, 국가·도시·통신사와 잘린 주소만 남긴다
+    ([ADR 0107](docs/adr/0107-access-events.md)).
+  - 이용자에게 공개한 처리방침은 [ssuai.vercel.app/privacy](https://ssuai.vercel.app/privacy)에 있다.
 
 ## 엔지니어링 근거
 
@@ -176,12 +185,17 @@ ssuAI REST/BFF 또는 MCP client
 | 강의자료 본문 추출의 안전 | PDF 크기·페이지·힙 추정 상한과 운영자 스위치 — [ADR 0103](docs/adr/0103-lms-material-text-read.md) · 사용자별 목록 캐시와 LMS 요청 제한 — [ADR 0105](docs/adr/0105-lms-coursework-read-and-listing-cache.md) |
 | 운영 장애의 재현과 예방 | [troubleshooting highlights](docs/troubleshooting-highlights.md) · [부하 실험](docs/performance/library-agent-load-test.md) |
 
-주요 스택은 Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka(선택), Resilience4j,
-Testcontainers, Docker Compose, GitHub Actions, GHCR다. u-SAINT 커넥터는 Rust 라이브러리 rusaint를 uniffi로
-생성한 Kotlin 바인딩으로 호출한다. 운영 환경은 2026-10-15부터 단일 VM의 Docker Compose와 Caddy이며
-([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md)), 이관 때 이전 k3s/ArgoCD/Helm 정의와
-Prometheus·Loki·Tempo 모니터링 스택은 가져가지 않았다. 옛 정의는
-[`deploy/archive/k3s/`](deploy/archive/k3s/README.md)에 참고용으로만 남아 있다.
+주요 스택은 Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Resilience4j,
+Testcontainers, Docker Compose, GitHub Actions, GHCR다. Kafka 연동은 코드에 선택 기능으로 남아 있다.
+u-SAINT 커넥터는 Rust 라이브러리 rusaint를 uniffi로 생성한 Kotlin 바인딩으로 호출한다.
+
+운영 환경은 2026-10-15부터 단일 VM의 Docker Compose와 Caddy다([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md)).
+- 운영 관측은 같은 VM의 Grafana Alloy가 담당한다. Alloy가 Prometheus 형식 메트릭과 JSON 로그를 Grafana
+  Cloud로 보낸다.
+- 재는 항목은 다음과 같다. 도구·학교 시스템 호출 수와 결과·지연, 로그인 퍼널, 사용자 수, JVM·HTTP 지표,
+  접속 기록 줄.
+- 이관 때 이전 k3s/ArgoCD/Helm 정의와 자체 Prometheus·Loki·Tempo 스택은 가져가지 않았다. 옛 정의는
+  [`deploy/archive/k3s/`](deploy/archive/k3s/README.md)에 참고용으로만 남아 있다.
 
 ## 로컬 실행과 검증
 
