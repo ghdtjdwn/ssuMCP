@@ -303,4 +303,37 @@ class LmsCourseworkServiceTests {
                 .satisfies(a -> assertThat(a.preview()).hasSize(LmsCourseworkService.PREVIEW_CHARS));
         verify(canvas, times(1)).fetchAnnouncements(any(), any(), any(), eq(10));
     }
+
+    @Test
+    void aCanvasSessionFromTheLoginThatCanvasNoLongerAcceptsAsksForANewLogin() {
+        com.ssuai.domain.auth.lms.LmsCookieJar jar = com.ssuai.domain.auth.lms.LmsCookieJar.empty(
+                List.of("https://canvas.ssu.ac.kr"));
+        jar.applySetCookie(java.net.URI.create("https://canvas.ssu.ac.kr/"), "xn_api_token=t; Path=/");
+        jar.applySetCookie(java.net.URI.create("https://canvas.ssu.ac.kr/"), "_normandy_session=s; Path=/");
+        jar.recordCanvasSession(Instant.parse("2027-01-01T00:00:00Z"));
+        LmsProviderSession withCanvas = new LmsProviderSession("student-" + OWNER,
+                new LmsCookies(null, OWNER, 1L, jar.serialize()), 1L, Instant.parse("2026-12-05T00:00:00Z"));
+        when(sessionStore.session(OWNER)).thenReturn(Optional.of(withCanvas));
+        when(canvas.fetchSyllabus(any(), eq(DB.id()))).thenThrow(new LmsCanvasRejectedException());
+        when(canvas.fetchAssignment(any(), eq(DB.id()), eq(31L))).thenThrow(new LmsCanvasRejectedException(true));
+        when(canvas.sessionAccepted(any())).thenReturn(false);
+
+        assertThatThrownBy(() -> service.readSyllabus(OWNER, DB.id(), null, null, null))
+                .isInstanceOf(LmsSessionExpiredException.class);
+        assertThatThrownBy(() -> service.readAssignment(OWNER, DB.id(), 31L, null, null, null))
+                .isInstanceOf(LmsSessionExpiredException.class);
+    }
+
+    @Test
+    void anUnauthenticatedCanvasCookieWithoutAnEstablishedLoginNeverAsksForReLogin() {
+        LmsProviderSession anonymous = new LmsProviderSession("student-" + OWNER,
+                new LmsCookies("xn_api_token=t; _normandy_session=anonymous", OWNER, 1L), 1L,
+                Instant.parse("2026-12-05T00:00:00Z"));
+        when(sessionStore.session(OWNER)).thenReturn(Optional.of(anonymous));
+        when(canvas.fetchSyllabus(any(), eq(DB.id()))).thenThrow(new LmsCanvasRejectedException());
+
+        assertThatThrownBy(() -> service.readSyllabus(OWNER, DB.id(), null, null, null))
+                .satisfies(t -> assertThat(((LmsCourseworkException) t).outcome())
+                        .isEqualTo(Outcome.LMS_API_UNAVAILABLE));
+    }
 }

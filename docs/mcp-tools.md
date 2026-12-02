@@ -294,7 +294,9 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 
 과제·공지·강의계획서 5개 도구는 본인 LMS의 과제 요구사항, 과목 공지, 강의계획서를 텍스트로 돌려준다. 결정과 근거는 [ADR 0105](adr/0105-lms-coursework-read-and-listing-cache.md).
 
-- **출처**: Canvas REST(`/api/v1`), 서버가 보관한 LMS 세션 쿠키. 로그인은 유효한데 Canvas가 서버 세션을 받지 않으면 `LMS_API_UNAVAILABLE`(재시도 불가)이고, 미제출 과제와 마감은 `get_my_assignments`로 본다. 이 경우 로그인 상태는 바뀌지 않는다.
+- **출처**: Canvas REST(`/api/v1`). LMS 로그인 때 함께 받은 Canvas 웹 세션으로 읽는다([ADR 0106](adr/0106-lms-canvas-web-session-login.md)).
+  - 그 세션이 만료되면 `AUTH_REQUIRED`(다시 로그인)를 돌려준다.
+  - 로그인 때 Canvas 세션을 받지 못했으면(학교 페이지 변경, 운영자가 끔) `LMS_API_UNAVAILABLE`(재시도 불가)이다. 이때 미제출 과제와 마감은 `get_my_assignments`로 본다. 이 경우 로그인 상태는 바뀌지 않는다.
 - **권한**: 과목이 호출자 본인의 LMS 과목 목록(선택 학기)에 있어야 한다. 없으면 Canvas를 부르지 않고 `NOT_FOUND`. 다른 학생의 제출·성적·명단, 공지 작성자, 제출 댓글은 응답에 없다. 본인 제출 상태와 점수는 Canvas가 학생에게 보여 주는 그대로 준다.
 - **본문**: HTML을 텍스트로 바꿔 제목·목록·표·링크 주소를 남기고 스크립트·스타일·추적 이미지를 버린다. 본문 속 링크는 가져오지 않는다. 페이지 나눔·`max_chars`·22,000자 상한·커서는 `read_lms_material`과 같다. 잠긴 과제는 `lockExplanation`과 `textAvailable=false`.
 - **첨부 파일**: `attachments[{fileId, name, sizeBytes, contentType}]`만 준다. 서버는 Canvas 첨부를 내려받지 않고 다운로드 주소도 응답에 넣지 않는다.

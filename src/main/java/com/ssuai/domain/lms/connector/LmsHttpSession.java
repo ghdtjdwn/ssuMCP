@@ -179,9 +179,16 @@ final class LmsHttpSession {
      * rejection (401/403 or a login page) is {@link LmsCanvasRejectedException}, not an expired
      * session: whether Canvas accepts the server's cookies is a separate question (ADR 0105).
      */
+    /**
+     * The only use of the stored Canvas web session (ADR 0106): a GET of a Canvas REST read path.
+     * There is deliberately no other method that sends the session with a body or another verb.
+     */
     CanvasPage getCanvasJson(String url, long maxBytes) {
         URI target = URI.create(url);
         assertTrusted(target);
+        if (target.getPath() == null || !target.getPath().startsWith("/api/v1/")) {
+            throw new LmsApiException("Only Canvas REST read paths are allowed", 400);
+        }
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(target)
                 .header("Accept", "application/json")

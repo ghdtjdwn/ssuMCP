@@ -138,6 +138,30 @@ gitleaks가 CI(`.github/workflows/security.yml`)에서 모든 PR과 `main` 푸�
 - 도서관 웹 로그인 키는 서블릿 세션 id가 아니라 서버가 로그인 시 발급한 `ssuai_library_session` HttpOnly 쿠키다. 쿠키 `maxAge`는 `LibrarySessionStore` TTL과 맞춘다(ADR 0096).
 - 저장된 자격증명은 소유 ssuAI 사용자에게 범위가 한정된다. 암호화 키는 환경별로 동일할 수 있지만, **레코드별 IV**는 반드시 유일해야 한다.
 
+### LMS Canvas 웹 세션 (ADR 0106)
+
+- **보관하는 것:** LMS 로그인 때 학생의 **Canvas 웹 세션**(`_normandy_session` 등)을 함께 받아 LMS 세션 jar에
+  AES-GCM으로 저장한다. 학생이 브라우저에서 Canvas에 로그인한 것과 같은 권한이다.
+- **왜:** 학교가 과제·공지·강의계획서에 대해 이보다 좁은 자격 증명을 주지 않는다.
+- **어디에 쓰는가:** 과제·공지·강의계획서 도구의 Canvas REST GET(`/api/v1/`, `LmsHttpSession.getCanvasJson`)이다.
+  - 쿠키 범위 규칙상 Canvas 호스트로 가는 다른 요청에도 함께 실린다: LearningX API GET, Canvas origin의
+    다운로드·HEAD, 신뢰 origin 안의 redirect hop.
+  - 이 서버가 보내는 LMS 요청은 GET·HEAD뿐이다. 쓰기 요청은 로그인 때의 `/login/canvas` POST 하나다.
+- **얼마나 사는가:**
+  - 로그인 때 jar에 Canvas 세션 기한(LearningX 토큰의 `exp`, 약 2시간)을 기록한다.
+  - Canvas 세션 쿠키는 나중에 Canvas가 다시 줘도 이 기한을 넘지 못한다. 그래서 기한 뒤에는 어떤 요청에도
+    실리지 않는다.
+  - 확립되지 않은 로그인의 Canvas 쿠키는 저장하지 않는다.
+  - 로그아웃·연결 해제 때 jar와 함께 지운다.
+  - Canvas 서버 쪽 세션은 Canvas가 만료시킨다.
+- **Canvas 로그인용 비밀번호:** 로그인 중 학교의 from_cc 페이지가 브라우저에 넘기는 Canvas 로그인용
+  비밀번호(RSA로 암호화되어 실림)를 서버가 페이지 대신 한 번 복호화해 `/login/canvas`에 보낸다.
+  - 학생의 SmartID 비밀번호가 아니다.
+  - 바이트 배열로만 다루고 사용 뒤 지운다.
+  - 로그·예외·저장소 어디에도 남기지 않는다.
+  - 검증을 통과한 Canvas origin의 `/login/canvas`에만 보낸다.
+- **끄기:** `SSUAI_LMS_CANVAS_SESSION_ENABLED=false`면 이 단계를 하지 않는다. 기존 LearningX 로그인만 한다.
+
 ### 도서관 좌석 샘플러 service session
 
 - 좌석 시계열 샘플러는 사용자 로그인 여부와 무관하게 운영 데이터를 쌓아야 하므로, 사용자 도서관 세션을 재사용하지 않고 sampler 전용 service session을 사용한다.

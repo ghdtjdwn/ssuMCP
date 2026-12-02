@@ -677,6 +677,10 @@ application port 8080만 프록시하므로 actuator와 health detail은 공개 
   막아 학교에 닿지 않은 호출이다. `auth_expired`는 사용자가 다시 로그인해야 하는 경우다.
 - `auth.start`는 웹 `sso-init`, MCP `/start`, 도서관 웹 로그인 제출에서 센다. `auth.login`은 각 callback의
   최종 결과이며 예외로 끝나도 `failure`로 센다(웹 u-SAINT 로그인에 따라붙는 LMS 동시 로그인은 세지 않는다).
+- `lms.canvas.session{outcome}`은 LMS 로그인마다 Canvas 웹 세션 단계의 결과 하나를 센다. 값은
+  `established`, `disabled`, `start_failed`, `not_canvas_login`, `page_failed`, `untrusted_target`,
+  `form_missing`, `decrypt_failed`, `login_rejected`, `timed_out`, `unexpected`다
+  ([ADR 0106](adr/0106-lms-canvas-web-session-login.md)). `established`가 줄면 학교 페이지가 바뀐 것이다.
 - gauge 세 개는 5분마다 `count(*)`(쿼리당 5초 timeout)로 갱신한다. 첫 갱신 전과 갱신이 실패한 뒤에는 NaN이다.
 - 호출 단위 감사 로그 `mcp.toolcall.audit`(`toolName`, `requestId`, `durationMs`, `outcome`, `timestampEpochMs`,
   도구 인자·결과 없음)는 Kafka가 켜져 있으면 consumer가, 꺼져 있으면 wrapper가 직접 호출마다 한 줄 쓴다.
