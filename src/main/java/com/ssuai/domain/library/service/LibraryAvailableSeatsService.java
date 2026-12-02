@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
@@ -129,6 +130,30 @@ public class LibraryAvailableSeatsService {
         log.debug("fetching per-seat data: roomId={}", roomId);
         List<PyxisSeatInfo> seats = roomSeatCache.get(roomId, token);
         return toRoomDetailResponse(roomId, seats, page);
+    }
+
+    /** A seat located in the live per-seat list, with the room it was found in. */
+    public record LiveSeatLocation(int roomId, String roomName, PyxisSeatInfo seat) {
+    }
+
+    /**
+     * Finds a seat by its live external id. Looks in {@code hintRoomId} first (one cached room read in the
+     * common case) and only falls back to the other rooms when the id is not there.
+     */
+    public Optional<LiveSeatLocation> findSeat(long externalSeatId, String sessionKey, Integer hintRoomId) {
+        String token = resolveToken(sessionKey);
+        List<Integer> order = ALL_ROOM_IDS.stream()
+                .sorted((a, b) -> Boolean.compare(!a.equals(hintRoomId), !b.equals(hintRoomId)))
+                .toList();
+        for (int roomId : order) {
+            Optional<PyxisSeatInfo> seat = roomSeatCache.get(roomId, token).stream()
+                    .filter(candidate -> candidate.externalSeatId() == externalSeatId)
+                    .findFirst();
+            if (seat.isPresent()) {
+                return Optional.of(new LiveSeatLocation(roomId, ROOM_NAMES.get(roomId), seat.get()));
+            }
+        }
+        return Optional.empty();
     }
 
     private String resolveToken(String sessionKey) {

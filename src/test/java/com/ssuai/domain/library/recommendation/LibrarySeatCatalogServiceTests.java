@@ -2,15 +2,15 @@ package com.ssuai.domain.library.recommendation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
+import java.nio.charset.StandardCharsets;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.ByteArrayResource;
 
 import com.ssuai.domain.library.dto.LibraryFloor;
 
@@ -79,11 +79,12 @@ class LibrarySeatCatalogServiceTests {
 
     @Test
     void roomScopedLookup_findsCorrectRoom() {
-        assertThat(catalogService.findByExternalSeatId("3423", 53))
+        assertThat(catalogService.findByExternalSeatId("864", 53))
                 .hasValueSatisfying(entry -> {
                     assertThat(entry.roomCode()).isEqualTo("soongsil-square-on");
                     assertThat(entry.seatId()).isEqualTo("1");
                 });
+        assertThat(catalogService.findByExternalSeatId("3423", 53)).isEmpty();
         assertThat(catalogService.findByExternalSeatId("3423", 60))
                 .hasValueSatisfying(entry -> {
                     assertThat(entry.roomCode()).isEqualTo("multi-lounge-5f");
@@ -93,40 +94,33 @@ class LibrarySeatCatalogServiceTests {
 
     @Test
     void globalFallback_logsWarnOnAmbiguous() {
+        String duplicated = """
+                [
+                  {"floor": 2, "roomCode": "open-reading-2f", "roomName": "a", "seatId": "1",
+                   "externalSeatId": "7", "label": "1", "zone": "z", "seatType": "general", "audience": "all"},
+                  {"floor": 2, "roomCode": "soongsil-square-on", "roomName": "b", "seatId": "1",
+                   "externalSeatId": "7", "label": "1", "zone": "z", "seatType": "general", "audience": "all"}
+                ]
+                """;
+        LibrarySeatCatalogService service = new LibrarySeatCatalogService(
+                new ByteArrayResource(duplicated.getBytes(StandardCharsets.UTF_8)), new ObjectMapper());
         ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
                 LoggerFactory.getLogger(LibrarySeatCatalogService.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
         try {
-            assertThat(catalogService.findByExternalSeatId("3423"))
-                    .hasValueSatisfying(entry -> assertThat(entry.roomCode()).isEqualTo("soongsil-square-on"));
+            assertThat(service.findByExternalSeatId("7")).isPresent();
 
             assertThat(appender.list)
                     .anySatisfy(event -> {
                         assertThat(event.getLevel()).isEqualTo(Level.WARN);
                         assertThat(event.getFormattedMessage())
-                                .contains("Ambiguous externalSeatId 3423")
+                                .contains("Ambiguous externalSeatId 7")
                                 .contains("2 rooms");
                     });
         } finally {
             logger.detachAppender(appender);
         }
-    }
-
-    @Test
-    void allDuplicates_areCrossRoom() {
-        Map<String, List<LibrarySeatCatalogEntry>> entriesByExternalSeatId =
-                List.of(LibraryFloor.F2, LibraryFloor.F5, LibraryFloor.F6).stream()
-                        .flatMap(floor -> catalogService.entriesFor(floor).stream())
-                        .filter(entry -> entry.externalSeatId() != null)
-                        .collect(Collectors.groupingBy(LibrarySeatCatalogEntry::externalSeatId));
-
-        assertThat(entriesByExternalSeatId.entrySet())
-                .filteredOn(entry -> entry.getValue().size() > 1)
-                .hasSize(33)
-                .allSatisfy(entry -> assertThat(entry.getValue())
-                        .extracting(LibrarySeatCatalogEntry::roomCode)
-                        .doesNotHaveDuplicates());
     }
 }

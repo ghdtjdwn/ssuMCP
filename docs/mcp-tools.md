@@ -245,12 +245,12 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `get_library_available_seats` | 전체 7개 열람실 live per-seat 가용 좌석 요약. externalSeatId 목록 포함 | LIBRARY | `mcp_session_id` |
 | `get_room_available_seats` | 특정 열람실 per-seat 상태 목록 (available/occupied/away/inactive, remainingTime) | LIBRARY | `room_id`, `mcp_session_id` |
 | `recommend_library_seats` | 선호도 기반 좌석 추천. live availability와 정적 좌석 카탈로그를 결합. 대학원 전용 열람실은 기본 제외(`excludedRooms`로 보고), `include_graduate_only=true`로 포함 가능(경고 동반) | LIBRARY | `floor`, `window`, `outlet`, `standing`, `edge`, `quiet`, `near_entrance`, `include_graduate_only`, `limit`, `mcp_session_id` |
-| `prepare_reserve_library_seat` | 좌석 예약 준비. 실제 예약은 `confirm_action`이 immediate intent를 만들어 worker가 실행 | LIBRARY | `mcp_session_id`, `seat_id` |
+| `prepare_reserve_library_seat` | 좌석 예약 준비. 실제 예약은 `confirm_action`이 immediate intent를 만들어 worker가 실행. 좌석 ID를 실시간 좌석 목록에서 확인해 방·번호를 안내하며, 없으면 `SEAT_NOT_FOUND`, 지금 예약 불가면 `SEAT_UNAVAILABLE`(pending action 미생성) | LIBRARY | `mcp_session_id`, `seat_id` |
 | `wait_for_library_seat` | 조건에 맞는 좌석이 열릴 때까지 intent queue에 등록. 등록 호출 자체가 동의이며, worker가 이후 자율 예약 가능 | LIBRARY | `mcp_session_id`, `floor`, `room_ids`, `seat_attributes`, `target_seat_id`, `expires_in_minutes` (선택) |
 | `get_library_wait_status` | 최신 좌석 대기 intent 상태 조회 | LIBRARY | `mcp_session_id` |
 | `cancel_library_wait` | 아직 예약 실행 전인 활성 좌석 대기 intent 취소 | LIBRARY | `mcp_session_id` |
 | `get_my_library_seat` | 현재 예약 좌석 조회 (chargeId·roomName·seatCode·시간 반환) | LIBRARY | `mcp_session_id` |
-| `prepare_swap_library_seat` | 기존 예약에서 새 좌석으로 이석 준비. 실제 이석은 `confirm_action` 필요 | LIBRARY | `mcp_session_id`, `seat_id` |
+| `prepare_swap_library_seat` | 기존 예약에서 새 좌석으로 이석 준비. 실제 이석은 `confirm_action` 필요. 새 좌석도 같은 방식으로 실시간 확인(`SEAT_NOT_FOUND`/`SEAT_UNAVAILABLE`) | LIBRARY | `mcp_session_id`, `seat_id` |
 | `prepare_cancel_library_seat` | 현재 예약 반납 준비. 실제 반납은 `confirm_action` 필요 | LIBRARY | `mcp_session_id` |
 | `get_my_library_loans` | 도서관 대출 현황 (반납 기한 포함). 대출이 없으면 `message`로 안내 | LIBRARY | `mcp_session_id` |
 

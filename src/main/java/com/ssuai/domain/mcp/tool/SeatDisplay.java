@@ -1,33 +1,74 @@
 package com.ssuai.domain.mcp.tool;
 
-import com.ssuai.domain.library.recommendation.LibrarySeatCatalogEntry;
+import java.util.Optional;
+
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
-import com.ssuai.domain.library.recommendation.LibrarySeatRecommendationService;
+import com.ssuai.domain.library.reservation.LibraryPrepareResult;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService.LiveSeatLocation;
 
 /**
  * Pyxis seat ids (externalSeatId, e.g. 3196) are not the seat numbers users see
- * on the floor (label, e.g. 91). User-facing messages must always resolve the
- * external id through the catalog and never present it as a "N번 좌석" number.
+ * on the floor (label, e.g. 91). User-facing messages must never present the id as a
+ * "N번 좌석" number, and the room/label shown to the user must come from the live seat list:
+ * the static catalog can go stale, and a preview that disagrees with the booking defeats
+ * the human confirmation step.
  */
 final class SeatDisplay {
+
+    private static final int GRADUATE_ROOM_ID = 58;
 
     private SeatDisplay() {
     }
 
-    static String describe(LibrarySeatCatalogService catalogService, long externalSeatId) {
-        return catalogService.findByExternalSeatId(Long.toString(externalSeatId))
-                .map(entry -> String.format("%s %s번 좌석(좌석ID %d)", entry.roomName(), entry.label(), externalSeatId))
-                .orElse(String.format("좌석ID %d(카탈로그에 없는 좌석이라 좌석 번호 미확인)", externalSeatId));
+    /** Result of resolving a seat id against live data before a pending action is created. */
+    record Resolution(LiveSeatLocation seat, LibraryPrepareResult rejection) {
+        boolean ok() {
+            return rejection == null;
+        }
     }
 
-    static String graduateOnlyWarning(LibrarySeatCatalogService catalogService, long externalSeatId) {
-        boolean graduateOnly = catalogService.findByExternalSeatId(Long.toString(externalSeatId))
-                .map(LibrarySeatCatalogEntry::audience)
-                .filter(LibrarySeatRecommendationService.GRADUATE_ONLY_AUDIENCE::equals)
-                .isPresent();
-        if (!graduateOnly) {
+    static Resolution resolveReservable(
+            LibraryAvailableSeatsService availableSeatsService,
+            LibrarySeatCatalogService catalogService,
+            String sessionKey,
+            long externalSeatId) {
+        Integer hintRoomId = catalogService.findRoomIdByExternalSeatId(Long.toString(externalSeatId)).orElse(null);
+        Optional<LiveSeatLocation> found = availableSeatsService.findSeat(externalSeatId, sessionKey, hintRoomId);
+        if (found.isEmpty()) {
+            return new Resolution(null, LibraryPrepareResult.seatNotFound(String.format(
+                    "좌석ID %d에 해당하는 좌석을 도서관 실시간 좌석 목록에서 찾을 수 없어 예약을 준비하지 않았습니다. "
+                            + "recommend_library_seats나 get_room_available_seats로 좌석 ID를 다시 확인하세요.",
+                    externalSeatId)));
+        }
+        LiveSeatLocation seat = found.get();
+        if (!"available".equals(seat.seat().status())) {
+            return new Resolution(seat, LibraryPrepareResult.seatUnavailable(String.format(
+                    "%s 지금 예약할 수 없어 예약을 준비하지 않았습니다(%s). "
+                            + "다른 좌석을 고르거나, 자리가 나기를 기다리려면 wait_for_library_seat를 사용하세요.",
+                    describe(seat), statusLabel(seat.seat().status()))));
+        }
+        return new Resolution(seat, null);
+    }
+
+    static String describe(LiveSeatLocation seat) {
+        return String.format("%s %s번 좌석(좌석ID %d)",
+                seat.roomName(), seat.seat().label(), seat.seat().externalSeatId());
+    }
+
+    static String graduateOnlyWarning(LiveSeatLocation seat) {
+        if (seat.roomId() != GRADUATE_ROOM_ID) {
             return "";
         }
         return " 주의: 이 좌석은 대학원 전용 열람실입니다. 학부생은 이용 자격이 없을 수 있으니 확인 후 진행하세요.";
+    }
+
+    private static String statusLabel(String status) {
+        return switch (status) {
+            case "occupied" -> "사용 중";
+            case "away" -> "이석 중";
+            case "inactive" -> "이용 불가";
+            default -> "상태: " + status;
+        };
     }
 }
