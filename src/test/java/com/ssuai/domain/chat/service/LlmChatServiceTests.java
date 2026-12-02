@@ -357,7 +357,12 @@ class LlmChatServiceTests {
                 "prepare_lms_material_export",
                 "confirm_lms_material_export",
                 "export_all_lms_materials",
-                "read_lms_material");
+                "read_lms_material",
+                "get_lms_course_assignments",
+                "read_lms_assignment",
+                "get_lms_announcements",
+                "read_lms_announcement",
+                "read_lms_syllabus");
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.lms.dto.LmsMaterialsResponse;
 import com.ssuai.domain.lms.service.LmsMaterialsService;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.LmsApiException;
 import com.ssuai.global.exception.LmsSessionExpiredException;
 
@@ -54,6 +55,8 @@ public class LmsMaterialsMcpTool {
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(
                                 principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     }
                 })
                 .orElseGet(() -> authHelper.<Object>buildAuthRequired(mcp_session_id, McpProviderType.LMS));
@@ -86,6 +89,8 @@ public class LmsMaterialsMcpTool {
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(
                                 principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     }
                 })
                 .orElseGet(() -> authHelper.<Object>buildAuthRequired(mcp_session_id, McpProviderType.LMS));

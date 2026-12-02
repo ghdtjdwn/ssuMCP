@@ -225,7 +225,9 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `UPSTREAM_UNAVAILABLE` | upstream 일시 실패; `retryable=true` | 해소된 owner만 반환 가능 |
 | `EXECUTION_PENDING` | write 응답 유실로 적용 여부를 재조정 중; 동일 write 반복 금지 | 해소된 owner만 반환 가능 |
 | `MATERIAL_NOT_AVAILABLE` / `UNSUPPORTED_FORMAT` / `FILE_TOO_LARGE` / `MATERIAL_UNREADABLE` / `EXTRACTION_TIMEOUT` / `TEMPORARILY_DISABLED` | `read_lms_material` 거절(본인 목록에 없음·미공개, 미지원 형식·영상/음성, 크기·페이지·본문 한도 초과, 암호/손상, 추출 시간 초과, 운영자가 끔); `retryable=false` | 해소된 owner만 반환 가능 |
-| `BUSY` / `TEMPORARY_FAILURE` | `read_lms_material` 동시 추출 슬롯이 모두 사용 중이거나 같은 사용자의 읽기가 진행 중, 또는 서버 임시 파일 오류; `retryable=true` | 해소된 owner만 반환 가능 |
+| `BUSY` / `TEMPORARY_FAILURE` | `read_lms_material` 동시 추출 슬롯이 모두 사용 중이거나 같은 사용자의 읽기가 진행 중, 또는 서버 임시 파일 오류(과제·공지·강의계획서 본문 저장 실패 포함); `retryable=true` | 해소된 owner만 반환 가능 |
+| `NOT_FOUND` / `LMS_API_UNAVAILABLE` / `TOO_LARGE` | 과제·공지·강의계획서 도구 거절(본인 과목이 아니거나 항목 없음·학생에게 비공개, 로그인은 유효하나 Canvas REST가 서버 세션을 받지 않음, Canvas 응답 4 MiB 초과 또는 본문 변환 5초 초과); `retryable=false`. 본문 변환 슬롯이 모두 사용 중이면 `BUSY`(`retryable=true`) | 해소된 owner만 반환 가능 |
+| `RATE_LIMITED` | 모든 LMS 도구: 사용자별·전체 LMS 요청 제한에 걸림(최대 3초 대기 후). `userMessage`의 초 뒤 재시도; `retryable=true` | 해소된 owner만 반환 가능 |
 
 | tool name | 설명 | 필요 provider | 인자 |
 | --- | --- | --- | --- |
@@ -242,6 +244,11 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `get_my_lms_courses` | 수강 과목을 **각 과목의 비영상 자료(파일 수·용량·확장자별 그룹·content_id)와 함께** 한 번에 조회 (전 과목 materials를 묶어 반환 → 로그인 직후 과목+파일을 한 번에 표시, content_id로 바로 prepare 가능). 전 과목 자료 fetch와 비신뢰 크기의 HEAD 보정 때문에 응답이 다소 느림 | LMS | `mcp_session_id`, `term_id` (선택) |
 | `get_my_lms_materials` | 특정 과목들의 비영상 주차학습 자료 목록 조회 (course_ids 지정). `get_my_lms_courses`가 전 과목을 이미 반환하므로 보통 불필요, 특정 과목 재조회용. 비신뢰 크기는 HEAD로 보정 | LMS | `mcp_session_id`, `course_ids`, `term_id` (선택) |
 | `read_lms_material` | 본인 LMS 강의자료 하나의 본문을 텍스트로 나눠 읽기(PDF·DOCX·PPTX·HWPX·TXT 계열). 본인 자료 목록에 있는 content_id만 받으며 강의 영상·음성은 읽지 않음. `nextCursor`로 이어 읽기. 아래 [LMS 강의자료 본문 읽기](#lms-강의자료-본문-읽기) 참고 | LMS | `mcp_session_id`, `content_id`, `course_id`·`term_id`·`cursor`·`max_chars` (선택) |
+| `get_lms_course_assignments` | 본인 과제 목록(마감·잠금, 배점, 제출 방식, 본인 제출 상태·점수, 설명·첨부 유무). `scope=upcoming`(기본: 미제출·받는 중)/`all`, 30개씩 `nextCursor`. 아래 [LMS 과제·공지·강의계획서](#lms-과제공지강의계획서) 참고 | LMS | `mcp_session_id`, `course_id`·`term_id`·`scope`·`cursor` (선택) |
+| `read_lms_assignment` | 과제 하나의 설명 전문(텍스트)·마감·배점·제출 방식·본인 제출 상태, 첨부는 이름·크기만 | LMS | `mcp_session_id`, `course_id`, `assignment_id`, `term_id`·`cursor`·`max_chars` (선택) |
+| `get_lms_announcements` | 본인 과목 공지 목록(제목·게시 시각·본문 앞 300자) | LMS | `mcp_session_id`, `course_ids`(최대 20)·`term_id`·`since_days`(1~120)·`limit`(1~20) (선택) |
+| `read_lms_announcement` | 과목 공지 하나의 본문 텍스트 | LMS | `mcp_session_id`, `course_id`, `announcement_id`, `term_id`·`cursor`·`max_chars` (선택) |
+| `read_lms_syllabus` | 과목 강의계획서 텍스트(평가 비율 표·주차 계획) | LMS | `mcp_session_id`, `course_id`, `term_id`·`cursor`·`max_chars` (선택) |
 | `prepare_lms_material_export` | 선택 자료 내보내기 준비 (용량/개수 제한 검증 및 ActionAudit 생성). content_id는 `get_my_lms_courses` 응답에 포함됨 | LMS | `mcp_session_id`, `content_ids`, `term_id` (선택) |
 | `confirm_lms_material_export` | 내보내기 최종 승인 및 다운로드 링크 발급 (기본 20분, `SSUAI_LMS_EXPORT_DOWNLOAD_TTL` 설정 가능) | LMS | `mcp_session_id` |
 | `get_library_seat_status` | 도서관 층별 공개 좌석 현황 (room-level) | 불필요 | `floor` (2/5/6), `compact` (선택) |
@@ -282,6 +289,18 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
   - 응답 본문은 JSON 직렬화 기준 22,000자를 넘지 않는다. 로컬 임시 파일 디스크 오류는 `TEMPORARY_FAILURE`(재시도 가능).
 - **운영 스위치**: `SSUAI_LMS_READ_ENABLED=false`면 도구 전체, `SSUAI_LMS_READ_PDF_ENABLED=false`면 PDF만 업스트림 호출 없이 `TEMPORARILY_DISABLED`(재시도 불가, 내보내기 안내)를 돌려준다. 환경 변수 변경과 컨테이너 재생성만 필요하다(ADR 0103 "운영 스위치").
 - **캐시**: 추출 본문은 `(LMS 자격 키, content_id)`의 SHA-256 이름으로 디스크(`${java.io.tmpdir}/ssuai-lms-text`)에 30분 보관해 이어 읽을 때 다시 내려받지 않는다. 사용자 간 공유는 없고, 100개·200 MiB를 넘으면 오래 읽지 않은 항목부터 지우며 서버 시작 시 비운다. 본문은 로그·메트릭 라벨·감사 기록에 남기지 않는다.
+
+### LMS 과제·공지·강의계획서
+
+과제·공지·강의계획서 5개 도구는 본인 LMS의 과제 요구사항, 과목 공지, 강의계획서를 텍스트로 돌려준다. 결정과 근거는 [ADR 0105](adr/0105-lms-coursework-read-and-listing-cache.md).
+
+- **출처**: Canvas REST(`/api/v1`), 서버가 보관한 LMS 세션 쿠키. 로그인은 유효한데 Canvas가 서버 세션을 받지 않으면 `LMS_API_UNAVAILABLE`(재시도 불가)이고, 미제출 과제와 마감은 `get_my_assignments`로 본다. 이 경우 로그인 상태는 바뀌지 않는다.
+- **권한**: 과목이 호출자 본인의 LMS 과목 목록(선택 학기)에 있어야 한다. 없으면 Canvas를 부르지 않고 `NOT_FOUND`. 다른 학생의 제출·성적·명단, 공지 작성자, 제출 댓글은 응답에 없다. 본인 제출 상태와 점수는 Canvas가 학생에게 보여 주는 그대로 준다.
+- **본문**: HTML을 텍스트로 바꿔 제목·목록·표·링크 주소를 남기고 스크립트·스타일·추적 이미지를 버린다. 본문 속 링크는 가져오지 않는다. 페이지 나눔·`max_chars`·22,000자 상한·커서는 `read_lms_material`과 같다. 잠긴 과제는 `lockExplanation`과 `textAvailable=false`.
+- **첨부 파일**: `attachments[{fileId, name, sizeBytes, contentType}]`만 준다. 서버는 Canvas 첨부를 내려받지 않고 다운로드 주소도 응답에 넣지 않는다.
+- **신선도**: 응답의 `fetchedAt`이 upstream에서 가져온 시각이다. 사용자별 캐시 보관 시간은 과제 2분, 공지 5분, 강의계획서 30분, 과목 목록 10분, 학기 30분, 강의자료 목록 5분(`ssuai.lms.cache.*`). 다시 로그인하면 이전 캐시는 쓰지 않는다.
+- **요청 제한**: LMS로 나가는 도구 요청은 사용자별(연속 60, 초당 1)·전체(연속 120, 초당 12) 토큰 버킷을 거친다. 3초 안에 차례가 오지 않으면 `RATE_LIMITED`(재시도 가능)를 돌려준다. 이 서버의 속도 조절은 `developerMessage`가 `RATE_LIMITED (server pacing)`로, 학교 LMS의 429는 `RATE_LIMITED (LMS upstream 429)`로 시작한다. 내보내기 ZIP 작성은 사용자 몫을 쓰지 않는다. 전체 버킷에서 60개를 도구 요청 몫으로 남긴 채 기다려서 받는다(`ssuai.lms.upstream.*`).
+- **숨긴 항목**: 게시 전이거나 학생에게 숨긴 항목은 `NOT_FOUND`다. 여러 과목 과제 목록에서는 그 과목을 `unavailableCourseIds`로 돌린다.
 
 **보안 참고:** `mcp_session_id` 는 secret 취급. 로그에 남기지 말고 공유하지 말 것. 응답 JSON 에 studentId/loginId/principalKey 가 포함되지 않는다.
 
@@ -403,6 +422,8 @@ npx @modelcontextprotocol/inspector
 개인(LMS):
   get_my_assignments, get_my_lms_terms, get_lms_dashboard,
   get_my_lms_courses, get_my_lms_materials, read_lms_material,
+  get_lms_course_assignments, read_lms_assignment,
+  get_lms_announcements, read_lms_announcement, read_lms_syllabus,
   prepare_lms_material_export, confirm_lms_material_export,
   export_all_lms_materials
 개인(LIBRARY):
@@ -536,10 +557,10 @@ ssuAI 의 가장 중요한 write tool 범위는 도서관 좌석 예약/이석/�
 - 예외: `wait_for_library_seat`는 오래 기다리는 intent 등록 도구라서 prepare gate를 두지 않는다. 등록 호출이 동의이고, 실행 단위는 `library_reservation_intents` row다. 세부 설계는 [ADR 0022](adr/0022-library-reservation-intent-queue.md)를 따른다.
 - `pending_action_id` TTL 은 5분.
 - 비밀번호, session cookie, token, 학생 개인정보, upstream HTML 은 audit row 와 log 어디에도 포함하지 않는다 (`docs/security.md` §4 / §5).
-- **`/api/chat` 챗봇은 read-only (ADR 0060)** — 백엔드 `/api/chat`(`LlmChatService`)은 read-only Q&A surface다. 챗 LLM에는 아래 14종(`CHAT_EXCLUDED_TOOLS`)이 도구 discovery에서 제외되고 `executeToolCall`에서도 거부되므로, 챗 LLM은 좌석 write/LMS export/confirm을 실행할 수 없다. write 실행은 HITL 확인이 있는 ssuAgent 흐름에만 속한다. (외부 MCP 클라이언트가 `mcp_session_id`로 직접 호출하는 경로에는 이 제외가 적용되지 않으며, 그 경로의 write는 `prepare_*` + `confirm_action` 2단계 게이트로 보호된다.)
+- **`/api/chat` 챗봇은 read-only (ADR 0060)** — 백엔드 `/api/chat`(`LlmChatService`)은 read-only Q&A surface다. 챗 LLM에는 아래 19종(`CHAT_EXCLUDED_TOOLS`)이 도구 discovery에서 제외되고 `executeToolCall`에서도 거부되므로, 챗 LLM은 좌석 write/LMS export/confirm을 실행할 수 없다. write 실행은 HITL 확인이 있는 ssuAgent 흐름에만 속한다. (외부 MCP 클라이언트가 `mcp_session_id`로 직접 호출하는 경로에는 이 제외가 적용되지 않으며, 그 경로의 write는 `prepare_*` + `confirm_action` 2단계 게이트로 보호된다.)
   - auth 4종: `start_auth`, `get_auth_status`, `logout_provider`, `logout_all`
   - write/confirm 9종: `confirm_action`, `wait_for_library_seat`, `cancel_library_wait`, `prepare_reserve_library_seat`, `prepare_cancel_library_seat`, `prepare_swap_library_seat`, `prepare_lms_material_export`, `confirm_lms_material_export`, `export_all_lms_materials`
-  - 강의자료 본문 1종: `read_lms_material` — 본인 MCP 클라이언트용이며, 이 엔드포인트의 서버 측(제3자일 수 있는) LLM 공급자에게 강의자료 원문을 보내지 않는다(ADR 0103)
+  - LMS 본문 6종: `read_lms_material`, `get_lms_course_assignments`, `read_lms_assignment`, `get_lms_announcements`, `read_lms_announcement`, `read_lms_syllabus` — 본인 MCP 클라이언트용이며, 이 엔드포인트의 서버 측(제3자일 수 있는) LLM 공급자에게 강의자료·과제·공지 원문을 보내지 않는다(ADR 0103, 0105)
 
 ### export_all_lms_materials
 **Type**: Write (creates pending action) | **Auth**: LMS  

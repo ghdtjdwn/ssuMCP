@@ -11,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -27,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
@@ -37,7 +35,6 @@ import org.springframework.stereotype.Service;
 
 import com.ssuai.domain.auth.lms.LmsCookies;
 import com.ssuai.domain.auth.lms.LmsSessionStore;
-import com.ssuai.domain.lms.connector.LmsMaterialEnrichmentBudget;
 import com.ssuai.domain.lms.connector.LmsMaterialsConnector;
 import com.ssuai.domain.lms.dto.ContentDownloadInfo;
 import com.ssuai.domain.lms.dto.LmsCourse;
@@ -48,6 +45,7 @@ import com.ssuai.domain.lms.read.LmsMaterialReadException.Outcome;
 import com.ssuai.domain.lms.read.LmsTextDiskCache.CachedMaterial;
 import com.ssuai.domain.lms.read.LmsTextDiskCache.CachedPage;
 import com.ssuai.domain.lms.service.LmsAssignmentsService;
+import com.ssuai.domain.lms.service.LmsListingService;
 import com.ssuai.domain.lms.service.LmsTermResolver;
 import com.ssuai.domain.lms.util.BoundedOutputStream;
 import com.ssuai.domain.lms.util.MaterialFileFilter;
@@ -73,12 +71,13 @@ public class LmsMaterialReadService {
     private static final Logger log = LoggerFactory.getLogger(LmsMaterialReadService.class);
     private static final String NOT_OPEN_CONTENT_ID = "not_open";
     /** Serialized (JSON-escaped) text budget, leaving room for metadata under a 24,000-char response. */
-    static final int SERIALIZED_TEXT_BUDGET = 22_000;
+    static final int SERIALIZED_TEXT_BUDGET = TextPaging.SERIALIZED_TEXT_BUDGET;
     private static final Set<String> TRACKED_UNSUPPORTED = Set.of("hwp", "doc", "ppt", "xls", "xlsx", "zip");
 
     private final LmsMaterialsConnector connector;
     private final LmsSessionStore sessionStore;
     private final LmsAssignmentsService assignmentsService;
+    private final LmsListingService listing;
     private final LmsMaterialReadProperties properties;
     private final LmsTextDiskCache cache;
     private final ObjectMapper objectMapper;
@@ -94,6 +93,7 @@ public class LmsMaterialReadService {
             LmsMaterialsConnector connector,
             LmsSessionStore sessionStore,
             LmsAssignmentsService assignmentsService,
+            LmsListingService listing,
             LmsMaterialReadProperties properties,
             LmsTextDiskCache cache,
             ObjectMapper objectMapper,
@@ -101,6 +101,7 @@ public class LmsMaterialReadService {
         this.connector = connector;
         this.sessionStore = sessionStore;
         this.assignmentsService = assignmentsService;
+        this.listing = listing;
         this.properties = properties;
         this.cache = cache;
         this.objectMapper = objectMapper;
@@ -189,15 +190,11 @@ public class LmsMaterialReadService {
         }
         LmsTermSelection selection = LmsTermResolver.select(assignmentsService.fetchTerms(owner), termId);
         return sessionStore.withSession(owner, session -> {
-            LmsMaterialEnrichmentBudget noEnrichment = new LmsMaterialEnrichmentBudget();
-            noEnrichment.disable();
-            for (LmsCourse course : connector.fetchCourses(
-                    session.studentId(), session.cookies(), selection.selectedTermId())) {
+            for (LmsCourse course : listing.courses(owner, session, selection.selectedTermId()).value()) {
                 if (courseId != null && course.id() != courseId) {
                     continue;
                 }
-                for (LmsMaterial material : connector.fetchMaterials(
-                        session.studentId(), session.cookies(), course, noEnrichment)) {
+                for (LmsMaterial material : listing.materialsForLookup(owner, session, course)) {
                     if (contentId.equals(material.contentId())) {
                         return Optional.of(material);
                     }
@@ -433,24 +430,8 @@ public class LmsMaterialReadService {
         return "pdf".equals(material.format()) ? "NO_TEXT_LAYER" : "EMPTY";
     }
 
-    /** Longest prefix whose JSON-escaped length fits the budget, never splitting a surrogate pair. */
     static String fitSerialized(String text) {
-        int serialized = 0;
-        int end = 0;
-        while (end < text.length()) {
-            char c = text.charAt(end);
-            int width = c == '"' || c == '\\' || c == '\n' || c == '\t' || c == '\r' || c == '\b' || c == '\f' ? 2
-                    : c < 0x20 ? 6 : 1;
-            if (serialized + width > SERIALIZED_TEXT_BUDGET) {
-                break;
-            }
-            serialized += width;
-            end++;
-        }
-        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
-            end--;
-        }
-        return text.substring(0, end);
+        return TextPaging.fitSerialized(text);
     }
 
     private static int pageAt(List<Long> pageStarts, long offset) {
@@ -460,35 +441,15 @@ public class LmsMaterialReadService {
     }
 
     private int maxChars(Integer requested) {
-        if (requested == null) {
-            return properties.getDefaultMaxChars();
-        }
-        if (requested < properties.getMinMaxChars() || requested > properties.getMaxMaxChars()) {
-            throw new IllegalArgumentException("max_chars는 " + properties.getMinMaxChars() + "~"
-                    + properties.getMaxMaxChars() + " 사이여야 해요. 받은 값: " + requested);
-        }
-        return requested;
+        return TextPaging.maxChars(requested, properties);
     }
 
     private String encodeCursor(long offset) {
-        String json = "{\"v\":1,\"o\":" + offset + "}";
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+        return TextPaging.encodeCursor(offset);
     }
 
     private long decodeCursor(String cursor) {
-        if (cursor == null || cursor.isBlank()) {
-            return 0;
-        }
-        try {
-            JsonNode node = objectMapper.readTree(Base64.getUrlDecoder().decode(cursor.strip()));
-            if (node.path("v").asInt() == 1 && node.path("o").canConvertToLong() && node.path("o").isIntegralNumber()
-                    && node.path("o").asLong() >= 0) {
-                return node.path("o").asLong();
-            }
-        } catch (IllegalArgumentException | IOException malformed) {
-            // fall through to the validation message
-        }
-        throw new IllegalArgumentException("cursor가 올바르지 않아요. 이전 응답의 nextCursor를 그대로 전달하거나 생략해 주세요.");
+        return TextPaging.decodeCursor(cursor, objectMapper);
     }
 
     private void count(String format, String result) {

@@ -43,17 +43,28 @@ public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
     private final ObjectMapper objectMapper;
     private final LmsMaterialSizeResolver sizeResolver;
     private final LmsSessionStore sessionStore;
+    private final LmsUpstreamLimiter limiter;
 
     @Autowired
     public RealLmsMaterialsConnector(
             LmsSsoProperties properties,
             ObjectMapper objectMapper,
             LmsMaterialSizeResolver sizeResolver,
-            LmsSessionStore sessionStore) {
+            LmsSessionStore sessionStore,
+            LmsUpstreamLimiter limiter) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.sizeResolver = sizeResolver;
         this.sessionStore = sessionStore;
+        this.limiter = limiter;
+    }
+
+    public RealLmsMaterialsConnector(
+            LmsSsoProperties properties,
+            ObjectMapper objectMapper,
+            LmsMaterialSizeResolver sizeResolver,
+            LmsSessionStore sessionStore) {
+        this(properties, objectMapper, sizeResolver, sessionStore, LmsUpstreamLimiter.unlimited());
     }
 
     /** Compatibility constructor used by isolated connector tests. */
@@ -237,6 +248,7 @@ public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
                     Optional<ContentDownloadInfo> download = resolveDownload(
                             cookies, material.contentId(), http);
                     if (download.isPresent()) {
+                        http.acquire();
                         OptionalLong contentLength = sizeResolver.resolve(
                                 http.client(),
                                 http.cookies(),
@@ -288,7 +300,7 @@ public class RealLmsMaterialsConnector implements LmsMaterialsConnector {
     private LmsHttpSession http(LmsCookies cookies, String initialUrl) {
         LmsCookies latest = latest(cookies);
         return new LmsHttpSession(
-                objectMapper, sessionStore, latest, properties.getTimeout(), initialUrl);
+                objectMapper, sessionStore, latest, properties.getTimeout(), initialUrl, limiter);
     }
 
     private LmsCookies latest(LmsCookies cookies) {

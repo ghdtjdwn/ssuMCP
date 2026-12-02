@@ -3,6 +3,7 @@ package com.ssuai.domain.mcp.tool;
 import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.lms.service.LmsDashboardService;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.LmsApiException;
 import com.ssuai.global.exception.LmsSessionExpiredException;
 import org.springframework.ai.tool.annotation.Tool;
@@ -44,6 +45,8 @@ public class LmsDashboardMcpTool {
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(
                                 principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     }
                 })
                 .orElseGet(() -> authHelper.<Object>buildAuthRequired(mcp_session_id, McpProviderType.LMS));

@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.ssuai.domain.auth.mcp.McpSessionResolver;
+import com.ssuai.domain.lms.read.LmsCourseworkException;
 import com.ssuai.domain.lms.read.LmsMaterialReadException;
 
 import io.micrometer.core.instrument.Meter;
@@ -38,6 +39,9 @@ class McpToolCallMetricsTests {
     @Test
     void knowsEveryEnumBackedEnvelopeCode() {
         for (LmsMaterialReadException.Outcome outcome : LmsMaterialReadException.Outcome.values()) {
+            assertThat(McpToolCallMetrics.STATUSES).contains(outcome.name());
+        }
+        for (LmsCourseworkException.Outcome outcome : LmsCourseworkException.Outcome.values()) {
             assertThat(McpToolCallMetrics.STATUSES).contains(outcome.name());
         }
         for (McpSessionResolver.Code code : McpSessionResolver.Code.values()) {

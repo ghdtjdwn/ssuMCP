@@ -14,6 +14,7 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.ClassUtils;
 
+import com.ssuai.domain.lms.connector.LmsUpstreamLimiter;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
 import com.ssuai.global.exception.LibrarySeatNotAvailableException;
@@ -142,6 +143,9 @@ class ConnectorMetricsPostProcessor implements BeanPostProcessor {
     }
 
     static String outcome(Throwable failure) {
+        if (failure instanceof LmsUpstreamLimiter.LmsUpstreamThrottledException) {
+            return "local_reject"; // our own LMS limiter (ADR 0105), not the school answering 429
+        }
         if (failure instanceof ConnectorException connector) {
             return switch (connector.getErrorCode()) {
                 case CONNECTOR_TIMEOUT -> "timeout";

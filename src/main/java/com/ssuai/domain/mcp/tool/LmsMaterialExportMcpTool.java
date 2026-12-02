@@ -13,6 +13,7 @@ import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.lms.dto.LmsExportConfirmResponse;
 import com.ssuai.domain.lms.dto.LmsExportPrepareResponse;
 import com.ssuai.domain.lms.service.LmsMaterialExportService;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.LmsApiException;
 import com.ssuai.global.exception.LmsSessionExpiredException;
 
@@ -55,6 +56,8 @@ public class LmsMaterialExportMcpTool {
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(
                                 principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     }
                 })
                 .orElseGet(() -> authHelper.<Object>buildAuthRequired(mcp_session_id, McpProviderType.LMS));
@@ -88,6 +91,8 @@ public class LmsMaterialExportMcpTool {
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(
                                 principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     }
                 })
                 .orElseGet(() -> authHelper.<Object>buildAuthRequired(mcp_session_id, McpProviderType.LMS));
@@ -118,6 +123,8 @@ public class LmsMaterialExportMcpTool {
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(
                                 principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     } catch (NoPendingActionException e) {
                         return McpPrivateToolResponse.<Object>outcome(
                                 "NO_PENDING_ACTION", principal.sessionId(), McpProviderType.LMS.name(), null,

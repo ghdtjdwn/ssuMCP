@@ -39,6 +39,7 @@ import com.ssuai.domain.mcp.tool.LmsAssignmentsMcpTool;
 import com.ssuai.domain.mcp.tool.LmsDashboardMcpTool;
 import com.ssuai.domain.mcp.tool.LmsMaterialsMcpTool;
 import com.ssuai.domain.mcp.tool.LmsMaterialExportMcpTool;
+import com.ssuai.domain.mcp.tool.LmsCourseworkMcpTools;
 import com.ssuai.domain.mcp.tool.LmsMaterialReadMcpTool;
 import com.ssuai.domain.mcp.tool.MealMcpTools;
 import com.ssuai.domain.mcp.tool.McpAuthMcpTools;
@@ -115,6 +116,7 @@ class McpServerConfig {
             LmsMaterialsMcpTool lmsMaterialsMcpTool,
             LmsMaterialExportMcpTool lmsMaterialExportMcpTool,
             LmsMaterialReadMcpTool lmsMaterialReadMcpTool,
+            LmsCourseworkMcpTools lmsCourseworkMcpTools,
             NoticeMcpTools noticeMcpTools,
             AcademicPolicyMcpTools academicPolicyMcpTools
     ) {
@@ -145,6 +147,7 @@ class McpServerConfig {
                         lmsMaterialsMcpTool,
                         lmsMaterialExportMcpTool,
                         lmsMaterialReadMcpTool,
+                        lmsCourseworkMcpTools,
                         noticeMcpTools,
                         academicPolicyMcpTools};
             // The PlayMCP client has a bounded tool limit. This profile keeps the

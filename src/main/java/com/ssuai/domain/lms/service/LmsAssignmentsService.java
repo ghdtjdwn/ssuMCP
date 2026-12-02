@@ -25,18 +25,20 @@ public class LmsAssignmentsService {
 
     private final LmsAssignmentsConnector connector;
     private final LmsSessionStore sessionStore;
+    private final LmsListingService listing;
 
-    public LmsAssignmentsService(LmsAssignmentsConnector connector, LmsSessionStore sessionStore) {
+    public LmsAssignmentsService(
+            LmsAssignmentsConnector connector, LmsSessionStore sessionStore, LmsListingService listing) {
         this.connector = connector;
         this.sessionStore = sessionStore;
+        this.listing = listing;
     }
 
     public List<LmsTermItem> fetchTerms(String studentId) {
         if (studentId == null || studentId.isBlank()) {
             throw new UnauthorizedException();
         }
-        return sessionStore.withSession(studentId,
-                session -> connector.fetchTerms(session.studentId(), session.cookies()));
+        return sessionStore.withSession(studentId, session -> listing.terms(studentId, session));
     }
 
     public AssignmentsResponse fetchAssignments(String studentId, Long termId) {

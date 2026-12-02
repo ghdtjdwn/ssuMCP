@@ -9,6 +9,7 @@ import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.lms.read.LmsMaterialReadException;
 import com.ssuai.domain.lms.read.LmsMaterialReadService;
 import com.ssuai.global.exception.ConnectorException;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.LmsApiException;
 import com.ssuai.global.exception.LmsSessionExpiredException;
 
@@ -62,6 +63,8 @@ public class LmsMaterialReadMcpTool {
                         return authHelper.<Object>buildAuthRequired(mcp_session_id, McpProviderType.LMS);
                     } catch (LmsApiException e) {
                         return LmsMcpToolResponse.<Object>upstreamFailure(principal.sessionId(), e);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
                     } catch (LmsMaterialReadException e) {
                         LmsMaterialReadException.Outcome outcome = e.outcome();
                         return McpPrivateToolResponse.<Object>outcome(
