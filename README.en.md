@@ -7,7 +7,8 @@
 [한국어](README.md) · **English**
 
 A Spring Boot backend that exposes public and authenticated Soongsil University data through
-58 MCP tools and REST APIs. It owns the boundaries around university-system integrations,
+58 MCP tools and REST APIs. Its main purpose is to let a student connect their own LLM client and use
+their own u-SAINT, LMS, and library data. It owns the boundaries around university-system integrations,
 per-user authentication state, action-specific consent, failure isolation, and production telemetry.
 It is an unofficial project, not a university service.
 
@@ -49,11 +50,14 @@ show at once that the server is up:
 
 ### Tool inventory — 21 public · 4 auth management · 33 private = 58
 
+46 tools are read-only and 12 write or change state (`WRITE_TOOLS` in `McpServerConfig`): login and
+logout, seat reservation/release/swap/waiting, and LMS export.
+
 | Group | Tools | Examples |
 | --- | --- | --- |
 | Public (no login) | Cafeteria and dormitory menus, campus facilities, book search, seat catalog and per-floor seat counts, academic calendar, policy/graduation/scholarship source search, six notice tools | `get_today_meal`, `search_academic_policy_sources`, `get_library_seat_status` |
 | Auth management | Per-provider login URL, session status, logout | `start_auth`, `get_auth_status`, `logout_all` |
-| Private (u-SAINT · LMS · library login) | Timetable, grades, GPA simulation, graduation requirements, scholarships; LMS assignments, announcements, syllabus, dashboard, course-material text reading, material export; live seat lookup, recommendation, reservation, waiting, release | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
+| Private (u-SAINT · LMS · library login) | Timetable, grades, GPA simulation, graduation requirements, scholarships; LMS assignments, announcements, syllabus, dashboard, course-material text reading, material export; live seat lookup, recommendation, reservation, waiting, release | `get_my_grades`, `read_lms_material`, `prepare_reserve_library_seat`, `confirm_action` |
 
 Private tools return `AUTH_REQUIRED` with a login URL when a session exists but the provider is not
 signed in, and `NO_SESSION` when there is no session. Live seat lookup and recommendation
@@ -64,6 +68,36 @@ return URL per browser session. Seat reservation/release/swap only run through t
 `export_all_lms_materials`) → `confirm_lms_material_export`. Per-tool arguments, Claude Desktop and
 Cursor setup, and the ChatGPT OAuth flow are in the
 [MCP tools and authentication guide](docs/mcp-tools.md) (Korean).
+
+### Use it from your own LLM client
+
+1. Register the endpoint above in the client. For a local server, use `http://localhost:8080/mcp`.
+2. The first time a private tool is called, the LLM gets a per-provider login URL (`SAINT`, `LMS`,
+   `LIBRARY`) from `start_auth`. Finish the login in a browser, then repeat the original request.
+   Enter school credentials only on that login page, never in the LLM conversation. A successful `SAINT`
+   login also links `LMS` on a best-effort basis.
+3. After login the LLM can:
+   - u-SAINT: read the timetable, grades and GPA simulation, graduation requirements with policy
+     evidence, and scholarships.
+   - LMS: read your own courses' assignments (with descriptions), announcements, syllabus, and course
+     material text (PDF, DOCX, PPTX, HWPX, and text-like formats) as text. Material files can be exported as
+     a ZIP after approval.
+   - Library: look up and recommend live seats, reserve, release, swap, and wait. A reservation that has
+     not been checked in is cancelled through release.
+4. Seat reservation/release/swap and LMS export do not run before user approval (`confirm_*`). Registering
+   a seat wait is itself consent to an automatic reservation.
+
+Limits:
+
+- Lecture video and audio are excluded from reading and export for copyright and terms-of-use reasons.
+- An LMS login can expire after about two hours. Expiry returns `AUTH_REQUIRED`; log in again with
+  `start_auth("LMS")`.
+- Material, assignment, and announcement text has caps on file size, pages, characters, and extraction
+  time, and LMS requests have per-user rate limits. Exceeding them returns responses such as
+  `FILE_TOO_LARGE` or `RATE_LIMITED` (caps are `ssuai.lms.read.*`; listing and response caches are
+  `ssuai.lms.cache.*`).
+- A seat wait expires after at most 24 hours.
+- Dormitory menus are unavailable in production (see Scope and limitations).
 
 | Authenticated graduation check | Library reservation after approval |
 | --- | --- |
@@ -94,6 +128,10 @@ java -jar ssuMCP-0.2.0.jar
 SSUAI_LIBRARY_REDIS_ENABLED=false java -jar ssuMCP-0.2.0.jar
 ```
 
+The Release 0.2.0 JAR has 52 tools. Tools added since (58 in total, including the LMS material,
+assignment, announcement, and syllabus readers) run from main with `./gradlew bootRun` or on the remote
+endpoint above.
+
 With Java installed, the npm launcher [`ssumcp`](https://www.npmjs.com/package/ssumcp) fetches and runs the
 same JAR. It caches the Release JAR matching its own version under `~/.ssumcp/` (0.2.0, published through
 GitHub Actions Trusted Publishing).
@@ -119,11 +157,12 @@ the full runtime, data, and deployment boundaries.
 ssuAI REST/BFF or MCP client
   → REST Controller / MCP Tool adapter
   → shared Service layer
-  → PostgreSQL · Redis/Redisson · Kafka
+  → PostgreSQL · Redis/Redisson · (optional) Kafka
   → u-SAINT · LMS · library · university website connectors
 ```
 
-- Public reads are anonymous; private reads require an OAuth subject or an owned MCP session.
+- Public reads are anonymous; private reads require an OAuth subject or an owned MCP session. REST
+  `/api/chat` requires a signed-in user.
 - Seat reservations, swaps, and returns use `prepare_* → confirm_action`, and LMS exports use
   `prepare_*`/`export_all_lms_materials` → `confirm_lms_material_export`, so they do not execute
   before explicit approval. `wait_for_library_seat` treats registration itself as consent
@@ -134,8 +173,14 @@ ssuAI REST/BFF or MCP client
 - Cancel and swap claims and terminal outcomes commit independently from the provider fence. After
   a process loss, current-charge reconciliation converges to success, a safe retry, compensation,
   or an explicit partial failure.
-- Kafka carries production intent-status fan-out. Redis provides caching, shared rate limiting,
-  and leader coordination with explicit fail-open or fail-closed behavior at each boundary.
+- Redis provides caching, shared rate limiting, and leader coordination with explicit fail-open or
+  fail-closed behavior at each boundary. Kafka is optional (`ssuai.kafka.enabled` and
+  `ssuai.kafka.intent-bus.enabled`, both off by default); without it, reservation-status fan-out uses a
+  Redisson topic.
+- Usage metrics for MCP tool calls and university-system calls, the login funnel, and user counts
+  (`mcp.tool.calls`, `mcp.tool.results`, `connector.calls`, `connector.results`) are recorded regardless of
+  Kafka settings, and the per-call audit log does not need Kafka either
+  ([ADR 0104](docs/adr/0104-usage-metrics-without-kafka.md)).
 
 ## Engineering evidence
 
@@ -147,9 +192,10 @@ ssuAI REST/BFF or MCP client
 | Process loss after an upstream write | Durable action phases and current-charge reconciliation — [ADR 0099](docs/adr/0099-crash-reconciled-library-actions.md) |
 | Traceable retrieval under embedding failure | Lexical + embedding RRF, source metadata, and lexical fallback — [ADR 0020](docs/adr/0020-academic-policy-hybrid-rag.md) |
 | Deployment of an unverified image | Multi-arch image publication runs after the test/JaCoCo gate, and the server-side timer swaps the image only after a public URL check, rolling back on failure — [CI workflow](.github/workflows/ci.yml) · [deployment runbook](deploy/README.md) |
+| Safe course-material text extraction | PDF size, page, and heap-estimate caps with operator switches — [ADR 0103](docs/adr/0103-lms-material-text-read.md) · per-user listing cache and LMS request limiter — [ADR 0105](docs/adr/0105-lms-coursework-read-and-listing-cache.md) |
 | Reproducing and preventing operational failures | [Troubleshooting highlights](docs/troubleshooting-highlights.md) · [load experiment](docs/performance/library-agent-load-test.md) |
 
-The main stack is Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka,
+The main stack is Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka (optional),
 Resilience4j, Testcontainers, Docker Compose, GitHub Actions, and GHCR. The u-SAINT connector calls
 the Rust library rusaint through a uniffi-generated Kotlin binding. Since 2026-10-15 production runs
 on Docker Compose and Caddy on a single VM ([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md));

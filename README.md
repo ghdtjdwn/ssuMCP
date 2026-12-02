@@ -6,7 +6,8 @@
 
 **한국어** · [English](README.en.md)
 
-숭실대학교의 공개·개인 데이터를 52개 MCP 도구와 REST API로 제공하는 Spring Boot 백엔드다.
+숭실대학교의 공개·개인 데이터를 58개 MCP 도구와 REST API로 제공하는 Spring Boot 백엔드다.
+학생이 자신의 LLM 클라이언트를 이 서버에 연결해 본인의 u-SAINT·LMS·도서관 데이터를 쓰는 것이 주된 용도다.
 학교 시스템 연동, 사용자별 인증 상태, 작업별 동의 계약, 장애 격리와 운영 관측을 한 서비스
 경계 안에서 다룬다. 학교 공식 서비스가 아닌 비공식 프로젝트다.
 
@@ -48,11 +49,14 @@
 
 ### 도구 구성 — 공개 21 · 인증 관리 4 · 개인 33 = 58
 
+읽기 전용 46개, 쓰기·상태 변경 12개다(`McpServerConfig`의 `WRITE_TOOLS`). 쓰기에는 로그인·로그아웃,
+좌석 예약·반납·이석·대기, LMS 내보내기가 속한다.
+
 | 구분 | 도구 | 예시 |
 | --- | --- | --- |
 | 공개 (인증 불필요) | 학식·기숙사 식단, 캠퍼스 시설, 도서 검색, 좌석 카탈로그·층별 좌석 집계, 학사일정, 학칙·졸업·장학 근거 검색, 공지사항 6종 | `get_today_meal`, `search_academic_policy_sources`, `get_library_seat_status` |
 | 인증 관리 | provider별 로그인 URL 발급, 세션 상태 조회, 해제 | `start_auth`, `get_auth_status`, `logout_all` |
-| 개인 (u-SAINT · LMS · 도서관 로그인) | 시간표·성적·GPA 시뮬레이션·졸업요건·장학금, LMS 과제·공지·강의계획서·대시보드·강의자료 본문 읽기·자료 내보내기, 좌석 실시간 조회·추천·예약·대기·반납 | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
+| 개인 (u-SAINT · LMS · 도서관 로그인) | 시간표·성적·GPA 시뮬레이션·졸업요건·장학금, LMS 과제·공지·강의계획서·대시보드·강의자료 본문 읽기·자료 내보내기, 좌석 실시간 조회·추천·예약·대기·반납 | `get_my_grades`, `read_lms_material`, `prepare_reserve_library_seat`, `confirm_action` |
 
 개인 도구는 세션이 있어도 provider 로그인 전이면 `AUTH_REQUIRED`와 로그인 URL을, 세션이 없으면
 `NO_SESSION`을 돌려준다. 좌석 조회·추천(`recommend_library_seats` 등)도 도서관 로그인이 필요하다.
@@ -61,6 +65,28 @@
 `prepare_lms_material_export`(또는 `export_all_lms_materials`) → `confirm_lms_material_export`
 두 단계로만 실행된다. 도구별 인자와 Claude Desktop·Cursor 설정, ChatGPT OAuth 흐름은
 [MCP 도구·인증 문서](docs/mcp-tools.md)에 있다.
+
+### 내 LLM 클라이언트로 쓰기
+
+1. 위 endpoint를 클라이언트에 등록한다. 로컬 서버라면 `http://localhost:8080/mcp`를 쓴다.
+2. 개인 도구를 처음 부르면 LLM이 `start_auth`로 provider(`SAINT`, `LMS`, `LIBRARY`)별 로그인 URL을
+   받는다. 브라우저에서 로그인을 마친 뒤 원래 요청을 다시 부른다. 학교 계정 정보는 그 로그인
+   페이지에만 입력하고 LLM 대화에는 입력하지 않는다. `SAINT` 로그인이 성공하면 `LMS`도 가능한 만큼 함께 연결된다.
+3. 로그인 뒤 LLM이 할 수 있는 일:
+   - u-SAINT: 시간표, 성적·GPA 시뮬레이션, 졸업요건과 학칙 근거, 장학금.
+   - LMS: 본인 과목의 과제 목록·설명, 공지, 강의계획서와 강의자료 본문(PDF·DOCX·PPTX·HWPX·텍스트 계열)을
+     텍스트로 읽는다. 강의자료 파일은 승인 뒤 ZIP으로 내보낸다.
+   - 도서관: 좌석 실시간 조회·추천, 예약·반납·이석·대기. 입실 전 예약도 반납으로 취소한다.
+4. 좌석 예약·반납·이석과 LMS 내보내기는 사용자 승인(`confirm_*`) 전에 실행되지 않는다. 좌석 대기 등록은 호출 자체가 자동 예약 동의다.
+
+한계는 다음과 같다.
+
+- 강의 영상·음성은 저작권과 이용 약관 때문에 읽기와 내보내기에서 제외한다.
+- LMS 로그인은 약 2시간 뒤 만료될 수 있다. 만료되면 `AUTH_REQUIRED`가 오므로 `start_auth("LMS")`로 다시 로그인한다.
+- 강의자료·과제·공지 본문은 파일 크기, 페이지, 글자 수, 추출 시간에 상한이 있고 LMS 요청에는 사용자별 속도 제한이 있다.
+  초과하면 `FILE_TOO_LARGE`, `RATE_LIMITED` 같은 응답이 온다(상한은 `ssuai.lms.read.*`, 목록과 응답 캐시는 `ssuai.lms.cache.*`).
+- `wait_for_library_seat`의 대기 만료는 최대 24시간이다.
+- 기숙사 식단은 현재 운영에서 쓸 수 없다(아래 범위와 제약).
 
 | 인증된 졸업요건 조회 | 승인 후 도서관 좌석 예약 |
 | --- | --- |
@@ -91,6 +117,9 @@ java -jar ssuMCP-0.2.0.jar
 SSUAI_LIBRARY_REDIS_ENABLED=false java -jar ssuMCP-0.2.0.jar
 ```
 
+Release 0.2.0 JAR에는 도구가 52개다. 이후 추가된 도구(LMS 강의자료·과제·공지·강의계획서 읽기 등 58개)는
+main 소스를 `./gradlew bootRun`으로 실행하거나 위 원격 endpoint에서 쓴다.
+
 Java만 있으면 npm 런처 [`ssumcp`](https://www.npmjs.com/package/ssumcp)로도 같은 JAR을 받아 실행할 수 있다.
 런처는 자기 버전과 같은 Release JAR을 `~/.ssumcp/`에 캐시한다(0.2.0, GitHub Actions Trusted Publishing으로 게시).
 
@@ -114,11 +143,12 @@ production profile은 모든 connector가 real/rusaint/llm인지 검증하고 mo
 ssuAI REST/BFF 또는 MCP client
   → REST Controller / MCP Tool adapter
   → shared Service layer
-  → PostgreSQL · Redis/Redisson · Kafka
+  → PostgreSQL · Redis/Redisson · (선택) Kafka
   → u-SAINT · LMS · 도서관 · 학교 웹사이트 connector
 ```
 
 - 공개 조회는 인증 없이 사용하고, 개인 조회는 OAuth subject 또는 소유권이 확인된 MCP 세션에만 연결한다.
+  REST `/api/chat`은 로그인한 사용자만 호출할 수 있다.
 - 좌석 예약·이석·반납은 `prepare_* → confirm_action`, LMS 내보내기는 `prepare_*`/`export_all_lms_materials`
   → `confirm_lms_material_export`로 분리해 사용자 승인 전에 실행하지 않는다. `wait_for_library_seat`는 호출 자체가 자동 예약 동의이고, `cancel_library_wait`는
   명시적 대기 취소를 즉시 수행하는 예외다.
@@ -126,8 +156,12 @@ ssuAI REST/BFF 또는 MCP client
   upstream write를 줄이는 보조 계층으로 사용한다.
 - 좌석 반납·변경의 claim과 종료 결과는 provider fence와 독립적으로 커밋한다. 프로세스가 upstream write
   중간에 종료되면 현재 예약을 다시 조회해 성공, 안전한 재실행, 원좌석 보상 또는 부분 실패로 수렴한다.
-- 운영 상태 fan-out은 Kafka, 캐시·공유 rate limit·리더 선출은 Redis를 사용하며 장애 시 경로별로
-  fail-open 또는 fail-closed 정책을 명시한다.
+- 캐시·공유 rate limit·리더 선출은 Redis를 사용하며 장애 시 경로별로 fail-open 또는 fail-closed 정책을
+  명시한다. Kafka는 선택이다(`ssuai.kafka.enabled`, `ssuai.kafka.intent-bus.enabled`, 기본 꺼짐). 꺼 두면
+  예약 상태 fan-out은 Redisson topic을 쓴다.
+- MCP 도구·학교 시스템 호출 수와 결과, 로그인 퍼널, 사용자 수 메트릭(`mcp.tool.calls`, `mcp.tool.results`,
+  `connector.calls`, `connector.results`)은 Kafka 설정과 무관하게 기록한다. 호출별 감사 로그도 Kafka 없이
+  남는다([ADR 0104](docs/adr/0104-usage-metrics-without-kafka.md)).
 
 ## 엔지니어링 근거
 
@@ -139,9 +173,10 @@ ssuAI REST/BFF 또는 MCP client
 | upstream write 뒤 프로세스 중단 | durable action phase + current-charge reconciliation — [ADR 0099](docs/adr/0099-crash-reconciled-library-actions.md) |
 | 검색 근거 추적과 임베딩 장애 | lexical + embedding RRF, source metadata, lexical fallback — [ADR 0020](docs/adr/0020-academic-policy-hybrid-rag.md) |
 | 검증되지 않은 이미지의 자동 배포 | test/JaCoCo gate 뒤 multi-arch image publish, 서버 타이머가 공개 주소 확인 뒤 교체·실패 시 롤백 — [CI workflow](.github/workflows/ci.yml) · [배포 runbook](deploy/README.md) |
+| 강의자료 본문 추출의 안전 | PDF 크기·페이지·힙 추정 상한과 운영자 스위치 — [ADR 0103](docs/adr/0103-lms-material-text-read.md) · 사용자별 목록 캐시와 LMS 요청 제한 — [ADR 0105](docs/adr/0105-lms-coursework-read-and-listing-cache.md) |
 | 운영 장애의 재현과 예방 | [troubleshooting highlights](docs/troubleshooting-highlights.md) · [부하 실험](docs/performance/library-agent-load-test.md) |
 
-주요 스택은 Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka, Resilience4j,
+주요 스택은 Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka(선택), Resilience4j,
 Testcontainers, Docker Compose, GitHub Actions, GHCR다. u-SAINT 커넥터는 Rust 라이브러리 rusaint를 uniffi로
 생성한 Kotlin 바인딩으로 호출한다. 운영 환경은 2026-10-15부터 단일 VM의 Docker Compose와 Caddy이며
 ([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md)), 이관 때 이전 k3s/ArgoCD/Helm 정의와

@@ -266,7 +266,7 @@ com.ssuai
     │   └── service     // LmsAssignmentsService
     ├── mcp
     │   ├── config      // McpServerConfig — ToolCallbackProvider 빈 + tool readOnly/destructive 어노테이션 + mcp.tool.calls 계측
-    │   └── tool        // 모든 @Tool 클래스 (총 52개 — §11 참조)
+    │   └── tool        // 모든 @Tool 클래스 (총 58개 — §11 참조)
     │                   // McpAuthHelper — 공유 principalKey 조회 + AUTH_REQUIRED 팩토리
     ├── meal
     │   ├── config      // MealFanOutConfig — 주간 export용 parallelStream fan-out
@@ -764,7 +764,7 @@ Claude Desktop / IDE
    커넥터 / 저장소
 ```
 
-현재 도구 (총 52개 — 읽기 전용 40개, 쓰기/상태 변경 12개):
+현재 도구 (총 58개 — 읽기 전용 46개, 쓰기/상태 변경 12개):
 
 **공개 읽기 전용 (인증 불필요)**
 
