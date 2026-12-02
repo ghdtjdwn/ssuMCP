@@ -93,8 +93,10 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
                 return new String[] {discharged, null};
             }
             log.info("library discharge refused for a not-checked-in charge; cancelling the reservation instead");
-            return new String[] {discharged, exchange(HttpMethod.DELETE, pyxisAuthToken,
-                    CANCEL_RESERVATION_PATH_PREFIX + chargeId + "?smufMethodCode=PC",
+            // The web app never sends a raw DELETE: its HTTP layer rewrites it to POST with
+            // _method=delete, and the library's firewall answers a real DELETE with 403.
+            return new String[] {discharged, exchange(HttpMethod.POST, pyxisAuthToken,
+                    CANCEL_RESERVATION_PATH_PREFIX + chargeId + "?smufMethodCode=PC&_method=delete",
                     properties.getDischargeReferer(), null)};
         });
         if (responses[1] == null) {
