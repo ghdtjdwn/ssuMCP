@@ -567,7 +567,7 @@ class McpToolContractInventoryTests {
                     "com.ssuai.domain.mcp.tool.NoticeMcpToolsTests"),
             publicRead(
                     "get_department_notices", Provider.NOTICE, inputs("department"), inputs("page"),
-                    "DepartmentNoticeResponse", "blank department/page -> VALIDATION_ERROR", "OK with notices=[]",
+                    "DepartmentNoticeResponse", "blank/unsupported department or bad page -> VALIDATION_ERROR (lists supported)", "OK with notices=[] for a supported department",
                     "paged", "com.ssuai.domain.mcp.tool.NoticeMcpToolsTests"),
             publicRead(
                     "classify_academic_question", Provider.POLICY, inputs("query"), inputs(),

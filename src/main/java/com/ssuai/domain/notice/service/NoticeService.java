@@ -154,7 +154,14 @@ public class NoticeService {
             throw new IllegalArgumentException("학과/부서 이름을 입력해 주세요.");
         }
         int effectivePage = requirePage(page);
-        return departmentConnector.fetchByDepartment(department.trim(), effectivePage);
+        String name = department.trim();
+        List<String> supported = departmentConnector.listDepartments();
+        if (!supported.contains(name)) {
+            throw new IllegalArgumentException(
+                    "department: 지원하지 않는 학과/부서입니다. 가능한 값: " + String.join(", ", supported)
+                            + ". 받은 값: '" + name + "'.");
+        }
+        return departmentConnector.fetchByDepartment(name, effectivePage);
     }
 
     private static String normalizeCategory(String category) {

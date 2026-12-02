@@ -1,6 +1,7 @@
 package com.ssuai.domain.library.recommendation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
 
@@ -77,6 +78,24 @@ class LibrarySeatRoomCatalogServiceTests {
             assertThat(room.roomId()).isEqualTo(60);
             assertThat(room.aliases()).contains("PC존/멀티존");
         });
+    }
+
+    @Test
+    void acceptsB1FSpellingForBasementFloor() {
+        assertThat(catalogService.catalog("B1F", null, false).roomCount()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsUnknownFloorAndRoomWithValidValues() {
+        assertThatThrownBy(() -> catalogService.catalog("9", null, false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("floor_code: 지원하지 않는 도서관 층입니다")
+                .hasMessageContaining("B1")
+                .hasMessageContaining("받은 값: '9'");
+        assertThatThrownBy(() -> catalogService.catalog(null, "nope", false))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("room_code")
+                .hasMessageContaining("open-reading-2f");
     }
 
     @Test

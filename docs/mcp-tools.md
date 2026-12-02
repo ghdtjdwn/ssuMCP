@@ -128,7 +128,7 @@ corpus를 갱신한다. 도구 응답에는 `live`, `fallbackUsed`, `revision`, 
 | `list_notice_categories` | 공지 카테고리 목록 반환 | 없음 | `NoticeCategoriesResponse` |
 | `get_notice_detail` | 공지 URL 로 본문 전체 조회 | `url` | `NoticeDetailResponse` |
 | `get_active_notices` | 진행중(마감 전) 공지 | `category` (선택) | `NoticeListResponse` |
-| `get_department_notices` | 학과/부서 공지 | `department`, `page` (선택) | `NoticeListResponse` |
+| `get_department_notices` | 학과/부서 공지. 지원하지 않는 이름은 가능한 학과 목록과 함께 검증 오류 | `department`, `page` (선택) | `NoticeListResponse` |
 
 `category` 허용 값: `학사`, `장학`, `국제교류`, `외국인유학생`, `채용`, `비교과·행사`, `교원채용`, `교직`, `봉사`, `기타`
 
