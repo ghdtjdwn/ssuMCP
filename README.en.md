@@ -55,9 +55,14 @@ show at once that the server is up:
 | Auth management | Per-provider login URL, session status, logout | `start_auth`, `get_auth_status`, `logout_all` |
 | Private (u-SAINT · LMS · library login) | Timetable, grades, GPA simulation, graduation requirements, scholarships; LMS assignments, dashboard, material export; live seat lookup, recommendation, reservation, waiting, release | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
 
-Private tools return `AUTH_REQUIRED` with a login URL until the user signs in, and seat
-reservation/release/swap and LMS export only run through the two-step `prepare_* → confirm_action`
-flow. Per-tool arguments, Claude Desktop and Cursor setup, and the ChatGPT OAuth flow are in the
+Private tools return `AUTH_REQUIRED` with a login URL when a session exists but the provider is not
+signed in, and `NO_SESSION` when there is no session. Live seat lookup and recommendation
+(`recommend_library_seats` and similar) also require a library login. Log in through the URL that
+`start_auth` issues, and finish SAINT and LMS logins one at a time because the school SSO keeps one
+return URL per browser session. Seat reservation/release/swap only run through the two-step
+`prepare_* → confirm_action` flow, and LMS export through `prepare_lms_material_export` (or
+`export_all_lms_materials`) → `confirm_lms_material_export`. Per-tool arguments, Claude Desktop and
+Cursor setup, and the ChatGPT OAuth flow are in the
 [MCP tools and authentication guide](docs/mcp-tools.md) (Korean).
 
 | Authenticated graduation check | Library reservation after approval |
@@ -119,8 +124,9 @@ ssuAI REST/BFF or MCP client
 ```
 
 - Public reads are anonymous; private reads require an OAuth subject or an owned MCP session.
-- Seat reservations, swaps, returns, and LMS exports use `prepare_* → confirm_action`, so they do
-  not execute before explicit approval. `wait_for_library_seat` treats registration itself as consent
+- Seat reservations, swaps, and returns use `prepare_* → confirm_action`, and LMS exports use
+  `prepare_*`/`export_all_lms_materials` → `confirm_lms_material_export`, so they do not execute
+  before explicit approval. `wait_for_library_seat` treats registration itself as consent
   to an automatic reservation; `cancel_library_wait` immediately performs the explicitly requested
   wait cancellation.
 - Reservation intents use PostgreSQL row locks and claim leases as the consistency boundary;
@@ -143,7 +149,7 @@ ssuAI REST/BFF or MCP client
 | Deployment of an unverified image | Multi-arch image publication runs after the test/JaCoCo gate, and the server-side timer swaps the image only after a public URL check, rolling back on failure — [CI workflow](.github/workflows/ci.yml) · [deployment runbook](deploy/README.md) |
 | Reproducing and preventing operational failures | [Troubleshooting highlights](docs/troubleshooting-highlights.md) · [load experiment](docs/performance/library-agent-load-test.md) |
 
-The main stack is Java 21, Spring Boot 4.1, Spring AI, PostgreSQL, Redis/Redisson, Kafka,
+The main stack is Java 21, Spring Boot 4.2, Spring AI, PostgreSQL, Redis/Redisson, Kafka,
 Resilience4j, Testcontainers, Docker Compose, GitHub Actions, and GHCR. The u-SAINT connector calls
 the Rust library rusaint through a uniffi-generated Kotlin binding. Since 2026-10-15 production runs
 on Docker Compose and Caddy on a single VM ([ADR 0101](docs/adr/0101-single-vm-docker-compose-timer-pull.md));
@@ -172,7 +178,7 @@ SSUAI_LIBRARY_REDIS_ENABLED=false ./gradlew bootRun
 After startup:
 
 ```text
-http://localhost:8080/actuator/health      {"status":"UP"}
+http://localhost:8080/actuator/health      "status":"UP"
 http://localhost:8080/swagger-ui/index.html REST documentation
 http://localhost:8080/mcp                   MCP Streamable HTTP (POST only)
 ```
@@ -204,6 +210,10 @@ and operations. Production Actuator endpoints exist only on the container-intern
 
 - This is an unofficial project. Changes to university pages or private APIs may temporarily break
   a connector.
+- Dormitory menus (`get_dorm_weekly_meal`, `GET /api/dorm/meals/this-week`) do not work in production
+  right now. The dormitory site answers requests from cloud-provider networks with a placeholder page
+  instead of the menu, so the server reports `CONNECTOR_UNAVAILABLE` (HTTP 503). The connector and
+  parser work from other networks, including local runs.
 - Private tools require a valid university account and authentication for the relevant provider.
   Provider session tokens are stored AES-GCM encrypted and never surface in tool responses or logs.
 - The public endpoint is project infrastructure on a single VM (Docker Compose, one instance) and
