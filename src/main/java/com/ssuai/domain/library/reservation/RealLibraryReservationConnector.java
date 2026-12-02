@@ -37,6 +37,7 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
     private static final String CURRENT_CHARGE_PATH = "/pyxis-api/1/api/seat-charges";
     private static final String RESERVE_PATH = "/pyxis-api/1/api/seat-charges";
     private static final String DISCHARGE_PATH = "/pyxis-api/1/api/seat-discharges";
+    private static final String CANCEL_RESERVATION_PATH_PREFIX = "/pyxis-api/1/api/seat-charges/";
     private static final String NO_RECORD_CODE = "success.noRecord";
     private static final String NEED_LOGIN_CODE = "error.authentication.needLogin";
     private static final String NOT_AVAILABLE_STATE_CODE = "warning.smuf.notAvailableState";
@@ -81,7 +82,53 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
                 "smufMethodCode", "PC"
         );
         String response = post(pyxisAuthToken, DISCHARGE_PATH, properties.getDischargeReferer(), body);
-        parseDischargeResponse(response);
+        try {
+            parseDischargeResponse(response);
+        } catch (LibrarySeatNotAvailableException notCheckedIn) {
+            // A charge the user has not checked in to cannot be "returned"; the library web app releases
+            // it with a separate reservation-cancel call (verified in its client code, 2026-12-02).
+            cancelReservation(pyxisAuthToken, chargeId);
+        }
+    }
+
+    private void cancelReservation(String pyxisAuthToken, long chargeId) {
+        String path = CANCEL_RESERVATION_PATH_PREFIX + chargeId + "?smufMethodCode=PC";
+        String response = pyxisResilience.write(PyxisResilience.principalOf(pyxisAuthToken), () -> {
+            try {
+                return restClient.delete()
+                        .uri(path)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .header("Pyxis-Auth-Token", pyxisAuthToken != null ? pyxisAuthToken : "")
+                        .header("Referer", properties.getDischargeReferer())
+                        .header("Accept-Language", "ko")
+                        .retrieve()
+                        .body(String.class);
+            } catch (ResourceAccessException exception) {
+                log.warn("library reservation connector timeout/io: path={}", CANCEL_RESERVATION_PATH_PREFIX);
+                throw new ConnectorTimeoutException(exception);
+            } catch (RestClientResponseException exception) {
+                HttpStatusCode status = exception.getStatusCode();
+                log.warn("library reservation connector http error: path={} status={}",
+                        CANCEL_RESERVATION_PATH_PREFIX, status.value());
+                if (status.is5xxServerError()) {
+                    throw new ConnectorUnavailableException(exception);
+                }
+                if (status.value() == 429) {
+                    Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
+                            ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
+                    throw new ConnectorRateLimitedException(retryAfter, exception);
+                }
+                throw new ConnectorParseException(exception);
+            }
+        });
+        JsonNode root = parseJson(response);
+        if (!root.path("success").asBoolean(false)) {
+            checkNeedLogin(root);
+            String code = root.path("code").asText("");
+            log.warn("library reservation cancel upstream returned success=false: code={}", code);
+            // Keep the caller's existing "cannot release in this state" handling.
+            throw new LibrarySeatNotAvailableException(code.isBlank() ? NOT_AVAILABLE_STATE_CODE : code);
+        }
     }
 
     // Reads are idempotent → circuit breaker + retry.

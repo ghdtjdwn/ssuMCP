@@ -152,8 +152,31 @@ class RealLibraryReservationConnectorTests {
     }
 
     @Test
-    void dischargeThrowsSeatNotAvailableOnNotAvailableState() {
+    void dischargeCancelsTheReservationWhenTheSeatWasNeverCheckedIn() {
         server.expect(requestTo(DISCHARGE_URL))
+                .andRespond(withSuccess("""
+                        {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC"))
+                .andExpect(method(HttpMethod.DELETE))
+                .andExpect(header("Pyxis-Auth-Token", TOKEN))
+                .andRespond(withSuccess("""
+                        {"success": true, "code": "success.cancel", "message": "취소되었습니다."}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatNoException()
+                .isThrownBy(() -> connector.discharge(TOKEN, 1966693L));
+        server.verify();
+    }
+
+    @Test
+    void dischargeThrowsSeatNotAvailableWhenTheReservationCannotBeCancelledEither() {
+        server.expect(requestTo(DISCHARGE_URL))
+                .andRespond(withSuccess("""
+                        {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(BASE_URL + "/pyxis-api/1/api/seat-charges/1966693?smufMethodCode=PC"))
+                .andExpect(method(HttpMethod.DELETE))
                 .andRespond(withSuccess("""
                         {"success":false,"code":"warning.smuf.notAvailableState","message":"현재 상태에서는 처리할 수 없습니다.","data":null}
                         """, MediaType.APPLICATION_JSON));
