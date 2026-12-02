@@ -15,7 +15,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.global.exception.LmsAuthFailedException;
+import com.ssuai.global.observability.AuthMetrics;
 
 /**
  * LMS SSO entry + callback. Same redirect-callback pattern as
@@ -37,11 +39,13 @@ public class LmsSsoCallbackController {
 
     private final LmsSsoService lmsSsoService;
     private final AuthProperties authProperties;
+    private final AuthMetrics authMetrics;
     private final String frontendOrigin;
 
     public LmsSsoCallbackController(
             LmsSsoService lmsSsoService,
             AuthProperties authProperties,
+            AuthMetrics authMetrics,
             @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
@@ -49,11 +53,13 @@ public class LmsSsoCallbackController {
         }
         this.lmsSsoService = lmsSsoService;
         this.authProperties = authProperties;
+        this.authMetrics = authMetrics;
         this.frontendOrigin = frontendOrigin;
     }
 
     @GetMapping("/sso-init")
     public ResponseEntity<Void> ssoInit() {
+        authMetrics.start(McpProviderType.LMS, AuthMetrics.Channel.WEB);
         String callback = authProperties.getApiBaseUrl() + "/api/auth/lms/sso-callback";
         String encoded = URLEncoder.encode(callback, StandardCharsets.UTF_8);
         URI redirect = URI.create(authProperties.getSmartidSsoUrl() + "?apiReturnUrl=" + encoded);
@@ -66,12 +72,15 @@ public class LmsSsoCallbackController {
             @RequestParam(required = false) String sIdno) {
         try {
             lmsSsoService.authenticate(sToken, sIdno);
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, true);
             return redirect(frontendReturn("lms_ok", "1"));
         } catch (LmsAuthFailedException exception) {
             log.info("lms sso-callback auth failed: {}", exception.getMessage());
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, false);
             return redirect(frontendReturn("error", "lms_auth_failed"));
         } catch (Exception exception) {
             log.warn("lms sso-callback unknown failure", exception);
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, false);
             return redirect(frontendReturn("error", "lms_unknown"));
         }
     }

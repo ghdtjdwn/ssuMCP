@@ -51,7 +51,7 @@ Non-blocking design:
 
 Fail-open behavior:
 
-- Kafka disabled: the seam passes `original.callHandler()` unchanged.
+- Kafka disabled: since ADR 0104 the seam writes the same `mcp.toolcall.audit` line directly, once per call, with the same fields; the audit trail does not require Kafka. (Before ADR 0104 the seam passed `original.callHandler()` unchanged and no audit line was written.)
 - Kafka enabled but broker down: the app starts because `KafkaAdmin` is non-fatal, tool calls still return exactly as before, and events are dropped/counted.
 - Consumer poison message: parse warning, no raw payload log, continue.
 

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ssuai.domain.auth.AuthProperties;
 import com.ssuai.domain.auth.lms.LmsSsoService;
 import com.ssuai.global.exception.LmsAuthFailedException;
+import com.ssuai.global.observability.AuthMetrics;
 
 /**
  * MCP auth flow for LMS (Task 18 Slice B). Same shape as {@link McpSaintAuthController}.
@@ -38,22 +39,26 @@ public class McpLmsAuthController {
     private final McpAuthUrlFactory urlFactory;
     private final AuthProperties authProperties;
     private final McpProviderCredentialService credentialService;
+    private final AuthMetrics authMetrics;
 
     public McpLmsAuthController(
             LmsSsoService lmsSsoService,
             McpAuthService mcpAuthService,
             McpAuthUrlFactory urlFactory,
             AuthProperties authProperties,
-            McpProviderCredentialService credentialService) {
+            McpProviderCredentialService credentialService,
+            AuthMetrics authMetrics) {
         this.lmsSsoService = lmsSsoService;
         this.mcpAuthService = mcpAuthService;
         this.urlFactory = urlFactory;
         this.authProperties = authProperties;
         this.credentialService = credentialService;
+        this.authMetrics = authMetrics;
     }
 
     @GetMapping("/start")
     public ResponseEntity<Void> start(@RequestParam String state) {
+        authMetrics.start(McpProviderType.LMS, AuthMetrics.Channel.MCP);
         String callbackUrl = urlFactory.buildCallbackUrl(McpProviderType.LMS, state);
         String encoded = URLEncoder.encode(callbackUrl, StandardCharsets.UTF_8);
         URI smartIdUrl = URI.create(
@@ -66,6 +71,16 @@ public class McpLmsAuthController {
             @RequestParam(required = false) String sToken,
             @RequestParam(required = false) String sIdno,
             @RequestParam(required = false) String state) {
+        try {
+            return complete(sToken, sIdno, state);
+        } catch (RuntimeException exception) {
+            // Every normal exit is counted in completionPage; an exception is still a failed login.
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, false);
+            throw exception;
+        }
+    }
+
+    private ResponseEntity<String> complete(String sToken, String sIdno, String state) {
 
         // Same SmartID double-? quirk as McpSaintAuthController.
         if (state != null && state.contains("?")) {
@@ -132,7 +147,9 @@ public class McpLmsAuthController {
         return completionPage(true, "LMS 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.");
     }
 
-    private static ResponseEntity<String> completionPage(boolean success, String message) {
+    // Every callback exit goes through here, so it is the one place to count the result.
+    private ResponseEntity<String> completionPage(boolean success, String message) {
+        authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, success);
         String title = success ? "로그인 완료" : "로그인 실패";
         String html = "<!DOCTYPE html><html lang=\"ko\"><head>"
                 + "<meta charset=\"UTF-8\">"

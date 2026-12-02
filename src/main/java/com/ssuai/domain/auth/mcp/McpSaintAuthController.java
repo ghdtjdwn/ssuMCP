@@ -20,6 +20,7 @@ import com.ssuai.domain.auth.saint.SaintSsoService;
 import com.ssuai.domain.auth.saint.UsaintAuthResult;
 import com.ssuai.global.exception.SaintAuthFailedException;
 import com.ssuai.global.exception.SaintPortalUnavailableException;
+import com.ssuai.global.observability.AuthMetrics;
 
 /**
  * MCP auth flow for u-SAINT (Task 18 Slice B).
@@ -52,22 +53,26 @@ public class McpSaintAuthController {
     private final McpAuthUrlFactory urlFactory;
     private final AuthProperties authProperties;
     private final McpProviderCredentialService credentialService;
+    private final AuthMetrics authMetrics;
 
     public McpSaintAuthController(
             SaintSsoService saintSsoService,
             McpAuthService mcpAuthService,
             McpAuthUrlFactory urlFactory,
             AuthProperties authProperties,
-            McpProviderCredentialService credentialService) {
+            McpProviderCredentialService credentialService,
+            AuthMetrics authMetrics) {
         this.saintSsoService = saintSsoService;
         this.mcpAuthService = mcpAuthService;
         this.urlFactory = urlFactory;
         this.authProperties = authProperties;
         this.credentialService = credentialService;
+        this.authMetrics = authMetrics;
     }
 
     @GetMapping("/start")
     public ResponseEntity<Void> start(@RequestParam String state) {
+        authMetrics.start(McpProviderType.SAINT, AuthMetrics.Channel.MCP);
         String callbackUrl = urlFactory.buildCallbackUrl(McpProviderType.SAINT, state);
         String encoded = URLEncoder.encode(callbackUrl, StandardCharsets.UTF_8);
         URI smartIdUrl = URI.create(
@@ -80,6 +85,16 @@ public class McpSaintAuthController {
             @RequestParam(required = false) String sToken,
             @RequestParam(required = false) String sIdno,
             @RequestParam(required = false) String state) {
+        try {
+            return complete(sToken, sIdno, state);
+        } catch (RuntimeException exception) {
+            // Every normal exit is counted in completionPage; an exception is still a failed login.
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, false);
+            throw exception;
+        }
+    }
+
+    private ResponseEntity<String> complete(String sToken, String sIdno, String state) {
 
         // SmartID appends ?sToken=...&sIdno=... with ? instead of & when our URL already
         // contains ?state=..., so state param becomes "<uuid>?sToken=<token>" and sToken is null.
@@ -146,7 +161,9 @@ public class McpSaintAuthController {
         return completionPage(true, "u-SAINT 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.");
     }
 
-    private static ResponseEntity<String> completionPage(boolean success, String message) {
+    // Every callback exit goes through here, so it is the one place to count the result.
+    private ResponseEntity<String> completionPage(boolean success, String message) {
+        authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, success);
         String title = success ? "로그인 완료" : "로그인 실패";
         String html = "<!DOCTYPE html><html lang=\"ko\"><head>"
                 + "<meta charset=\"UTF-8\">"
