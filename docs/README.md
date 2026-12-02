@@ -23,6 +23,7 @@
 | [adr/0102-spring-ai-2-mcp-sdk-2-migration.md](adr/0102-spring-ai-2-mcp-sdk-2-migration.md) | Spring AI 2.1 / MCP SDK 2.2 migration: public-API tool registration, SDK input validation off, unchanged tool contract |
 | [adr/0103-lms-material-text-read.md](adr/0103-lms-material-text-read.md) | `read_lms_material`: owner-checked LMS material text with paging, bounded extraction (size, pages, chars, time, 2 slots), per-owner disk cache, no video/audio; M3 measurements |
 | [adr/0104-usage-metrics-without-kafka.md](adr/0104-usage-metrics-without-kafka.md) | Usage metrics independent of Kafka: low-label latency timers plus detailed counters for MCP tools and school connectors, login funnel, user gauges, closed label sets, series budget; per-call audit log without Kafka |
+| [adr/0105-lms-coursework-read-and-listing-cache.md](adr/0105-lms-coursework-read-and-listing-cache.md) | LMS assignments/announcements/syllabus as text (Canvas REST, owner-checked, attachments listed only), per-user listing cache with login-generation keys, per-user/global upstream limiter; M1 production check |
 | [security-consistency.md](security-consistency.md) | Session ownership, `prepare_* → confirm_action` write contract, and consistency boundaries |
 | [security-followups.md](security-followups.md) | Decision log for post-audit security follow-ups (adopted, rejected, superseded) |
 | [failure-scenarios.md](failure-scenarios.md) | Upstream latency, 429, and concurrent-reservation failure modes with the mitigations in place |
@@ -61,7 +62,7 @@ the separate [ssuAI documentation](https://github.com/ghdtjdwn/ssuAI/tree/main/d
 
 ## Verification ownership
 
-The executable inventory is `McpToolContractInventoryTests`: it requires all 53 registered
+The executable inventory is `McpToolContractInventoryTests`: it requires all 58 registered
 tools to declare authentication, inputs, empty/error behavior, owner scope, side effects,
 idempotency, and response-size behavior. `McpSelfDogfoodTests` exercises the private-tool
 surface through MCP HTTP, including explicit-session isolation. Documentation describes the

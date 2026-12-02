@@ -7,7 +7,7 @@
 [한국어](README.md) · **English**
 
 A Spring Boot backend that exposes public and authenticated Soongsil University data through
-53 MCP tools and REST APIs. It owns the boundaries around university-system integrations,
+58 MCP tools and REST APIs. It owns the boundaries around university-system integrations,
 per-user authentication state, action-specific consent, failure isolation, and production telemetry.
 It is an unofficial project, not a university service.
 
@@ -44,16 +44,16 @@ Register the endpoint in any client that supports remote MCP over Streamable HTT
 `/mcp` is POST-only, so opening it in a browser returns 400 or 404 by design. Two public endpoints
 show at once that the server is up:
 
-- [`/.well-known/mcp/server-card.json`](https://ssumcp.duckdns.org/.well-known/mcp/server-card.json) — names, input schemas, and auth notes for all 53 tools
+- [`/.well-known/mcp/server-card.json`](https://ssumcp.duckdns.org/.well-known/mcp/server-card.json) — names, input schemas, and auth notes for all 58 tools
 - [`/api/meals/today`](https://ssumcp.duckdns.org/api/meals/today) — a REST read that goes through the same service layer
 
-### Tool inventory — 21 public · 4 auth management · 28 private = 53
+### Tool inventory — 21 public · 4 auth management · 33 private = 58
 
 | Group | Tools | Examples |
 | --- | --- | --- |
 | Public (no login) | Cafeteria and dormitory menus, campus facilities, book search, seat catalog and per-floor seat counts, academic calendar, policy/graduation/scholarship source search, six notice tools | `get_today_meal`, `search_academic_policy_sources`, `get_library_seat_status` |
 | Auth management | Per-provider login URL, session status, logout | `start_auth`, `get_auth_status`, `logout_all` |
-| Private (u-SAINT · LMS · library login) | Timetable, grades, GPA simulation, graduation requirements, scholarships; LMS assignments, dashboard, course-material text reading, material export; live seat lookup, recommendation, reservation, waiting, release | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
+| Private (u-SAINT · LMS · library login) | Timetable, grades, GPA simulation, graduation requirements, scholarships; LMS assignments, announcements, syllabus, dashboard, course-material text reading, material export; live seat lookup, recommendation, reservation, waiting, release | `get_my_grades`, `prepare_reserve_library_seat`, `confirm_action` |
 
 Private tools return `AUTH_REQUIRED` with a login URL when a session exists but the provider is not
 signed in, and `NO_SESSION` when there is no session. Live seat lookup and recommendation
@@ -141,7 +141,7 @@ ssuAI REST/BFF or MCP client
 
 | Problem | Implementation and verification |
 | --- | --- |
-| Drift between runtime tools and the static server card | [53-tool inventory/schema parity test](src/test/java/com/ssuai/domain/mcp/config/McpToolContractInventoryTests.java) · [live tool audit](docs/audits/2026-07-14-live-tool-hardening.md) |
+| Drift between runtime tools and the static server card | [58-tool inventory/schema parity test](src/test/java/com/ssuai/domain/mcp/config/McpToolContractInventoryTests.java) · [live tool audit](docs/audits/2026-07-14-live-tool-hardening.md) |
 | Cross-user session confusion or unapproved writes | [authoritative session resolution](docs/adr/0098-authoritative-mcp-session-resolution.md) · [scoped confirm contract](docs/adr/0086-confirm-action-async-and-scoped-supersede.md) |
 | External API latency, 429s, and concurrent reservations | [failure scenarios](docs/failure-scenarios.md) · [reservation concurrency integration test](src/test/java/com/ssuai/domain/library/reservation/intent/LibraryReservationIntentConcurrencyIT.java) |
 | Process loss after an upstream write | Durable action phases and current-charge reconciliation — [ADR 0099](docs/adr/0099-crash-reconciled-library-actions.md) |

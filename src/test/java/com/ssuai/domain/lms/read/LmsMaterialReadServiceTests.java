@@ -108,7 +108,8 @@ class LmsMaterialReadServiceTests {
     }
 
     private LmsMaterialReadService service() {
-        service = new LmsMaterialReadService(connector, sessionStore, assignmentsService, properties,
+        service = new LmsMaterialReadService(connector, sessionStore, assignmentsService,
+                com.ssuai.domain.lms.LmsTestListings.uncached(connector), properties,
                 new LmsTextDiskCache(properties, new ObjectMapper()), new ObjectMapper(), meters);
         return service;
     }

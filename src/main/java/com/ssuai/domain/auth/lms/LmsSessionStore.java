@@ -610,7 +610,8 @@ public class LmsSessionStore {
         return new LmsProviderSession(
                 entry.studentId(),
                 cookiesFor(jar, sessionKey, entry.credentialVersion()),
-                entry.credentialVersion());
+                entry.credentialVersion(),
+                entry.capturedAt());
     }
 
     private LmsSessionEntry toEntry(LmsSessionEntity entity) {
@@ -753,7 +754,15 @@ public class LmsSessionStore {
         return Base64.getDecoder().decode(value);
     }
 
-    public record LmsProviderSession(String studentId, LmsCookies cookies, long credentialVersion) {
+    /**
+     * {@code loginAt} identifies one login: it changes only when the user signs in again (cookie
+     * refreshes keep it), so caches keyed by it can never answer for another login.
+     */
+    public record LmsProviderSession(String studentId, LmsCookies cookies, long credentialVersion, Instant loginAt) {
+
+        public LmsProviderSession(String studentId, LmsCookies cookies, long credentialVersion) {
+            this(studentId, cookies, credentialVersion, Instant.EPOCH);
+        }
     }
 
     private record EncryptedValue(byte[] iv, byte[] ciphertext) {

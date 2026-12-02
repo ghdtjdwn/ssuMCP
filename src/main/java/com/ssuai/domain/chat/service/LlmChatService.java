@@ -85,7 +85,13 @@ public class LlmChatService implements ChatService {
             "export_all_lms_materials",
             // course material text is for the user's own MCP client (ADR 0103); never feed it
             // to this endpoint's server-side, possibly third-party LLM providers
-            "read_lms_material");
+            "read_lms_material",
+            // the same for assignment, announcement and syllabus text (ADR 0105)
+            "get_lms_course_assignments",
+            "read_lms_assignment",
+            "get_lms_announcements",
+            "read_lms_announcement",
+            "read_lms_syllabus");
     private static final Set<String> PRIVATE_RESULT_TOOLS = Set.of(
             "get_my_schedule",
             "get_my_grades",

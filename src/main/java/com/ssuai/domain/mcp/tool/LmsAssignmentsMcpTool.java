@@ -16,6 +16,7 @@ import com.ssuai.domain.lms.dto.LmsTermSelection;
 import com.ssuai.domain.lms.dto.LmsTermsResponse;
 import com.ssuai.domain.lms.service.LmsAssignmentsService;
 import com.ssuai.domain.lms.service.LmsTermResolver;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 
 /**
  * MCP tool for the authenticated student's pending LMS assignments (Task 18 Slice C).
@@ -62,7 +63,12 @@ public class LmsAssignmentsMcpTool {
         return authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LMS)
                 .map(principal -> {
                     log.debug("get_my_assignments: termId={}", term_id);
-                    AssignmentsResponse data = assignmentsService.fetchAssignments(principal.providerSessionKey(), term_id);
+                    AssignmentsResponse data;
+                    try {
+                        data = assignmentsService.fetchAssignments(principal.providerSessionKey(), term_id);
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
+                    }
                     Object payload = isCompact
                             ? AssignmentsCompactResponse.from(data)
                             : data;
@@ -88,8 +94,12 @@ public class LmsAssignmentsMcpTool {
             String mcp_session_id) {
         return authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LMS)
                 .map(principal -> {
-                    List<LmsTermItem> rawTerms = assignmentsService.fetchTerms(
-                            principal.providerSessionKey());
+                    List<LmsTermItem> rawTerms;
+                    try {
+                        rawTerms = assignmentsService.fetchTerms(principal.providerSessionKey());
+                    } catch (ConnectorRateLimitedException e) {
+                        return LmsMcpToolResponse.<Object>rateLimited(principal.sessionId(), e);
+                    }
                     LmsTermSelection selection = LmsTermResolver.select(rawTerms, null);
                     List<LmsTermItem> terms = LmsTermResolver.withResolvedDefault(rawTerms);
                     return McpPrivateToolResponse.ok(

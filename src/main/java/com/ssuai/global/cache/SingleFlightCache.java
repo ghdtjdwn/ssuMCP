@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 /**
  * Short-TTL in-memory cache with single-flight (request-coalescing) semantics.
@@ -61,6 +62,7 @@ public final class SingleFlightCache<K, V> {
     private final Clock clock;
     private final Map<K, Entry<V>> entries;
     private final ConcurrentHashMap<K, CompletableFuture<Entry<V>>> inflight = new ConcurrentHashMap<>();
+    private WeightedLru<K, V> weighted;
 
     private SingleFlightCache(String label, Duration ttl, Clock clock, Map<K, Entry<V>> entries) {
         this.label = label;
@@ -92,6 +94,86 @@ public final class SingleFlightCache<K, V> {
             }
         });
         return new SingleFlightCache<>(label, ttl, clock, lru);
+    }
+
+    /**
+     * Like {@link #lruBounded} but also bounded by the summed {@code weigher} estimate of its
+     * values (bytes), and every write first drops expired entries, so a cache whose keys keep
+     * changing never holds more than its live entries. A value heavier than {@code maxWeight}
+     * is returned to its caller but not kept.
+     */
+    public static <K, V> SingleFlightCache<K, V> weightBounded(
+            String label, Duration ttl, Clock clock, int capacity, long maxWeight, ToLongFunction<V> weigher) {
+        WeightedLru<K, V> lru = new WeightedLru<>(clock, capacity, maxWeight, weigher);
+        SingleFlightCache<K, V> cache = new SingleFlightCache<>(label, ttl, clock, Collections.synchronizedMap(lru));
+        cache.weighted = lru;
+        return cache;
+    }
+
+    /** Access-ordered map that sweeps expired entries and evicts least-recent ones past its limits. */
+    private static final class WeightedLru<K, V> extends LinkedHashMap<K, Entry<V>> {
+        private final Clock clock;
+        private final int capacity;
+        private final long maxWeight;
+        private final ToLongFunction<V> weigher;
+        private final Map<K, Long> weights = new java.util.HashMap<>();
+        private long weight;
+
+        WeightedLru(Clock clock, int capacity, long maxWeight, ToLongFunction<V> weigher) {
+            super(16, 0.75f, true);
+            this.clock = clock;
+            this.capacity = capacity;
+            this.maxWeight = maxWeight;
+            this.weigher = weigher;
+        }
+
+        @Override
+        public Entry<V> put(K key, Entry<V> value) {
+            Entry<V> previous = remove(key);
+            Instant now = clock.instant();
+            java.util.List<K> expired = new java.util.ArrayList<>();
+            for (Map.Entry<K, Entry<V>> entry : entrySet()) {
+                if (!entry.getValue().expiresAt().isAfter(now)) {
+                    expired.add(entry.getKey());
+                }
+            }
+            expired.forEach(this::remove);
+            long valueWeight = Math.max(0, weigher.applyAsLong(value.value()));
+            if (valueWeight > maxWeight || !value.expiresAt().isAfter(now)) {
+                return previous;
+            }
+            super.put(key, value);
+            weights.put(key, valueWeight);
+            weight += valueWeight;
+            var eldest = entrySet().iterator();
+            while ((size() > capacity || weight > maxWeight) && eldest.hasNext()) {
+                K evicted = eldest.next().getKey();
+                eldest.remove();
+                weight -= weights.remove(evicted);
+            }
+            return previous;
+        }
+
+        @Override
+        public Entry<V> remove(Object key) {
+            Entry<V> removed = super.remove(key);
+            Long removedWeight = weights.remove(key);
+            if (removedWeight != null) {
+                weight -= removedWeight;
+            }
+            return removed;
+        }
+
+        @Override
+        public void clear() {
+            super.clear();
+            weights.clear();
+            weight = 0;
+        }
+
+        long weight() {
+            return weight;
+        }
     }
 
     /**
@@ -155,6 +237,12 @@ public final class SingleFlightCache<K, V> {
         }
     }
 
+    /** The fresh cached value for {@code key}, without loading. */
+    public java.util.Optional<V> peek(K key) {
+        Entry<V> cached = entries.get(key);
+        return isFresh(cached) ? java.util.Optional.of(cached.value()) : java.util.Optional.empty();
+    }
+
     /** Build an entry for {@code value} expiring one default TTL from now. */
     public Entry<V> newEntry(V value) {
         return new Entry<>(value, clock.instant().plus(ttl));
@@ -173,6 +261,13 @@ public final class SingleFlightCache<K, V> {
     /** Drop all cached entries (in-flight loads are unaffected). */
     public void invalidate() {
         entries.clear();
+    }
+
+    /** Summed weight of the cached values of a {@link #weightBounded} cache, else 0. */
+    public long weight() {
+        synchronized (entries) {
+            return weighted == null ? 0 : weighted.weight();
+        }
     }
 
     /** Number of cached entries — package-visible for cache tests. */

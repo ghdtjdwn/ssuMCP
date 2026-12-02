@@ -59,7 +59,7 @@ class McpToolContractInventoryTests {
 
     @Test
     void inventoryContainsEveryRegisteredToolExactlyOnce() {
-        assertThat(CONTRACTS).hasSize(53);
+        assertThat(CONTRACTS).hasSize(58);
         assertThat(CONTRACTS).extracting(ToolContract::name).doesNotHaveDuplicates();
         assertThat(CONTRACTS).extracting(ToolContract::name).containsExactlyInAnyOrderElementsOf(callbacks.keySet());
     }
@@ -537,6 +537,39 @@ class McpToolContractInventoryTests {
                             + "MATERIAL_NOT_AVAILABLE",
                     "text slice capped by max_chars and 22,000 serialized chars; nextCursor pages the rest",
                     "com.ssuai.domain.mcp.tool.LmsMaterialReadMcpToolTests"),
+            privateOwnedRead(
+                    "get_lms_course_assignments", Provider.LMS, inputs(),
+                    inputs("course_id", "term_id", "scope", "cursor"), "AssignmentsResponse",
+                    "unknown scope or malformed cursor -> VALIDATION_ERROR; course outside the owner's list -> NOT_FOUND",
+                    "OK with assignments=[]", "30 assignments per page; nextCursor pages the rest",
+                    "com.ssuai.domain.mcp.tool.LmsCourseworkMcpToolsTests"),
+            privateOwnedRead(
+                    "read_lms_assignment", Provider.LMS, inputs("course_id", "assignment_id"),
+                    inputs("term_id", "cursor", "max_chars"), "CourseTextResponse",
+                    "missing ids, max_chars outside 1000-20000 or a malformed cursor -> VALIDATION_ERROR",
+                    "OK with textAvailable=false for an assignment without a description",
+                    "text slice capped by max_chars and 22,000 serialized chars; nextCursor pages the rest",
+                    "com.ssuai.domain.mcp.tool.LmsCourseworkMcpToolsTests"),
+            privateOwnedRead(
+                    "get_lms_announcements", Provider.LMS, inputs(),
+                    inputs("course_ids", "term_id", "since_days", "limit"), "AnnouncementsResponse",
+                    "since_days outside 1-120, limit outside 1-20 or more than 20 course ids -> VALIDATION_ERROR",
+                    "OK with announcements=[]", "at most 20 announcements with 300-char previews",
+                    "com.ssuai.domain.mcp.tool.LmsCourseworkMcpToolsTests"),
+            privateOwnedRead(
+                    "read_lms_announcement", Provider.LMS, inputs("course_id", "announcement_id"),
+                    inputs("term_id", "cursor", "max_chars"), "CourseTextResponse",
+                    "missing ids, max_chars outside 1000-20000 or a malformed cursor -> VALIDATION_ERROR",
+                    "OK with textAvailable=false for an empty announcement",
+                    "text slice capped by max_chars and 22,000 serialized chars; nextCursor pages the rest",
+                    "com.ssuai.domain.mcp.tool.LmsCourseworkMcpToolsTests"),
+            privateOwnedRead(
+                    "read_lms_syllabus", Provider.LMS, inputs("course_id"),
+                    inputs("term_id", "cursor", "max_chars"), "CourseTextResponse",
+                    "missing course_id, max_chars outside 1000-20000 or a malformed cursor -> VALIDATION_ERROR",
+                    "OK with textAvailable=false for an empty syllabus",
+                    "text slice capped by max_chars and 22,000 serialized chars; nextCursor pages the rest",
+                    "com.ssuai.domain.mcp.tool.LmsCourseworkMcpToolsTests"),
             privateWrite(
                     "prepare_lms_material_export", Provider.LMS, Operation.PREPARE, inputs("content_ids"),
                     inputs("term_id"), "LmsExportPrepareResponse", "empty/invalid content ids -> VALIDATION_ERROR",

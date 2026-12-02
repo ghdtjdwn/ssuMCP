@@ -7,14 +7,12 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -25,10 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssuai.domain.action.ActionAudit;
 import com.ssuai.domain.action.ActionService;
-import com.ssuai.domain.auth.lms.LmsCookies;
 import com.ssuai.domain.auth.lms.LmsSessionStore;
+import com.ssuai.domain.auth.lms.LmsSessionStore.LmsProviderSession;
 import com.ssuai.domain.lms.connector.LmsMaterialEnrichmentBudget;
-import com.ssuai.domain.lms.connector.LmsMaterialsConnector;
 import com.ssuai.domain.lms.dto.LmsCourse;
 import com.ssuai.domain.lms.dto.LmsCourseMaterials;
 import com.ssuai.domain.lms.dto.LmsExportConfirmResponse;
@@ -44,7 +41,6 @@ import com.ssuai.domain.lms.export.LmsExportJob;
 import com.ssuai.domain.lms.export.LmsExportJobRepository;
 import com.ssuai.domain.lms.export.LmsExportProperties;
 import com.ssuai.domain.lms.util.MaterialFileFilter;
-import com.ssuai.global.exception.LmsSessionExpiredException;
 import com.ssuai.global.exception.UnauthorizedException;
 
 @Service
@@ -52,7 +48,7 @@ public class LmsMaterialExportService {
 
     private static final Logger log = LoggerFactory.getLogger(LmsMaterialExportService.class);
 
-    private final LmsMaterialsConnector connector;
+    private final LmsListingService listing;
     private final LmsSessionStore sessionStore;
     private final LmsAssignmentsService assignmentsService;
     private final ActionService actionService;
@@ -61,11 +57,11 @@ public class LmsMaterialExportService {
     private final ObjectMapper objectMapper;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public LmsMaterialExportService(LmsMaterialsConnector connector, LmsSessionStore sessionStore,
+    public LmsMaterialExportService(LmsListingService listing, LmsSessionStore sessionStore,
                                     LmsAssignmentsService assignmentsService, ActionService actionService,
                                     LmsExportJobRepository jobRepository, LmsExportProperties properties,
                                     ObjectMapper objectMapper) {
-        this.connector = connector;
+        this.listing = listing;
         this.sessionStore = sessionStore;
         this.assignmentsService = assignmentsService;
         this.actionService = actionService;
@@ -90,8 +86,7 @@ public class LmsMaterialExportService {
         return sessionStore.withSession(credentialKey, providerSession -> prepareWithSession(
                 ownerMcpSessionId,
                 credentialKey,
-                providerSession.studentId(),
-                providerSession.cookies(),
+                providerSession,
                 termId,
                 contentIds));
     }
@@ -99,8 +94,7 @@ public class LmsMaterialExportService {
     private LmsExportPrepareResponse prepareWithSession(
             String ownerMcpSessionId,
             String credentialKey,
-            String upstreamStudentId,
-            LmsCookies cookies,
+            LmsProviderSession session,
             Long termId,
             List<String> contentIds) {
 
@@ -108,15 +102,15 @@ public class LmsMaterialExportService {
         LmsTermSelection selection = LmsTermResolver.select(terms, termId);
         long resolvedTermId = selection.selectedTermId();
 
-        List<LmsCourse> courses = connector.fetchCourses(upstreamStudentId, cookies, resolvedTermId);
+        List<LmsCourse> courses = listing.courses(credentialKey, session, resolvedTermId).value();
         Map<String, LmsMaterial> allMaterialsMap = new HashMap<>();
         Map<Long, LmsCourse> courseMap = new HashMap<>();
 
         LmsMaterialEnrichmentBudget enrichmentBudget = new LmsMaterialEnrichmentBudget();
         for (LmsCourse course : courses) {
             courseMap.put(course.id(), course);
-            List<LmsMaterial> materials = connector.fetchMaterials(
-                    upstreamStudentId, cookies, course, enrichmentBudget);
+            List<LmsMaterial> materials = listing.materials(
+                    credentialKey, session, course, enrichmentBudget).value().materials();
             for (LmsMaterial material : materials) {
                 if (material.contentId() != null) {
                     allMaterialsMap.put(material.contentId(), material);
@@ -158,16 +152,14 @@ public class LmsMaterialExportService {
         return sessionStore.withSession(credentialKey, providerSession -> exportAllWithSession(
                 ownerMcpSessionId,
                 credentialKey,
-                providerSession.studentId(),
-                providerSession.cookies(),
+                providerSession,
                 termId));
     }
 
     private LmsExportPrepareResponse exportAllWithSession(
             String ownerMcpSessionId,
             String credentialKey,
-            String upstreamStudentId,
-            LmsCookies cookies,
+            LmsProviderSession session,
             Long termId) {
 
         // Resolve term — fetch terms to get term name for the response message
@@ -177,15 +169,15 @@ public class LmsMaterialExportService {
         String termLabel = selection.selectedTermName();
 
         // Gather all courses and all eligible materials
-        List<LmsCourse> courses = connector.fetchCourses(upstreamStudentId, cookies, resolvedTermId);
+        List<LmsCourse> courses = listing.courses(credentialKey, session, resolvedTermId).value();
         Map<Long, LmsCourse> courseMap = new HashMap<>();
         List<LmsMaterial> whitelistedSelections = new ArrayList<>();
 
         LmsMaterialEnrichmentBudget enrichmentBudget = new LmsMaterialEnrichmentBudget();
         for (LmsCourse course : courses) {
             courseMap.put(course.id(), course);
-            List<LmsMaterial> materials = connector.fetchMaterials(
-                    upstreamStudentId, cookies, course, enrichmentBudget);
+            List<LmsMaterial> materials = listing.materials(
+                    credentialKey, session, course, enrichmentBudget).value().materials();
             for (LmsMaterial material : materials) {
                 if (material.contentId() != null && MaterialFileFilter.isIncluded(material)) {
                     whitelistedSelections.add(material);

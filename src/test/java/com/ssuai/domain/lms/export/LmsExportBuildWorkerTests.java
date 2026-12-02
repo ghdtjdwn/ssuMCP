@@ -147,6 +147,29 @@ class LmsExportBuildWorkerTests {
     }
 
     @Test
+    void exportRequestsRunAsPatientBackgroundTrafficOutsideTheUsersBudget() throws Exception {
+        // A limiter whose interactive budget is empty: only background traffic gets through.
+        com.ssuai.domain.lms.connector.LmsUpstreamLimiter limiter = new com.ssuai.domain.lms.connector.LmsUpstreamLimiter();
+        limiter.setPerUserBurst(0);
+        limiter.setMaxWait(java.time.Duration.ZERO);
+        SelectionPayload payload = new SelectionPayload(List.of(
+                new LmsExportSelectionItem("c1", 1L, "Math Course", "a.pdf")), 0L);
+        LmsExportJob job = LmsExportJob.createQueued(STUDENT_ID, "hash", objectMapper.writeValueAsString(payload),
+                Instant.now(), Instant.now().plusSeconds(600));
+        job.markBuilding();
+        when(claimer.claimNextJob()).thenReturn(Optional.of(job));
+        when(repository.findAllById(any())).thenReturn(List.of(job));
+        when(connector.resolveDownload(COOKIES, "c1")).thenAnswer(invocation -> {
+            limiter.acquire(STUDENT_ID);
+            return Optional.of(new ContentDownloadInfo("c1", "a", "https://url/1"));
+        });
+
+        worker.poll();
+
+        assertThat(job.getStatus()).isEqualTo(LmsExportStatus.READY);
+    }
+
+    @Test
     void revokedMcpOwnerIsRejectedBeforeCookieOrDownloadAccess() {
         McpAuthService authService = mock(McpAuthService.class);
         LmsExportBuildWorker securedWorker = new LmsExportBuildWorker(

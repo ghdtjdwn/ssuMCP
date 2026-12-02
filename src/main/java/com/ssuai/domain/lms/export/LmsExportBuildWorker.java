@@ -40,6 +40,7 @@ import com.ssuai.domain.auth.lms.LmsSessionStore;
 import com.ssuai.domain.auth.mcp.McpAuthService;
 import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.lms.connector.LmsMaterialsConnector;
+import com.ssuai.domain.lms.connector.LmsUpstreamLimiter;
 import com.ssuai.domain.lms.dto.ContentDownloadInfo;
 import com.ssuai.domain.lms.dto.LmsExportSelectionItem;
 import com.ssuai.domain.lms.dto.SelectionPayload;
@@ -130,7 +131,12 @@ public class LmsExportBuildWorker {
         }
         try {
             if (buildJobs) {
-                buildQueuedJobs();
+                // Exports wait for LMS request tokens instead of failing, and leave the interactive
+                // budget to the users' tool calls (ADR 0105).
+                LmsUpstreamLimiter.background(() -> {
+                    buildQueuedJobs();
+                    return null;
+                });
             }
             sweepExpiredJobs();
         } finally {

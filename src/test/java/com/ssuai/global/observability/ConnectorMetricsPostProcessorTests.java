@@ -90,6 +90,19 @@ class ConnectorMetricsPostProcessorTests {
     }
 
     @Test
+    void theLmsRequestLimiterIsALocalRejectionNotTheSchoolsRateLimit() {
+        com.ssuai.domain.lms.connector.LmsUpstreamLimiter limiter = new com.ssuai.domain.lms.connector.LmsUpstreamLimiter();
+        limiter.setPerUserBurst(1);
+        limiter.setPerUserPerSecond(0.01);
+        limiter.setMaxWait(java.time.Duration.ZERO);
+        limiter.acquire("owner");
+
+        Throwable throttled = org.assertj.core.api.Assertions.catchThrowable(() -> limiter.acquire("owner"));
+
+        assertThat(ConnectorMetricsPostProcessor.outcome(throttled)).isEqualTo("local_reject");
+    }
+
+    @Test
     void everyConnectorInterfaceHasAKnownSystem() {
         Map<Class<?>, String> expected = Map.ofEntries(
                 Map.entry(SaintScheduleConnector.class, "saint"),

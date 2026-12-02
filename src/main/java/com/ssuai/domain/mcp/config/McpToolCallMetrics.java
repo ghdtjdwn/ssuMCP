@@ -33,7 +33,7 @@ class McpToolCallMetrics {
 
     /**
      * Top-level {@code status}/{@code code} values the tools return today, plus the
-     * {@code read_lms_material} outcomes. NONE = the result has no envelope status (public data
+     * {@code read_lms_material} and LMS course-work (ADR 0105) outcomes. NONE = the result has no envelope status (public data
      * tools); ERROR = the call failed with {@code isError=true} or an exception.
      */
     static final Set<String> STATUSES = Set.of(
@@ -42,7 +42,8 @@ class McpToolCallMetrics {
             "UPSTREAM_UNAVAILABLE", "UPSTREAM_PROTOCOL_CHANGED", "UPSTREAM_SESSION_EXPIRED", "RATE_LIMITED",
             "NO_PENDING_ACTION", "ACTION_CONFLICT", "EXECUTION_PENDING",
             "MATERIAL_NOT_AVAILABLE", "UNSUPPORTED_FORMAT", "FILE_TOO_LARGE", "MATERIAL_UNREADABLE",
-            "EXTRACTION_TIMEOUT", "TEMPORARILY_DISABLED", "BUSY", "TEMPORARY_FAILURE");
+            "EXTRACTION_TIMEOUT", "TEMPORARILY_DISABLED", "BUSY", "TEMPORARY_FAILURE",
+            "NOT_FOUND", "LMS_API_UNAVAILABLE", "TOO_LARGE");
 
     static final Set<String> CLIENTS = Set.of("ssuagent", "claude", "chatgpt", "cursor", "other", "unknown");
 

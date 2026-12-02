@@ -70,7 +70,7 @@ class LmsMaterialExportServiceTests {
         objectMapper = new ObjectMapper();
 
         service = new LmsMaterialExportService(
-                connector, sessionStore, assignmentsService, actionService,
+                com.ssuai.domain.lms.LmsTestListings.uncached(connector), sessionStore, assignmentsService, actionService,
                 jobRepository, properties, objectMapper
         );
 
