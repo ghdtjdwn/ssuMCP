@@ -36,6 +36,7 @@ import com.ssuai.domain.user.entity.Student;
 import com.ssuai.domain.user.service.StudentService;
 import com.ssuai.global.exception.SaintAuthFailedException;
 import com.ssuai.global.exception.SaintPortalUnavailableException;
+import com.ssuai.global.observability.AuthMetrics;
 
 @ActiveProfiles("test")
 @WebMvcTest(SaintSsoCallbackController.class)
@@ -49,6 +50,9 @@ class SaintSsoCallbackControllerTests {
 
     private final MockMvc mockMvc;
     private final SaintSsoCallbackController controller;
+
+    @MockitoBean
+    private AuthMetrics authMetrics;
 
     @MockitoBean
     private SaintSsoService saintSsoService;

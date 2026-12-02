@@ -25,6 +25,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+
+import com.ssuai.global.observability.AuthMetrics;
 import org.springframework.test.web.servlet.MvcResult;
 
 @ActiveProfiles("test")
@@ -40,6 +42,9 @@ import org.springframework.test.web.servlet.MvcResult;
 class LibrarySessionControllerTests {
 
     private static final String COOKIE_NAME = "ssuai_library_session";
+
+    @MockitoBean
+    private AuthMetrics authMetrics;
 
     @MockitoBean
     private LibraryCredentialLoginService credentialLoginService;

@@ -119,6 +119,13 @@ management:
   health:
     redis:
       enabled: ${SSUAI_REDIS_HEALTH_ENABLED:false}
+  # Fixed, few buckets for the usage timers (ADR 0104). Percentile histograms stay off so each
+  # tag combination costs 6 buckets + +Inf + count/sum/max instead of ~70 buckets.
+  metrics:
+    distribution:
+      slo:
+        mcp.tool.calls: 100ms,500ms,1s,3s,10s,30s
+        connector.calls: 100ms,500ms,1s,3s,10s,30s
 
 logging:
   level:

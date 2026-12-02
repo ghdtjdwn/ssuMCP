@@ -265,7 +265,7 @@ com.ssuai
     │   ├── mcp         // LmsToolContext — ThreadLocal 범위 (챗봇 경로 전용)
     │   └── service     // LmsAssignmentsService
     ├── mcp
-    │   ├── config      // McpServerConfig — ToolCallbackProvider 빈 + tool readOnly/destructive 어노테이션
+    │   ├── config      // McpServerConfig — ToolCallbackProvider 빈 + tool readOnly/destructive 어노테이션 + mcp.tool.calls 계측
     │   └── tool        // 모든 @Tool 클래스 (총 52개 — §11 참조)
     │                   // McpAuthHelper — 공유 principalKey 조회 + AUTH_REQUIRED 팩토리
     ├── meal
@@ -527,7 +527,7 @@ Pyxis outbound read limiter는 ADR 0080의 dual cap 구조를 유지하되, [ADR
 
 예약 **intent-status**(대기 등록 → 좌석 발견 → 예약 성공/실패/취소/만료)의 크로스-포드 전파는 `LibraryIntentStatusBus`(publish/subscribe 인터페이스) 뒤에 있다. emitter는 클라이언트가 붙은 포드에 살지만 예약을 확정하는 relay는 리더 포드일 수 있어, 모든 포드에 **브로드캐스트**가 필요하다. 파이프라인: `library_reservation_outbox → LibraryReservationEventRelay(@Scheduled, claim/lease) → LibraryReservationEventListener → LibraryIntentStatusBus.publish → [각 포드] LibraryIntentSseRegistry → SseEmitter(per intentId)`.
 
-기본(fallback) 구현은 `RedissonLibraryIntentStatusBus`(RTopic, at-most-once·비영속)이고, **prod은 `ssuai.kafka.intent-bus.enabled=true`로 cutover 완료(2026-07-10)**되어 **`KafkaLibraryIntentStatusBus`**가 라이브다([ADR 0091](adr/0091-reservation-intent-bus-kafka.md)): 토픽 `library.reservation.events.v1`에 key=intentId로 발행(순서 보장), **포드마다 유일한 consumer group + `auto.offset.reset=latest`**로 브로드캐스트 fan-out(프로드 실측: 포드당 consumer group 1개씩). publish는 단일 스레드 bounded executor에 offload되어 relay 스레드를 절대 막지 않고(fail-open, 브로커 kill 드릴에서 health 200 유지 실측), 브로커가 죽어도 예약은 outbox로 진행되고 알림만 지연된다. 플래그 하나로 즉시 RTopic 롤백 가능(코드 재배포 불필요). `libraryIntentStatusBus`에 `@Primary`를 붙여 두 버스 빈의 모호성을 해소한다(cutover crash-loop 근본수정 — TROUBLESHOOTING 2026-07-10). 메트릭 `library.intent.bus.event{result=sent|dropped_queue_full|dropped_error}`.
+기본(fallback) 구현은 `RedissonLibraryIntentStatusBus`(RTopic, at-most-once·비영속)이고, **prod은 `ssuai.kafka.intent-bus.enabled=true`로 cutover 완료(2026-07-10)**되어 **`KafkaLibraryIntentStatusBus`**가 라이브다([ADR 0091](adr/0091-reservation-intent-bus-kafka.md)): 토픽 `library.reservation.events.v1`에 key=intentId로 발행(순서 보장), **포드마다 유일한 consumer group + `auto.offset.reset=latest`**로 브로드캐스트 fan-out(프로드 실측: 포드당 consumer group 1개씩). publish는 단일 스레드 bounded executor에 offload되어 relay 스레드를 절대 막지 않고(fail-open, 브로커 kill 드릴에서 health 200 유지 실측), 브로커가 죽어도 예약은 outbox로 진행되고 알림만 지연된다. 플래그 하나로 즉시 RTopic 롤백 가능(코드 재배포 불필요). `libraryIntentStatusBus`에 `@Primary`를 붙여 두 버스 빈의 모호성을 해소한다(cutover crash-loop 근본수정 — TROUBLESHOOTING 2026-07-10). 메트릭 `library.intent.bus.event{result=sent|dropped_queue_full|dropped_error}`. 두 Kafka flag(`SSUAI_KAFKA_ENABLED`, `SSUAI_KAFKA_INTENTBUS_ENABLED`)를 끄면 `RedissonLibraryIntentStatusBus`로 돌아가고, `ssuai.library.redis.enabled=false`면 noop이라 SSE 상태 알림이 오지 않는다(예약 실행은 outbox·LISTEN wake로 계속, [ADR 0104](adr/0104-usage-metrics-without-kafka.md)).
 
 ---
 
@@ -645,6 +645,42 @@ application port 8080만 프록시하므로 actuator와 health detail은 공개 
 2026-10-15 단일 VM 이관 때 가져가지 않아 현재 운영하지
 않는다([ADR 0101](adr/0101-single-vm-docker-compose-timer-pull.md)). backend의 OTLP 트레이스 내보내기는
 꺼져 있고, 로그는 컨테이너 json-file 로그를 `docker logs`로 읽는다.
+
+### 사용량 메트릭 계약 ([ADR 0104](adr/0104-usage-metrics-without-kafka.md))
+
+아래 메트릭은 Kafka flag와 무관하게 항상 기록되며 management port의 `/actuator/prometheus`에서 읽는다.
+이름·라벨·단위는 대시보드와 알림 룰이 기대는 계약이다. 라벨에는 사용자 ID, 세션 ID, 학번, 콘텐츠 ID, URL,
+자유 텍스트를 넣지 않고, 모든 값은 코드에 정의된 닫힌 집합이다. 두 timer는 SLO bucket
+`0.1, 0.5, 1, 3, 10, 30`초(`management.metrics.distribution.slo`)만 내보낸다.
+
+| Prometheus 이름 | 종류·단위 | 라벨과 값 |
+| --- | --- | --- |
+| `mcp_tool_calls_seconds_{count,sum,max,bucket}` | timer, 초 | `tool`(등록된 도구 이름, 값 100개 상한) · `outcome`=`ok\|refused\|error` |
+| `mcp_tool_results_total` | counter | `tool` · `outcome`=`ok\|refused\|error` · `status`=`OK\|NONE\|ERROR\|OTHER\|LOGIN_STARTED\|AUTH_REQUIRED\|NO_SESSION\|INVALID_SESSION\|SESSION_MISMATCH\|UPSTREAM_UNAVAILABLE\|UPSTREAM_PROTOCOL_CHANGED\|UPSTREAM_SESSION_EXPIRED\|RATE_LIMITED\|NO_PENDING_ACTION\|ACTION_CONFLICT\|EXECUTION_PENDING\|MATERIAL_NOT_AVAILABLE\|UNSUPPORTED_FORMAT\|FILE_TOO_LARGE\|MATERIAL_UNREADABLE\|EXTRACTION_TIMEOUT\|TEMPORARILY_DISABLED\|BUSY\|TEMPORARY_FAILURE` · `client`=`ssuagent\|claude\|chatgpt\|cursor\|other\|unknown` |
+| `connector_calls_seconds_{count,sum,max,bucket}` | timer, 초 | `system`=`saint\|lms\|library\|dorm\|meal\|notice\|calendar\|policy\|other` · `operation`(connector interface 메서드 이름, 값 100개 상한) |
+| `connector_results_total` | counter | `system` · `operation` · `outcome`=`ok\|unavailable\|timeout\|rate_limited\|blocked\|parse\|auth_expired\|local_reject\|other` |
+| `auth_start_total` | counter | `provider`=`saint\|lms\|library` · `channel`=`web\|mcp` |
+| `auth_login_total` | counter | `provider`=`saint\|lms\|library` · `channel`=`web\|mcp` · `result`=`success\|failure` |
+| `ssuai_users_registered` | gauge, 명 | 없음. 웹 u-SAINT 로그인으로 생긴 `students` 행 수 |
+| `ssuai_users_login_today` | gauge, 명 | 없음. `students.last_login_at`이 오늘(KST) 이후인 행 수 |
+| `mcp_sessions_active` | gauge, 개 | 없음. 만료되지 않은 MCP 인증 세션 수(최대 7일, 현재 연결 수가 아님) |
+
+- 지연시간 분포는 라벨이 적은 timer에, 세부 분류는 조합당 series 1개인 counter에 둔다. 같은 호출이 두 meter에
+  한 번씩 기록되므로 `mcp_tool_calls_seconds_count`와 `sum(mcp_tool_results_total)`은 같은 수를 센다. 최악의 경우
+  series 계산은 [ADR 0104](adr/0104-usage-metrics-without-kafka.md#series-예산)에 있다(새 meter의 series 합계 약 4k).
+- `status`는 결과 앞 64K 문자 안의 최상위 `status`(없으면 `code`)다. envelope이 없는 공개 도구는 `NONE`,
+  `isError=true`나 예외는 `ERROR`, 목록 밖 값은 `OTHER`다. `outcome`은 `ERROR`→`error`,
+  `OK`·`NONE`·`LOGIN_STARTED`→`ok`, 나머지→`refused`다. 세션 없이 부른 `get_auth_status`·`logout_all`은
+  `NO_SESSION`이라 `refused`로 잡힌다. `client`는 MCP `clientInfo.name`으로 나눈다.
+- connector meter는 `com.ssuai.domain..*Connector` interface 호출마다 기록한다. `ok`는 학교가 응답했다는
+  뜻이다(좌석 선점 같은 업무 거절 포함). `local_reject`는 우리 circuit breaker·rate limiter·bulkhead가
+  막아 학교에 닿지 않은 호출이다. `auth_expired`는 사용자가 다시 로그인해야 하는 경우다.
+- `auth.start`는 웹 `sso-init`, MCP `/start`, 도서관 웹 로그인 제출에서 센다. `auth.login`은 각 callback의
+  최종 결과이며 예외로 끝나도 `failure`로 센다(웹 u-SAINT 로그인에 따라붙는 LMS 동시 로그인은 세지 않는다).
+- gauge 세 개는 5분마다 `count(*)`(쿼리당 5초 timeout)로 갱신한다. 첫 갱신 전과 갱신이 실패한 뒤에는 NaN이다.
+- 호출 단위 감사 로그 `mcp.toolcall.audit`(`toolName`, `requestId`, `durationMs`, `outcome`, `timestampEpochMs`,
+  도구 인자·결과 없음)는 Kafka가 켜져 있으면 consumer가, 꺼져 있으면 wrapper가 직접 호출마다 한 줄 쓴다.
+  `mcp.toolcall.event` counter는 Kafka 전달 상태만 세므로 Kafka가 꺼지면 나오지 않는다.
 
 아래 Prometheus 알림 룰은 k3s 운영 당시 쓰던 것으로
 [`deploy/archive/k3s/charts/ssuai-backend/templates/prometheus-rules.yaml`](../deploy/archive/k3s/charts/ssuai-backend/templates/prometheus-rules.yaml)에

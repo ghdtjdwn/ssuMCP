@@ -29,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.ssuai.domain.library.auth.LibraryCredentialLoginService;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
+import com.ssuai.global.observability.AuthMetrics;
 
 @ActiveProfiles("test")
 @WebMvcTest(McpLibraryAuthController.class)
@@ -39,6 +40,9 @@ class McpLibraryAuthControllerTests {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthMetrics authMetrics;
 
     @MockitoBean
     private McpAuthService mcpAuthService;
@@ -127,6 +131,22 @@ class McpLibraryAuthControllerTests {
         verify(mcpAuthService).consumeState("state");
         verify(mcpAuthService, never()).linkProviderIfCurrentAttempt(
                 any(), any(), any(), anyLong());
+        verify(authMetrics).result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
+    }
+
+    @Test
+    void callbackThatEndsInAnExceptionStillCountsAFailure() {
+        when(mcpAuthService.consumeState("state")).thenThrow(new IllegalStateException("db down"));
+
+        try {
+            mockMvc.perform(post("/api/mcp/auth/library/callback")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"state\":\"state\",\"loginId\":\"20231234\",\"password\":\"enc-pw\"}"));
+        } catch (Exception ignored) {
+            // The exception reaches the servlet layer; only the counter matters here.
+        }
+
+        verify(authMetrics).result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
     }
 
     @Test
@@ -144,6 +164,7 @@ class McpLibraryAuthControllerTests {
         verify(mcpAuthService).consumeState("state");
         verify(mcpAuthService).linkProviderIfCurrentAttempt(
                 eq(SESSION_ID), eq(McpProviderType.LIBRARY), anyString(), eq(1L));
+        verify(authMetrics).result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, true);
     }
 
     @Test

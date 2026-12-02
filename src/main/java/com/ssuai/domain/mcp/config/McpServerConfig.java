@@ -46,7 +46,9 @@ import com.ssuai.domain.mcp.tool.NoticeMcpTools;
 import com.ssuai.domain.mcp.tool.SaintExtendedMcpTools;
 import com.ssuai.domain.mcp.tool.SaintGradesMcpTool;
 import com.ssuai.domain.mcp.tool.SaintScheduleMcpTool;
+import com.ssuai.global.kafka.ToolCallEvent;
 import com.ssuai.global.kafka.ToolCallEventProducer;
+import com.ssuai.global.observability.ToolCallAuditLog;
 
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
@@ -196,11 +198,12 @@ class McpServerConfig {
     @Bean
     List<McpServerFeatures.SyncToolSpecification> ssuaiMcpToolSpecifications(
             @Qualifier("ssuaiMcpTools") ToolCallbackProvider ssuaiMcpTools,
-            ObjectProvider<ToolCallEventProducer> producerProvider) {
+            ObjectProvider<ToolCallEventProducer> producerProvider,
+            McpToolCallMetrics metrics) {
         ToolCallEventProducer producer = producerProvider.getIfAvailable();
         return Arrays.stream(ssuaiMcpTools.getToolCallbacks())
                 .map(McpToolUtils::toSyncToolSpecification)
-                .map(tool -> withAnnotations(tool, producer))
+                .map(tool -> withAnnotations(tool, producer, metrics))
                 .toList();
     }
 
@@ -218,7 +221,8 @@ class McpServerConfig {
 
     private static McpServerFeatures.SyncToolSpecification withAnnotations(
             McpServerFeatures.SyncToolSpecification original,
-            ToolCallEventProducer producer) {
+            ToolCallEventProducer producer,
+            McpToolCallMetrics metrics) {
 
         String name = original.tool().name();
         boolean readOnly = !WRITE_TOOLS.contains(name);
@@ -241,7 +245,7 @@ class McpServerConfig {
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(annotatedTool)
-                .callHandler(producer == null ? original.callHandler() : wrapCallHandler(original, producer))
+                .callHandler(wrapCallHandler(original, producer, metrics))
                 .build();
     }
 
@@ -257,9 +261,15 @@ class McpServerConfig {
         return toolName.replace('_', ' ');
     }
 
+    /**
+     * Times every tool call into {@code mcp.tool.calls} and leaves exactly one audit record per call:
+     * through Kafka when the producer exists ({@code ssuai.kafka.enabled=true}; the consumer writes
+     * the {@code mcp.toolcall.audit} line), otherwise by writing that line here.
+     */
     static BiFunction<McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult> wrapCallHandler(
             McpServerFeatures.SyncToolSpecification original,
-            ToolCallEventProducer producer) {
+            ToolCallEventProducer producer,
+            McpToolCallMetrics metrics) {
 
         var delegate = original.callHandler();
         String toolName = original.tool().name();
@@ -267,8 +277,9 @@ class McpServerConfig {
             long start = System.nanoTime();
             String requestId = MDC.get("requestId");
             String outcome = "ok";
+            McpSchema.CallToolResult result = null;
             try {
-                McpSchema.CallToolResult result = delegate.apply(exchange, request);
+                result = delegate.apply(exchange, request);
                 if (result != null && Boolean.TRUE.equals(result.isError())) {
                     outcome = "tool_error";
                 }
@@ -277,8 +288,19 @@ class McpServerConfig {
                 outcome = "exception";
                 throw ex;
             } finally {
+                long elapsedNanos = System.nanoTime() - start;
                 try {
-                    producer.tryEmit(toolName, requestId, (System.nanoTime() - start) / 1_000_000L, outcome);
+                    metrics.record(toolName, exchange, result, elapsedNanos);
+                } catch (Throwable ignored) {
+                }
+                long durationMs = elapsedNanos / 1_000_000L;
+                try {
+                    if (producer != null) {
+                        producer.tryEmit(toolName, requestId, durationMs, outcome);
+                    } else {
+                        ToolCallAuditLog.write(new ToolCallEvent(toolName, requestId, durationMs, outcome,
+                                System.currentTimeMillis(), ToolCallEvent.SCHEMA_VERSION));
+                    }
                 } catch (Throwable ignored) {
                 }
             }
