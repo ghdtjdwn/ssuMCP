@@ -64,8 +64,8 @@ class LibrarySeatRoomCatalogServiceTests {
         assertThat(response.roomCount()).isEqualTo(1);
         assertThat(response.rooms().getFirst().roomCode()).isEqualTo("basement-reading-b1");
         assertThat(response.rooms().getFirst().floor()).isEqualTo(-1);
-        assertThat(response.rooms().getFirst().roomId()).isEqualTo(15);
-        assertThat(response.message()).contains("roomId=15").contains("exclude B1");
+        assertThat(response.rooms().getFirst().roomId()).isEqualTo(62);
+        assertThat(response.message()).contains("roomId=62").contains("exclude B1");
     }
 
     @Test

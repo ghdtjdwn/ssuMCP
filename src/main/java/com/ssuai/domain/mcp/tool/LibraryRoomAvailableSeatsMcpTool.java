@@ -34,14 +34,14 @@ public class LibraryRoomAvailableSeatsMcpTool {
             description = "숭실대학교 도서관 특정 열람실의 모든 좌석 현황을 실시간으로 조회합니다. "
                     + "좌석별 상태(available/occupied/away/inactive), 좌석 번호(label), 좌석 유형, "
                     + "이석 시 잔여 시간(remainingTime, 분)을 반환합니다. "
-                    + "roomId 가능한 값: 15(1열람실 B1F), 53(숭실스퀘어ON 2F), 54(오픈열람실 2F), "
+                    + "roomId 가능한 값: 62(스터디존 B1), 53(숭실스퀘어ON 2F), 54(오픈열람실 2F), "
                     + "57(마루열람실 6F), 58(대학원열람실 6F), 59(리클라이너 5F), 60(숭실멀티라운지 5F). "
                     + "externalSeatId를 prepare_reserve_library_seat에서 사용하세요. "
                     + "compact=true이면 좌석 배열을 생략하고, offset/limit(최대 200)으로 페이지를 제한할 수 있습니다. "
                     + "mcp_session_id 필요(LIBRARY 로그인)."
     )
     public McpPrivateToolResponse<LibraryRoomAvailableSeatsResponse> getRoomAvailableSeats(
-            @ToolParam(description = "열람실 ID. 가능한 값: 15(1열람실 B1F), 53(숭실스퀘어ON), 54(오픈열람실), 57(마루열람실), 58(대학원열람실), 59(리클라이너), 60(숭실멀티라운지).")
+            @ToolParam(description = "열람실 ID. 가능한 값: 62(스터디존 B1), 53(숭실스퀘어ON), 54(오픈열람실), 57(마루열람실), 58(대학원열람실), 59(리클라이너), 60(숭실멀티라운지).")
             Integer roomId,
             @ToolParam(required = false, description = "true이면 좌석 상세 배열을 생략합니다.")
             Boolean compact,

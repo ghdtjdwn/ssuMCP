@@ -68,7 +68,8 @@ public class RealLibrarySeatConnector implements LibrarySeatConnector {
         map.put(58, numericCodes(1, 62));   // 대학원열람실(6F)
         map.put(59, List.of("R1","R2","R3","R4","R5","R6"));  // 리클라이너(5F)
         map.put(60, numericCodes(1, 98));   // 숭실멀티라운지(5F)
-        map.put(15, numericCodes(1, 172));  // 1열람실(B1F)
+        // 62 스터디존(B1) replaced 15 (1열람실) on 2026-12-03; its seat codes are not captured yet, so the
+        // floor summary lists no codes for it (per-room availability reads the live list instead).
         ROOM_SEAT_CODES = Collections.unmodifiableMap(map);
     }
 

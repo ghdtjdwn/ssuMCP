@@ -18,7 +18,7 @@ public interface LibrarySeatConnector {
      * Fetches per-seat detail for a single reading room.
      * Calls GET /pyxis-api/1/api/rooms/{roomId}/seats.
      *
-     * @param roomId Pyxis room ID (15, 53, 54, 57, 58, 59, or 60)
+     * @param roomId Pyxis room ID (62, 53, 54, 57, 58, 59, or 60)
      * @param token  Pyxis-Auth-Token; null for mock connector
      */
     List<PyxisSeatInfo> fetchRoomSeats(int roomId, String token);

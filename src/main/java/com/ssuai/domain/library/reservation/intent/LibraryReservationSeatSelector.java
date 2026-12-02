@@ -84,7 +84,7 @@ public class LibraryReservationSeatSelector {
                 continue;
             }
             // A closed room lists every seat as available; reserving there only fails. A room the
-            // list does not mention (the catalog's B1 room 15) stays a candidate.
+            // list does not mention (e.g. a room the catalog knows but the list omits) stays a candidate.
             if (closed.get().contains(room.roomId()) || excludedRoomIds.contains(room.roomId())) {
                 continue;
             }

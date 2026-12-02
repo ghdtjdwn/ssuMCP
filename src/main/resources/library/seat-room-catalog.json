@@ -157,26 +157,21 @@
   {
     "floorCode": "B1",
     "floor": -1,
-    "roomId": 15,
+    "roomId": 62,
     "roomCode": "basement-reading-b1",
-    "roomName": "지하열람실(B1)",
-    "aliases": ["1열람실(B1F)", "1열람실"],
+    "roomName": "스터디존(B1)",
+    "aliases": ["지하열람실(B1)", "1열람실(B1F)", "1열람실"],
     "audience": "all",
     "reservable": true,
     "graduateOnly": false,
     "containsFreeUseSeats": false,
-    "seatIdPattern": "1-172",
+    "seatIdPattern": "164 seats (live per-room list)",
     "seatTypes": ["general"],
-    "zones": ["left block 1-104", "middle block 105-136", "right block 137-172"],
-    "textLayout": [
-      "top-left paired columns: 8/9 through 49/62",
-      "bottom-left paired columns: 1/16 through 79/94",
-      "middle: 105-136 around entrance bottom-center",
-      "right: 119-172 with repeated paired columns"
-    ],
+    "zones": ["not captured yet"],
+    "textLayout": ["seat layout not captured yet; room 62 replaced room 15 on 2026-12-03, use the live per-room list"],
     "captureNotes": [
-      "Live per-room availability uses canonical roomId 15.",
-      "Preference recommendation excludes B1 until its per-seat attribute catalog is verified."
+      "2026-12-03: the public seat-room list replaced room 15 (1열람실, 172 seats) with room 62 (스터디존(B1), 164 seats); live per-room availability uses roomId 62.",
+      "The old 1-172 layout no longer applies; seat-level layout and attributes are not captured yet, so preference recommendation still excludes B1."
     ]
   }
 ]

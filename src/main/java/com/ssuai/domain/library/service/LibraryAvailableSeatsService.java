@@ -28,12 +28,12 @@ public class LibraryAvailableSeatsService {
 
     private static final Logger log = LoggerFactory.getLogger(LibraryAvailableSeatsService.class);
 
-    static final List<Integer> ALL_ROOM_IDS = List.of(15, 53, 54, 57, 58, 59, 60);
+    static final List<Integer> ALL_ROOM_IDS = List.of(62, 53, 54, 57, 58, 59, 60);
 
     private static final Map<Integer, String> ROOM_NAMES;
     static {
         Map<Integer, String> m = new LinkedHashMap<>();
-        m.put(15, "1열람실(B1F)");
+        m.put(62, "스터디존(B1)");
         m.put(53, "숭실스퀘어ON(2F)");
         m.put(54, "오픈열람실(2F)");
         m.put(57, "마루열람실(6F)");

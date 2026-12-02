@@ -49,7 +49,7 @@ public class LibrarySeatRoomCatalogService {
                 withLayout,
                 "Curated static room-layout catalog; roomId is the canonical live Pyxis mapping. "
                         + "Use live availability before recommending or reserving a seat. "
-                        + "B1 live availability is roomId=15, but preference recommendations exclude B1 "
+                        + "B1 live availability is roomId=62 (스터디존), but preference recommendations exclude B1 "
                         + "until its per-seat attribute coverage is verified.",
                 filtered);
     }
