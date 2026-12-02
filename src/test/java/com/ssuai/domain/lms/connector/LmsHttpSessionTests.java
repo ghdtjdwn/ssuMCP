@@ -216,4 +216,38 @@ class LmsHttpSessionTests {
                 .setHeader("Content-Type", "application/json")
                 .setBody(body);
     }
+
+    @Test
+    void theCanvasSessionIsOnlyEverSentToCanvasRestReadPaths() {
+        LmsCookies cookies = store.cookies("owner-a").orElseThrow();
+
+        assertThatThrownBy(() -> http(cookies).getCanvasJson(url("/login/canvas"), 1024))
+                .isInstanceOf(com.ssuai.global.exception.LmsApiException.class);
+        assertThatThrownBy(() -> http(cookies).getCanvasJson(url("/courses/1/settings"), 1024))
+                .isInstanceOf(com.ssuai.global.exception.LmsApiException.class);
+        assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
+    void aCanvasSessionPastItsCapIsNotSentEvenWhenTheUpstreamRotatesIt() throws Exception {
+        LmsCookieJar jar = LmsCookieJar.fromLegacyHeader("xn_api_token=jwt", URI.create(url("/")));
+        jar.applySetCookie(URI.create(url("/")), "_normandy_session=old; Path=/");
+        jar.recordCanvasSession(Instant.now().minusSeconds(1)); // the login's cap has passed
+        store.putForSession("owner-b", "upstream-user", new LmsCookies(null, null, 0L, jar.serialize()));
+        server.enqueue(new MockResponse().setBody("file").setHeader("Content-Type", "application/octet-stream")
+                .setHeader("Set-Cookie", "_normandy_session=rotated; Path=/"));
+        server.enqueue(new MockResponse().setBody("file").setHeader("Content-Type", "application/octet-stream"));
+
+        for (int i = 0; i < 2; i++) {
+            store.withSession("owner-b", provider -> {
+                http(provider.cookies()).download(url("/files/1/download"), new java.io.ByteArrayOutputStream());
+                return null;
+            });
+        }
+
+        for (int i = 0; i < 2; i++) {
+            String cookie = server.takeRequest().getHeader("Cookie");
+            assertThat(cookie == null ? "" : cookie).doesNotContain("_normandy_session");
+        }
+    }
 }

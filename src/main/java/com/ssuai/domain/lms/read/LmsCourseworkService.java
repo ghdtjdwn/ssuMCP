@@ -410,6 +410,12 @@ public class LmsCourseworkService {
                     .map(session -> canvas.sessionAccepted(session.cookies())).orElse(false)) {
                 throw new LmsCourseworkException(Outcome.NOT_FOUND);
             }
+            // A Canvas session from the login (ADR 0106) that Canvas no longer accepts has expired:
+            // ask for a new login instead of reporting Canvas as unavailable.
+            if (sessionStore.session(owner).map(session -> session.cookies()
+                    .canvasSessionEstablished(clock.instant())).orElse(false)) {
+                throw new LmsSessionExpiredException("Canvas session is no longer accepted");
+            }
             long termId = owned.term().selectedTermId();
             sessionStore.withSession(owner,
                     session -> learningX.fetchCourses(session.studentId(), session.cookies(), termId));

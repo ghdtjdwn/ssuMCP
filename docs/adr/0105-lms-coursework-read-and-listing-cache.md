@@ -67,6 +67,9 @@ ADR 0103으로 LLM 클라이언트는 본인 강의자료 본문을 읽을 수 �
   - 알면 `NOT_FOUND`다. 여러 과목 과제 목록에서는 그 과목을 건너뛰고 `unavailableCourseIds`에 적는다.
   - 모르면 아래 세션 거절과 같은 경로다. 그래서 죽은 세션이 "숨긴 항목"으로 보고되지 않는다.
 
+**결과(2026-12-02):** Canvas REST는 서버 세션에 401을 준다. 서버 로그인은 Canvas에 로그인하지 않는다.
+로그인 때 Canvas 웹 세션을 받는 결정은 [ADR 0106](0106-lms-canvas-web-session-login.md)에 있다.
+
 **운영 확인 방법(한 번):** 소유자 계정으로 `read_lms_syllabus(course_id=<본인 과목 id 하나>)`를 호출한다.
 
 - `OK`(본문이 있거나 `textAvailable=false`)면 서버 쿠키로 Canvas REST가 된다.

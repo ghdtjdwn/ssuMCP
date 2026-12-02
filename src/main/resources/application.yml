@@ -403,6 +403,10 @@ ssuai:
   lms:
     gw-callback-url: ${SSUAI_LMS_GW_CALLBACK_URL:https://lms.ssu.ac.kr/xn-sso/gw-cb.php}
     canvas-base-url: ${SSUAI_LMS_CANVAS_BASE_URL:https://canvas.ssu.ac.kr}
+    gw-start-url: ${SSUAI_LMS_GW_START_URL:https://lms.ssu.ac.kr/xn-sso/gw.php}
+    # Canvas web session for the course-work tools (ADR 0106); false = LearningX login only.
+    canvas-session-enabled: ${SSUAI_LMS_CANVAS_SESSION_ENABLED:true}
+    canvas-session-budget: ${SSUAI_LMS_CANVAS_SESSION_BUDGET:10s}
     timeout: 10s
     session:
       ttl: ${SSUAI_LMS_SESSION_TTL:7d}

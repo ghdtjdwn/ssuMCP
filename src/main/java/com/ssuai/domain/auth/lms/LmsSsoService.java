@@ -9,13 +9,17 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import com.ssuai.domain.auth.lms.LmsCanvasWebLogin.Outcome;
 import com.ssuai.global.exception.LmsAuthFailedException;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * LMS auth after SmartID SSO.
@@ -40,6 +44,10 @@ import com.ssuai.global.exception.LmsAuthFailedException;
  * {@link LmsSessionStore} keyed by {@code sIdno} (= ssuAI studentId).
  * The TTL is bound by the shorter of the two cookie lifetimes; the
  * store default of 2h matches the {@code xn_api_token} JWT expiry.
+ *
+ * <p>Canvas web session (ADR 0106, {@code ssuai.lms.canvas-session-enabled}): the attempt first
+ * calls {@code gw.php?cvs_lgn=true} so that SmartID's result leads to Canvas' own login, which
+ * {@link LmsCanvasWebLogin} completes. Any deviation leaves exactly the LearningX login above.
  */
 @Service
 public class LmsSsoService {
@@ -48,10 +56,14 @@ public class LmsSsoService {
 
     private final LmsSsoProperties properties;
     private final LmsSessionStore sessionStore;
+    private final LmsCanvasWebLogin canvasLogin;
+    private final MeterRegistry meters;
 
-    public LmsSsoService(LmsSsoProperties properties, LmsSessionStore sessionStore) {
+    public LmsSsoService(LmsSsoProperties properties, LmsSessionStore sessionStore, MeterRegistry meters) {
         this.properties = properties;
         this.sessionStore = sessionStore;
+        this.canvasLogin = new LmsCanvasWebLogin(properties);
+        this.meters = meters;
     }
 
     public void authenticate(String sToken, String sIdno) {
@@ -76,12 +88,55 @@ public class LmsSsoService {
                 .connectTimeout(properties.getTimeout())
                 .build();
 
+        // Phase 0 (ADR 0106): start the attempt as a Canvas login; false keeps today's flow.
+        Outcome canvasOutcome = Outcome.DISABLED;
+        boolean canvasLoginStarted = false;
+        long canvasDeadline = System.nanoTime() + properties.getCanvasSessionBudget().toNanos();
+        if (properties.isCanvasSessionEnabled()) {
+            canvasLoginStarted = canvasLogin.start(sessionClient, jar, canvasDeadline);
+            canvasOutcome = canvasLoginStarted ? canvasOutcome : Outcome.START_FAILED;
+        }
+
         // Phase 1: gw-cb.php → lms session cookies
-        String location = callGwCallback(sessionClient, sToken, sIdno, jar);
+        String location = callGwCallback(sessionClient, cookieHandler, sToken, sIdno, jar);
         log.info("lms auth phase1 cookies: {}", getCookieNames(jar));
         log.info("lms auth phase1 redirect: {}",
                 location != null ? sanitizeRedirectLocation(location) : "(none)");
 
+        if (canvasLoginStarted) {
+            canvasOutcome = canvasLogin.finish(sessionClient, jar, location, canvasDeadline);
+        }
+        recordCanvasOutcome(canvasOutcome);
+        // The Canvas login already obtained xn_api_token on success and on most deviations; when it
+        // did not, the result from gw-cb completes the LearningX login exactly as before.
+        if (!canvasLoginStarted || !hasCookie(jar, "xn_api_token")) {
+            completeLearningXLogin(sessionClient, jar, location, sIdno);
+        }
+        log.info("lms auth final cookies: {}", getCookieNames(jar));
+
+        if (!hasCookie(jar, "xn_api_token")) {
+            log.warn("lms auth missing xn_api_token: cookies={}", getCookieNames(jar));
+            throw new LmsAuthFailedException("xn_api_token not issued");
+        }
+
+        String allCookiesHeader = jar.compatibilityHeader();
+        String credentialKey = ownerSessionKey == null || ownerSessionKey.isBlank()
+                ? sIdno.trim()
+                : ownerSessionKey;
+        sessionStore.putForSession(credentialKey, sIdno.trim(),
+                new LmsCookies(allCookiesHeader, null, 0L, jar.serialize()));
+    }
+
+    private void recordCanvasOutcome(Outcome outcome) {
+        meters.counter("lms.canvas.session", "outcome", outcome.name().toLowerCase(Locale.ROOT)).increment();
+        if (outcome == Outcome.ESTABLISHED || outcome == Outcome.DISABLED) {
+            log.info("lms canvas session: outcome={}", outcome);
+        } else {
+            log.warn("lms canvas session not established: outcome={}", outcome);
+        }
+    }
+
+    private void completeLearningXLogin(HttpClient sessionClient, LmsCookieJar jar, String location, String sIdno) {
         String canvasStartUrl = location != null && !location.isBlank()
                 ? location
                 : properties.getCanvasBaseUrl() + "/learningx/dashboard?user_login="
@@ -110,35 +165,37 @@ public class LmsSsoService {
                     + URLEncoder.encode(sIdno.trim(), StandardCharsets.UTF_8);
             fetchCanvasDashboard(sessionClient, canvasDashboardUrl, jar);
         }
-        log.info("lms auth final cookies: {}", getCookieNames(jar));
-
-        if (!hasCookie(jar, "xn_api_token")) {
-            log.warn("lms auth missing xn_api_token: cookies={}", getCookieNames(jar));
-            throw new LmsAuthFailedException("xn_api_token not issued");
-        }
-
-        String allCookiesHeader = jar.compatibilityHeader();
-        String credentialKey = ownerSessionKey == null || ownerSessionKey.isBlank()
-                ? sIdno.trim()
-                : ownerSessionKey;
-        sessionStore.putForSession(credentialKey, sIdno.trim(),
-                new LmsCookies(allCookiesHeader, null, 0L, jar.serialize()));
     }
 
-    private String callGwCallback(HttpClient sessionClient, String sToken, String sIdno, LmsCookieJar jar) {
+    /**
+     * gw-cb reads sToken/sIdno from the Cookie header. They go in one header together with the
+     * jar's own cookies for the LMS host (the Canvas-login marker from phase 0) and are never put
+     * in the jar, so they are not stored.
+     */
+    private String callGwCallback(
+            HttpClient sessionClient, LmsCookieHandler cookieHandler, String sToken, String sIdno, LmsCookieJar jar) {
         String url = properties.getGwCallbackUrl()
                 + "?sToken=" + URLEncoder.encode(sToken, StandardCharsets.UTF_8)
                 + "&sIdno=" + URLEncoder.encode(sIdno, StandardCharsets.UTF_8);
         URI uri = URI.create(url);
         requireTrusted(jar, uri);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(uri)
-                .header("Cookie", "sToken=" + sToken + "; sIdno=" + sIdno)
-                .timeout(properties.getTimeout())
-                .GET()
+        String tokens = "sToken=" + sToken + "; sIdno=" + sIdno;
+        String jarCookies = jar.cookieHeader(uri);
+        HttpRequest request;
+        try {
+            request = gwCallbackRequest(uri, jarCookies.isBlank() ? tokens : jarCookies + "; " + tokens);
+        } catch (IllegalArgumentException unusableJarCookie) {
+            // nothing was sent yet: go on exactly as without the Canvas-login marker
+            request = gwCallbackRequest(uri, tokens);
+        }
+        // A client without the cookie handler, so this request carries exactly one Cookie header.
+        HttpClient plainClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(properties.getTimeout())
                 .build();
         try {
-            HttpResponse<Void> response = sessionClient.send(request, HttpResponse.BodyHandlers.discarding());
+            HttpResponse<Void> response = plainClient.send(request, HttpResponse.BodyHandlers.discarding());
+            cookieHandler.put(uri, response.headers().map());
             return response.headers().firstValue("location")
                     .filter(value -> !value.isBlank())
                     .map(value -> URI.create(url).resolve(value).toString())
@@ -149,6 +206,15 @@ public class LmsSsoService {
             Thread.currentThread().interrupt();
             throw new LmsAuthFailedException("gw-cb.php interrupted", exception);
         }
+    }
+
+    private HttpRequest gwCallbackRequest(URI uri, String cookieHeader) {
+        return HttpRequest.newBuilder()
+                .uri(uri)
+                .header("Cookie", cookieHeader)
+                .timeout(properties.getTimeout())
+                .GET()
+                .build();
     }
 
     private void fetchCanvasDashboard(HttpClient sessionClient, String startUrl, LmsCookieJar jar) {

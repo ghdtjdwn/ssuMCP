@@ -38,6 +38,7 @@ class LmsSsoServiceTests {
         String canvasBaseUrl = canvasServer.url("/").toString();
         properties.setCanvasBaseUrl(canvasBaseUrl.substring(0, canvasBaseUrl.length() - 1));
         properties.setTimeout(Duration.ofSeconds(2));
+        properties.setCanvasSessionEnabled(false); // these tests cover the LearningX-only login
 
         LmsSessionProperties sessionProperties = new LmsSessionProperties();
         sessionProperties.setEncryptionKey("");
@@ -45,7 +46,7 @@ class LmsSsoServiceTests {
                 sessionProperties,
                 Clock.fixed(Instant.parse("2026-05-19T00:00:00Z"), ZoneOffset.UTC),
                 new SecureRandom());
-        service = new LmsSsoService(properties, sessionStore);
+        service = new LmsSsoService(properties, sessionStore, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     }
 
     @AfterEach
