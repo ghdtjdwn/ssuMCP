@@ -358,6 +358,10 @@ public class McpAuthSessionStore {
         entity.setProviders(serializeProviders(updated));
         entity.incrementAuthRevision(provider);
         repository.saveAndFlush(entity);
+        if (!updated.containsKey(McpProviderType.SAINT) && !updated.containsKey(McpProviderType.LMS)) {
+            // No SmartID-verified login left: later calls on this session are no longer that person (ADR 0107).
+            repository.updateStudentId(id.value(), null);
+        }
         log.debug("mcp provider unlinked session={} provider={}", id.fingerprint(), provider);
         return Optional.ofNullable(removed);
     }

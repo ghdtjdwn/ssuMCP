@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.ssuai.domain.auth.AuthProperties;
 import com.ssuai.domain.auth.saint.SaintSsoService;
 import com.ssuai.domain.auth.saint.UsaintAuthResult;
+import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.exception.SaintAuthFailedException;
 import com.ssuai.global.exception.SaintPortalUnavailableException;
 import com.ssuai.global.observability.AuthMetrics;
@@ -131,11 +132,12 @@ public class McpSaintAuthController {
         }
 
         String credentialKey = McpCredentialNamespace.generate();
+        UsaintAuthResult confirmed;
         McpProviderLink previousLink = mcpAuthService.find(entry.mcpSessionId().value())
                 .flatMap(session -> session.provider(McpProviderType.SAINT))
                 .orElse(null);
         try {
-            saintSsoService.authenticateForSession(sToken, sIdno, credentialKey);
+            confirmed = saintSsoService.authenticateForSession(sToken, sIdno, credentialKey);
         } catch (SaintAuthFailedException e) {
             log.info("mcp saint callback: auth failed session={}", entry.mcpSessionId().fingerprint());
             return completionPage(false, "u-SAINT 로그인에 실패했습니다. 다시 시도해주세요.");
@@ -158,12 +160,20 @@ public class McpSaintAuthController {
         credentialService.invalidate(previousLink);
         log.debug("mcp saint callback: linked session={}", entry.mcpSessionId().fingerprint());
 
-        return completionPage(true, "u-SAINT 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.");
+        return completionPage(true, "u-SAINT 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.",
+                confirmed, entry.mcpSessionId().value());
     }
 
     // Every callback exit goes through here, so it is the one place to count the result.
     private ResponseEntity<String> completionPage(boolean success, String message) {
-        authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, success);
+        return completionPage(success, message, null, null);
+    }
+
+    private ResponseEntity<String> completionPage(boolean success, String message, UsaintAuthResult confirmed,
+            String mcpSessionId) {
+        authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, success,
+                confirmed == null ? null : confirmed.studentId(), mcpSessionId,
+                confirmed == null ? null : new AccessLog.Profile(confirmed.name(), confirmed.major()));
         String title = success ? "로그인 완료" : "로그인 실패";
         String html = "<!DOCTYPE html><html lang=\"ko\"><head>"
                 + "<meta charset=\"UTF-8\">"

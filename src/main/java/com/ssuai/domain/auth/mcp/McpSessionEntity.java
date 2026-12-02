@@ -42,6 +42,10 @@ public class McpSessionEntity {
     @Column(name = "oauth_subject", length = 255)
     private String oauthSubject;
 
+    /** Signed-in student for access events, written only by {@link McpSessionRepository#updateStudentId} (ADR 0107). */
+    @Column(name = "student_id", length = 16, insertable = false, updatable = false)
+    private String studentId;
+
     /** Prevents concurrent link/binding updates from silently losing one another. */
     @Version
     @Column(name = "version", nullable = false)

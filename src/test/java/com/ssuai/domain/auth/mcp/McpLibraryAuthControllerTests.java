@@ -164,7 +164,7 @@ class McpLibraryAuthControllerTests {
         verify(mcpAuthService).consumeState("state");
         verify(mcpAuthService).linkProviderIfCurrentAttempt(
                 eq(SESSION_ID), eq(McpProviderType.LIBRARY), anyString(), eq(1L));
-        verify(authMetrics).result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, true);
+        verify(authMetrics).result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, true, "20231234", SESSION_ID.value());
     }
 
     @Test

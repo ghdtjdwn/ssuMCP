@@ -59,7 +59,7 @@ class McpToolCallSeamTest {
         McpSchema.CallToolResult result = result(false);
         ToolCallEventProducer producer = mock(ToolCallEventProducer.class);
 
-        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), producer, metrics);
+        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), producer, metrics, null);
 
         assertThat(wrapped.apply(null, null)).isSameAs(result);
         verify(producer).tryEmit(eq("test_tool"), eq("req-ok"), anyLong(), eq("ok"));
@@ -73,7 +73,7 @@ class McpToolCallSeamTest {
         McpSchema.CallToolResult result = result(true);
         ToolCallEventProducer producer = mock(ToolCallEventProducer.class);
 
-        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), producer, metrics);
+        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), producer, metrics, null);
 
         assertThat(wrapped.apply(null, null)).isSameAs(result);
         verify(producer).tryEmit(eq("test_tool"), eq("req-error"), anyLong(), eq("tool_error"));
@@ -87,7 +87,7 @@ class McpToolCallSeamTest {
 
         var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> {
             throw failure;
-        }), producer, metrics);
+        }), producer, metrics, null);
 
         assertThatThrownBy(() -> wrapped.apply(null, null)).isSameAs(failure);
         verify(producer).tryEmit(eq("test_tool"), eq("req-ex"), anyLong(), eq("exception"));
@@ -100,7 +100,7 @@ class McpToolCallSeamTest {
         doThrow(new IllegalStateException("emit failed"))
                 .when(producer).tryEmit(eq("test_tool"), eq(null), anyLong(), eq("ok"));
 
-        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), producer, metrics);
+        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), producer, metrics, null);
 
         assertThat(wrapped.apply(null, null)).isSameAs(result);
     }
@@ -110,7 +110,7 @@ class McpToolCallSeamTest {
         MDC.put("requestId", "req-direct");
         McpSchema.CallToolResult result = result(true);
 
-        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), null, metrics);
+        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), null, metrics, null);
 
         assertThat(wrapped.apply(null, request("secret-argument"))).isSameAs(result);
         assertThat(auditLines.list).hasSize(1);
@@ -127,7 +127,7 @@ class McpToolCallSeamTest {
     void wrapperWritesTheAuditLineForAThrownExceptionWithoutKafkaProducer() {
         var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> {
             throw new IllegalStateException("tool failed");
-        }), null, metrics);
+        }), null, metrics, null);
 
         assertThatThrownBy(() -> wrapped.apply(null, null)).isInstanceOf(IllegalStateException.class);
         assertThat(auditLines.list).singleElement()
@@ -139,7 +139,7 @@ class McpToolCallSeamTest {
     void wrapperRecordsTimerWithoutKafkaProducer() {
         McpSchema.CallToolResult result = result(false);
 
-        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), null, metrics);
+        var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), null, metrics, null);
 
         assertThat(wrapped.apply(null, null)).isSameAs(result);
         assertThat(registry.get("mcp.tool.calls").tags("tool", "test_tool", "outcome", "ok")
@@ -155,7 +155,7 @@ class McpToolCallSeamTest {
 
         var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> {
             throw failure;
-        }), null, metrics);
+        }), null, metrics, null);
 
         assertThatThrownBy(() -> wrapped.apply(null, null)).isSameAs(failure);
         assertThat(registry.get("mcp.tool.calls").tags("tool", "test_tool", "outcome", "error")

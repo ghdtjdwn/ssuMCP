@@ -141,6 +141,19 @@ springdoc:
     path: /swagger-ui.html
 
 ssuai:
+  # Access events (ADR 0107). The key is the same secret as ssuAgent's USAGE_HMAC_KEY, so a person
+  # has one pseudonymous ref (u:<16 hex>) across chat and MCP. Without it every user is "anon".
+  access:
+    # Same value as ssuAgent USAGE_HMAC_KEY, so the pseudonymous user ref matches (ADR 0107).
+    hmac-key: ${SSUAI_USAGE_HMAC_KEY:}
+    hmac-key-file: ${SSUAI_USAGE_HMAC_KEY_FILE:}
+    # Optional DB-IP Lite files (CC BY 4.0). Without them location fields are "none".
+    geoip:
+      city-db: ${SSUAI_ACCESS_GEOIP_CITY_DB:}
+      asn-db: ${SSUAI_ACCESS_GEOIP_ASN_DB:}
+    store:
+      enabled: ${SSUAI_ACCESS_STORE_ENABLED:true}
+      queue-capacity: ${SSUAI_ACCESS_STORE_QUEUE_CAPACITY:20000}
   kafka:
     enabled: false
     bootstrap-servers: ${SSUAI_KAFKA_BOOTSTRAP_SERVERS:${SPRING_KAFKA_BOOTSTRAP_SERVERS:}}
@@ -268,6 +281,8 @@ ssuai:
     action-audit-days: ${SSUAI_RETENTION_ACTION_AUDIT_DAYS:180}
     reservation-outbox-days: ${SSUAI_RETENTION_RESERVATION_OUTBOX_DAYS:30}
     reservation-intent-days: ${SSUAI_RETENTION_RESERVATION_INTENT_DAYS:30}
+    # access_events + access_anon_daily: who/when/where/what, identifiable, private to this DB (ADR 0107).
+    access-event-days: ${SSUAI_RETENTION_ACCESS_EVENT_DAYS:365}
   academic-policy:
     # Official-source RAG refresh. The seed corpus is only a fast fallback;
     # scheduled refresh pulls rule.ssu.ac.kr / ssu.ac.kr source documents into

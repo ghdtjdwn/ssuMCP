@@ -120,7 +120,7 @@ public class SaintSsoCallbackController {
             }
 
             String code = authExchangeCodeStore.issue(student.getStudentId());
-            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, true);
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, true, identity.studentId(), null);
             return htmlRedirect(frontendReturn("code", code));
         } catch (SaintAuthFailedException exception) {
             authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);

@@ -48,6 +48,7 @@ ssuMCP 사용자인 숭실대 학생과, 연동된 프로바이더를 통해 시
 |--------|------|------|------|------|
 | **공개(Public)** | 오늘 학식, 도서관 도서 목록, 좌석 집계 수치 | 캐시/DB 자유롭게 | 내용 로깅 가능 | 좌석 수는 비개인 데이터이지만, 현재 upstream이 도서관 연동 세션을 요구한다. |
 | **개인(Personal)** | ssuAI 계정 이메일, 표시 이름, ssuAI 사용자 ID | DB (평문) | 사용자 ID만 로깅, 이메일·이름 절대 안 됨 | 표준 PII 처리. |
+| **개인(Personal)** — 접속 기록 | 학번, 이름, 학과, 접속 시간·동작·대략적 위치 | DB `access_events` (평문, 365일) | 로그 줄에는 가명 ref만 | VM 밖으로 나가지 않는다(ADR 0107). |
 | **민감(Sensitive)** | 수업 시간표, 성적, 졸업요건, LMS 과제, LMS 제출물 | DB, 소유자만 접근 | **내용 절대 로깅 안 됨**, "N건 조회" 수치만 가능 | 의료 기록과 동일한 수준으로 취급. |
 | **시크릿(Secret)** | u-SAINT·LMS 비밀번호, 장기 세션 쿠키, API 키, 서명 키, 암호화 키 | 환경 변수, KMS, 또는 암호화된 DB 컬럼 | **절대 로깅 안 됨** | 유출 시 즉시 교체. |
 
@@ -82,6 +83,8 @@ ssuMCP 사용자인 숭실대 학생과, 연동된 프로바이더를 통해 시
 | 프로바이더별 LLM 키 — `SSUAI_GEMINI_API_KEY`, `SSUAI_GROQ_API_KEY`, ... (10개 프로바이더) | Secret | 라이브 (채팅). 각 선택적; 키 없으면 해당 프로바이더 건너뜀 |
 | `SSUAI_JWT_SECRET` | Secret | 라이브: HS256 32바이트 이상; 빈 기본값 = 재시작마다 임시 랜덤이라 prod 토큰도 재시작 시 만료 |
 | `SSUAI_CREDENTIAL_ENCRYPTION_KEY` | Secret | 라이브: 프로덕션에서 연동된 SAINT/LMS/도서관 세션 자료 보호 |
+| `SSUAI_USAGE_HMAC_KEY` 또는 `SSUAI_USAGE_HMAC_KEY_FILE` | Secret | 접속 기록의 가명 `u:` ref 키(ADR 0107). ssuAgent `USAGE_HMAC_KEY`와 같은 값. 없으면 로그 줄의 사용자 `anon` |
+| `SSUAI_ACCESS_GEOIP_CITY_DB`, `SSUAI_ACCESS_GEOIP_ASN_DB` | Config | 접속 위치용 DB-IP Lite 파일 경로(선택). 없으면 위치 `none` |
 
 ### 커밋 전 보안 장치
 
@@ -100,7 +103,8 @@ gitleaks가 CI(`.github/workflows/security.yml`)에서 모든 PR과 `main` 푸�
 - HTTP 메서드, 라우트, 상태 코드, 지연 시간.
 - `traceId` (크로스 시스템 상관관계용).
 - 커넥터 이름 + 결과: `cache hit | cache miss | connector ok | connector failed`.
-- 내부 사용자 ID (ssuAI 계정의 대리 ID) — 학번·이메일·이름은 **절대 안 됨**.
+- 내부 사용자 ID (ssuAI 계정의 대리 ID) — 학번·이메일·이름은 **절대 안 됨**. 로그에서 사람을 가리키는 값은 접속 기록의 가명 `u:` ref만 쓴다(아래).
+  학번·이름이 남는 곳은 DB의 접속 기록 테이블뿐이다.
 - 수량과 형태: "12건의 과제 조회"는 가능하지만, 과제 내용은 안 됨.
 - 예외 타입과 스택 트레이스 — 단, 아래 카테고리는 제거해야 함.
 
@@ -116,6 +120,96 @@ gitleaks가 CI(`.github/workflows/security.yml`)에서 모든 PR과 `main` 푸�
 - 인증된 학교 페이지의 전체 HTML 응답 (위의 모든 내용이 포함되어 있다).
 - **MCP 인증 세션**: `mcp_session_id`, `state` (일회용 로그인 토큰), `sToken`, `sIdno`, `loginId`, 프로바이더 `principalKey` (학번 또는 도서관 키). `McpAuthSessionId.fingerprint()` (SHA-256 앞 8자리 hex)만 로깅한다.
 - **MCP 인증 실패**: upstream 예외의 `.getMessage()`가 사용자 대상 HTML·JSON 에러 메시지에 포함되어서는 안 된다. 정적 안전 문자열을 사용한다.
+
+### 접속 기록 (ADR 0107)
+
+누가·언제·어디서·무엇을 했는지는 일반 로그가 아니라 접속 기록으로만 남긴다. 한 사건이 두 곳에 남는다.
+
+- **무엇을 모으는가**: 학번, 이름, 학과, 그리고 접속마다 시간, 동작(도구 이름 또는 API 경로 템플릿), 결과, 클라이언트 종류,
+  IP로 찾은 국가·도시·통신사와 잘린 주소(IPv4 /24, IPv6 /48).
+- **왜**: 서비스를 누가 언제 어디서 쓰는지 알고, 오용과 장애를 조사하기 위해서다.
+- **어디에, 얼마나**
+  - 이 서비스의 PostgreSQL `access_events`: 학번·이름·학과 포함, **1년(365일)**. 식별 기록은 VM 밖으로 나가지 않는다.
+  - 로그 줄 `ssuai.access` → Grafana Cloud(일본 지역) Loki: **가명 ref만**, 14일. 학번·이름·학과·원시 IP는 없다.
+  - 로그인하지 않은 REST 요청은 사건마다 저장하지 않고 날짜별 수(`access_anon_daily`)만 1년 둔다.
+- **어디에도 모으지 않는 것**: 원시 IP, 비밀번호, 토큰, 쿠키, `mcp_session_id` 값, 도구 인자와 결과, query string,
+  구체 경로의 ID, 요청·응답 본문, 대화 내용, 성적·학적 조회 결과, 과목·파일 이름, 다른 학생의 정보, 원본 User-Agent.
+
+**로그 줄**은 한 줄 JSON이고 `{"kind":"access","v":1,`로 시작한다. 필드는 순서까지 고정이다.
+
+| 필드 | 값 |
+|---|---|
+| `kind`, `v` | `access`, `1` |
+| `ts` | UTC ISO-8601(밀리초) |
+| `service` | `ssumcp` \| `ssuagent` |
+| `type` | `request` \| `tool` \| `login` \| `session` \| `logout` \| `chat` |
+| `channel` | `web` \| `mcp` |
+| `user` | `u:<16 hex>`(가명) \| `anon` |
+| `session` | `s:<16 hex>`(묶음용 가명) \| `none` |
+| `client` | `browser` \| `ssuagent` \| `claude` \| `chatgpt` \| `cursor` \| `other` \| `unknown` |
+| `provider` | `saint` \| `lms` \| `library` \| `none` |
+| `action` | 도구 이름, `METHOD /경로/{템플릿}`(일치 없음은 `UNMATCHED`), `login`, `create`·`connect`·`disconnect`, `logout`·`unlink`. 96자 이하 |
+| `outcome` | `ok` \| `refused` \| `error` |
+| `status` | HTTP 상태 또는 도구 envelope 상태(ADR 0104). `[A-Z0-9_]` 32자 이하 |
+| `duration_ms` | 0 이상 정수 |
+| `ip_prefix` | IPv4 `/24`, IPv6 `/48`, `none` |
+| `geo_country` | ISO 국가 코드 \| `none` |
+| `geo_city` | 도시 이름(영문, 64자 이하) \| `none` |
+| `geo_lat`, `geo_lon` | 도시 중심 좌표(소수 둘째 자리) \| `null` |
+| `net_org` | 통신사(ASN 조직명, 96자 이하) \| `none` |
+| `via` | `direct`(브라우저) \| `server`(브라우저 아닌 클라이언트) \| `proxy`(호스팅 플랫폼 경유) \| `internal`(사내 Docker 망) |
+| `ua` | 브라우저는 `<종류> <주버전> <OS>`. 그 밖은 알려진 클라이언트 이름(`python-httpx`, `node`, `curl`, `claude-user`, `openai-mcp` 등 닫힌 목록)과 1~3자리 주버전. 목록에 없으면 `other` |
+| `rid` | 요청 ID(UUID 또는 32자리 hex) \| `none` |
+
+**DB 행**(`access_events`)은 같은 값에 `student_id`, `name`, `major`를 더한다. 가명 열 이름은 `user_ref`다(`USER`는 SQL 예약어).
+원시 IP 열은 없다.
+
+- **신원**
+  - 웹 요청은 JWT의 학번이다. MCP 요청은 로그인 때 `mcp_sessions.student_id`에 적은 학번을 1분 캐시로 읽는다.
+  - `student_id`는 SmartID가 확인한 u-SAINT·LMS 로그인만 정한다. 도서관 로그인 ID(사용자가 입력)는 신원을 바꾸지 않는다.
+  - 로그인하지 않은 웹 요청의 `session`은 `ip_prefix`·UA 요약·날짜로 만든다. 전체 IP로 만들지 않는다.
+  - 이름과 학과는 DB 기록기가 로그인 프로필, `students`, 그 학번의 최근 기록 순으로 채운다.
+  - `user`는 ssuAgent 사용량 원장과 같은 가명이다(HMAC-SHA256, 공유 키 `SSUAI_USAGE_HMAC_KEY`·`_FILE` = ssuAgent `USAGE_HMAC_KEY`).
+    키가 없으면 줄의 `user`는 모두 `anon`이다.
+- **위치**
+  - IP는 요청 횟수 제한과 같은 `ClientIpResolver`(신뢰 proxy 수 기준)로 정한다. 위조한 `X-Forwarded-For` 앞부분은 믿지 않는다.
+  - 앱이 로컬 DB-IP Lite 파일(CC BY 4.0, 「IP Geolocation by DB-IP」)로 국가·도시·통신사를 찾고 원시 IP는 버린다.
+- **안전장치**: 모든 값은 닫힌 집합이거나 길이·문자가 제한된다. Jackson이 직렬화하므로 헤더로 줄이나 필드를 위조할 수 없다.
+  줄에 학번, 이름, 학과, 원시 IP가 없다는 것을 테스트로 고정한다.
+- **기록은 요청을 막지 않는다**: DB 기록은 크기 제한 큐와 batch insert이고, 넘치거나 실패하면 버리고
+  `access_events_dropped_total{reason}`으로 센다.
+
+운영자 조회(서버에서 `psql`):
+
+```sql
+-- 날짜별·월별 이용자
+SELECT * FROM access_daily_actives WHERE kst_day >= current_date - 30 ORDER BY kst_day DESC;
+SELECT * FROM access_monthly_actives ORDER BY kst_month DESC;
+-- 그 시간에 누가 접속했나
+SELECT ts AT TIME ZONE 'Asia/Seoul' AS kst, student_id, name, type, action, client, geo_city, net_org
+FROM access_events WHERE ts >= '2026-12-01 09:00+09' AND ts < '2026-12-01 10:00+09' ORDER BY ts;
+-- 한 사람이 한 일(학번 또는 Grafana에서 본 ref)
+SELECT ts AT TIME ZONE 'Asia/Seoul' AS kst, type, action, outcome, client, geo_city
+FROM access_events WHERE user_ref = 'u:0123456789abcdef' ORDER BY ts DESC LIMIT 200;
+-- 사람 목록
+SELECT * FROM access_people ORDER BY last_seen DESC;
+```
+
+ssuAgent의 `agent_access_events`와 함께 볼 때는 같은 이름의 열을 골라 `UNION ALL` 한다.
+
+**한 사람의 삭제 요청**(처리방침의 삭제 요구). 서버에서 `psql`로 실행한다. 그 학번의 접속 기록만 지우고 다른 테이블은 건드리지 않는다.
+
+```sql
+BEGIN;
+SELECT count(*) FROM access_events WHERE student_id = '<학번>';   -- 지울 행 수 확인
+DELETE FROM access_events WHERE student_id = '<학번>';
+COMMIT;
+```
+
+- 같은 날 ssuAgent 컨테이너에서 `python -m ssu_agent.usage forget <학번> --apply`로 채팅 쪽 기록도 지운다(`--apply` 없이 실행하면 개수만 센다).
+- Grafana Cloud(Loki)의 가명 줄은 지울 수 없지만 14일 뒤 자동으로 사라진다. 그 줄에는 학번·이름·학과·원시 IP가 없다.
+- 익명 일별 집계(`access_anon_daily`)에는 개인 항목이 없다.
+- 그 사람의 MCP 세션이 아직 살아 있으면, 세션이 끝날 때까지 새 기록이 생길 수 있다. 로그아웃하거나 세션이 만료되면 멈춘다.
 
 ### 실용적인 구현 방법
 

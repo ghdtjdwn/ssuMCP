@@ -58,9 +58,14 @@ class McpToolCallMetrics {
         this.registry = registry;
     }
 
-    void record(String tool, McpSyncServerExchange exchange, McpSchema.CallToolResult result, long elapsedNanos) {
+    /** The classification both the metrics and the access event use. */
+    record Result(String outcome, String status, String client) {
+    }
+
+    Result record(String tool, McpSyncServerExchange exchange, McpSchema.CallToolResult result, long elapsedNanos) {
         String status = status(result);
         String outcome = "ERROR".equals(status) ? "error" : SUCCESS_STATUSES.contains(status) ? "ok" : "refused";
+        String client = client(exchange);
         Timer.builder(METRIC)
                 .description("MCP tool call latency by tool and outcome")
                 .tag("tool", tool)
@@ -72,9 +77,10 @@ class McpToolCallMetrics {
                 .tag("tool", tool)
                 .tag("outcome", outcome)
                 .tag("status", status)
-                .tag("client", client(exchange))
+                .tag("client", client)
                 .register(registry)
                 .increment();
+        return new Result(outcome, status, client);
     }
 
     /** A null result means the handler threw. */

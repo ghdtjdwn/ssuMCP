@@ -2,13 +2,16 @@ package com.ssuai.global.retention;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -26,6 +29,7 @@ import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentStatu
 import com.ssuai.domain.library.reservation.intent.LibraryReservationOutbox;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationOutboxRepository;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationWorker;
+import com.ssuai.global.access.AccessEventStore;
 
 /**
  * Real-schema verification of the retention sweep (ADR 0072): the eligibility predicates are
@@ -68,6 +72,12 @@ class DataRetentionJobIntegrationTests {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private AccessEventStore accessEventStore;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private LibraryReservationWorker worker;
@@ -137,6 +147,36 @@ class DataRetentionJobIntegrationTests {
     }
 
     @Test
+    void accessEventsAndAnonymousCountsKeepOneYear() {
+        accessEvent("20230001", NOW.minus(Duration.ofDays(400)));
+        accessEvent("20230002", NOW.minus(Duration.ofDays(300)));
+        LocalDate today = LocalDate.now();
+        anonymousCount(today.minusDays(400));
+        anonymousCount(today.minusDays(300));
+
+        job.cleanUp();
+
+        assertThat(jdbcTemplate.queryForList("select student_id from access_events where student_id like '2023000%'",
+                String.class)).containsExactly("20230002");
+        assertThat(jdbcTemplate.queryForList("select kst_day from access_anon_daily where action = 'GET /retention'",
+                LocalDate.class)).containsExactly(today.minusDays(300));
+    }
+
+    private void accessEvent(String studentId, Instant ts) {
+        jdbcTemplate.update("insert into access_events (ts, service, type, channel, student_id, user_ref, session,"
+                + " client, provider, action, outcome, status, duration_ms, ip_prefix, geo_country, geo_city, net_org,"
+                + " via, ua, rid) values (?, 'ssumcp', 'tool', 'mcp', ?, 'anon', 'none', 'claude', 'none',"
+                + " 'get_today_meal', 'ok', 'OK', 1, 'none', 'none', 'none', 'none', 'server', 'none', 'none')",
+                Timestamp.from(ts), studentId);
+    }
+
+    private void anonymousCount(LocalDate day) {
+        jdbcTemplate.update("insert into access_anon_daily (kst_day, service, channel, action, outcome, via, client,"
+                + " geo_country, events) values (?, 'ssumcp', 'web', 'GET /retention', 'ok', 'direct', 'browser',"
+                + " 'KR', 3)", day);
+    }
+
+    @Test
     void disabledFlagSkipsEverySweep() {
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         Long oldSuccess = template.execute(s -> actionAuditRepository.save(audit(ActionStatus.SUCCESS, ANCIENT)).getId());
@@ -149,6 +189,7 @@ class DataRetentionJobIntegrationTests {
                 actionAuditRepository,
                 outboxRepository,
                 intentRepository,
+                accessEventStore,
                 disabled,
                 LibrarySchedulerLeadership.noop(),
                 transactionManager,
@@ -167,6 +208,7 @@ class DataRetentionJobIntegrationTests {
         assertThat(properties.getActionAuditDays()).isEqualTo(180);
         assertThat(properties.getReservationOutboxDays()).isEqualTo(30);
         assertThat(properties.getReservationIntentDays()).isEqualTo(30);
+        assertThat(properties.getAccessEventDays()).isEqualTo(365);
     }
 
     private static ActionAudit audit(ActionStatus status, Instant createdAt) {
