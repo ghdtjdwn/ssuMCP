@@ -91,7 +91,7 @@ public class LibrarySeatRecommendationService {
                 throw e;
             }
             for (PyxisSeatInfo seat : roomData.seats()) {
-                liveSeats.add(new LiveSeat(ROOM_CODES.get(roomId), seat.label(), seat.status()));
+                liveSeats.add(new LiveSeat(ROOM_CODES.get(roomId), seat.label(), seat.status(), seat.externalSeatId()));
                 liveSeatItemsSeen++;
             }
         }
@@ -113,7 +113,7 @@ public class LibrarySeatRecommendationService {
                             return true;
                         })
                         .map(entry -> buildRecommendation(
-                                entry, seat.status(), effectivePreference)))
+                                entry, seat.externalSeatId(), seat.status(), effectivePreference)))
                 .sorted(Comparator
                         .comparingInt(LibrarySeatRecommendation::score).reversed()
                         .thenComparing(LibrarySeatRecommendation::seatId, LibrarySeatCatalogService::compareSeatIds))
@@ -156,12 +156,14 @@ public class LibrarySeatRecommendationService {
 
     private static LibrarySeatRecommendation buildRecommendation(
             LibrarySeatCatalogEntry entry,
+            int liveExternalSeatId,
             String status,
             LibrarySeatPreference preference) {
         Score score = score(entry.attributes(), preference);
         return new LibrarySeatRecommendation(
                 entry.seatId(),
-                entry.externalSeatId(),
+                // The live id is the reservation target; the static catalog id can go stale.
+                Integer.toString(liveExternalSeatId),
                 entry.label(),
                 entry.roomCode(),
                 entry.roomName(),
@@ -368,6 +370,6 @@ public class LibrarySeatRecommendationService {
     ) {
     }
 
-    private record LiveSeat(String roomCode, String label, String status) {
+    private record LiveSeat(String roomCode, String label, String status, int externalSeatId) {
     }
 }
