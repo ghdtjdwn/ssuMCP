@@ -17,6 +17,7 @@ import com.ssuai.domain.chat.service.ChatService;
 import com.ssuai.domain.library.auth.LibrarySessionKeyResolver;
 import com.ssuai.domain.library.mcp.LibraryToolContext;
 import com.ssuai.global.auth.AuthAttributes;
+import com.ssuai.global.exception.UnauthorizedException;
 import com.ssuai.global.response.ApiResponse;
 
 @RestController
@@ -39,22 +40,18 @@ public class ChatController {
             HttpServletRequest httpRequest) {
         String conversationId = resolveConversationId(request.conversationId());
         String studentId = (String) httpRequest.getAttribute(AuthAttributes.STUDENT_ID);
+        // Every reply spends LLM quota, so the chatbot is for signed-in students only.
+        if (studentId == null || studentId.isBlank()) {
+            throw new UnauthorizedException();
+        }
         // The private library loan tool looks up the Pyxis token by LibrarySessionStore key,
-        // which is now the persistent library-session cookie, not this servlet session id
-        // (ADR 0096) — resolve it separately so chat-invoked
-        // library tools keep working across redeploys/pod switches the same as the REST paths.
-        // Resolved BEFORE the owner-scoping getSession() below: otherwise the resolver's legacy
-        // servlet-session fallback would pick up the session id that getSession() just minted —
-        // a key that was never bound in the store.
+        // which is the persistent library-session cookie, not the servlet session id
+        // (ADR 0096) — resolve it separately so chat-invoked library tools keep working
+        // across redeploys/pod switches the same as the REST paths.
         String librarySessionKey = librarySessionKeyResolver.resolve(httpRequest).orElse(null);
-        String sessionKey = httpRequest.getSession().getId();
-        // Isolate conversation memory per owner: the authenticated student
-        // when present, else the server session so anonymous callers are
-        // still scoped to their own session and can never read another
-        // owner's history by passing/guessing their conversationId.
-        String owner = studentId != null && !studentId.isBlank() ? studentId : sessionKey;
         try (LibraryToolContext.Scope ignored = LibraryToolContext.withSessionKey(librarySessionKey)) {
-            ChatResponse response = chatService.reply(owner, conversationId, request.message(), studentId);
+            // Conversation memory is isolated per owner: the authenticated student.
+            ChatResponse response = chatService.reply(studentId, conversationId, request.message(), studentId);
             return ApiResponse.success(response);
         }
     }
