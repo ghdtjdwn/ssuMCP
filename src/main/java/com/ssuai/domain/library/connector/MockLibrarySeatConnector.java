@@ -26,6 +26,9 @@ public class MockLibrarySeatConnector implements LibrarySeatConnector {
     @Override
     public LibrarySeatStatusResponse fetchSeatStatus(LibraryFloor floor, String token) {
         return switch (floor) {
+            case B1 -> snapshot(floor, 164, 120, 44, 0, List.of(
+                    zone("스터디존(B1)", "B1-A", "A", 120, 44, 0)
+            ));
             case F2 -> snapshot(floor, 344, 230, 112, 2, List.of(
                     zone("숭실스퀘어ON(2F)", "2-A", "A", 75, 35, 2),
                     zone("오픈열람실(2F)", "2-B", "B", 155, 77, 0)

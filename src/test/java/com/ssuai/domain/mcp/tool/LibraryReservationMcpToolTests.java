@@ -162,6 +162,22 @@ class LibraryReservationMcpToolTests {
         verifyNoInteractions(actionService);
     }
 
+    @Test
+    void doesNotPrepareASeatInARoomOutOfItsReservablePeriod() {
+        stubLinkedSession();
+        liveSeat(3358, 60, "숭실멀티라운지(5F)", "1", "closed");
+
+        McpPrivateToolResponse<LibraryPrepareResult> response =
+                tool.prepareReserveLibrarySeat(SESSION_ID, "3358");
+
+        assertThat(response.data().code()).isEqualTo("SEAT_UNAVAILABLE");
+        assertThat(response.data().actionId()).isNull();
+        assertThat(response.data().message()).contains("숭실멀티라운지(5F) 1번 좌석")
+                .contains("예약을 받지 않는 기간")
+                .doesNotContain("wait_for_library_seat");
+        verifyNoInteractions(actionService);
+    }
+
     private void liveSeat(long id, int roomId, String roomName, String label, String status) {
         when(availableSeatsService.findSeat(eq(id), eq(SESSION_KEY), any()))
                 .thenReturn(Optional.of(new LiveSeatLocation(

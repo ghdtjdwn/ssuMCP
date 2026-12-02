@@ -33,6 +33,9 @@ public class LibraryReservationPreferenceNormalizer {
             return null;
         }
         String normalized = preferredFloor.trim().toUpperCase(Locale.ROOT);
+        if (normalized.equals("B1") || normalized.equals("B1F") || normalized.equals("-1")) {
+            return "-1";
+        }
         if (normalized.endsWith("F")) {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
@@ -44,7 +47,7 @@ public class LibraryReservationPreferenceNormalizer {
         } catch (NumberFormatException ignored) {
             // handled below
         }
-        throw new IllegalArgumentException("floor must be one of 2, 5, 6, 2F, 5F, or 6F.");
+        throw new IllegalArgumentException("floor must be one of B1, 2, 5, 6, 2F, 5F, or 6F.");
     }
 
     public String normalizeRoomIds(String roomIds) {

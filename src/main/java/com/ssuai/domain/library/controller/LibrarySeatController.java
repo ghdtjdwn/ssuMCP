@@ -37,7 +37,7 @@ public class LibrarySeatController {
     public ApiResponse<LibrarySeatStatusResponse> getSeatStatus(
             @RequestParam
             @Parameter(
-                    description = "Library floor code. Allowed values: 2, 5, 6.",
+                    description = "Library floor code. Allowed values: -1 (B1), 2, 5, 6.",
                     required = true,
                     example = "2"
             )
@@ -52,7 +52,7 @@ public class LibrarySeatController {
     public SseEmitter streamSeatEvents(
             @RequestParam
             @Parameter(
-                    description = "Library floor code. Allowed values: 2, 5, 6.",
+                    description = "Library floor code. Allowed values: -1 (B1), 2, 5, 6.",
                     required = true,
                     example = "2"
             )

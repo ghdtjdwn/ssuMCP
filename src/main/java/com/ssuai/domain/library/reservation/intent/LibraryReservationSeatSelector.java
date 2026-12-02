@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import com.ssuai.domain.library.connector.LibrarySeatConnector;
 import com.ssuai.domain.library.dto.LibraryAllAvailableSeatsResponse;
 import com.ssuai.domain.library.dto.LibraryAllAvailableSeatsRoomSummary;
+import com.ssuai.domain.library.dto.LibraryFloor;
 import com.ssuai.domain.library.dto.PyxisSeatInfo;
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogEntry;
 import com.ssuai.domain.library.recommendation.LibrarySeatCatalogService;
@@ -175,18 +176,16 @@ public class LibraryReservationSeatSelector {
     }
 
     private boolean matchesCatalogFilters(long externalSeatId, int roomId, Integer floor, Set<String> attributes) {
-        if (floor == null && attributes.isEmpty()) {
+        // The floor comes from the room, so floors without a seat catalog (B1) still match.
+        if (floor != null && !LibraryFloor.ofRoomId(roomId).map(f -> f.code() == floor).orElse(false)) {
+            return false;
+        }
+        if (attributes.isEmpty()) {
             return true;
         }
         Optional<LibrarySeatCatalogEntry> entry =
                 catalogService.findByExternalSeatId(Long.toString(externalSeatId), roomId);
-        if (entry.isEmpty()) {
-            return false;
-        }
-        if (floor != null && entry.get().floor() != floor) {
-            return false;
-        }
-        return entry.get().attributes().tags().containsAll(attributes);
+        return entry.isPresent() && entry.get().attributes().tags().containsAll(attributes);
     }
 
     private static Integer parseFloor(String floor) {

@@ -77,7 +77,7 @@
         "properties": {
           "floor": {
             "type": "integer",
-            "description": "층 번호. 가능한 값: 2, 5, 6"
+            "description": "층 번호. 가능한 값: -1 (지하 1층 스터디존), 2, 5, 6"
           },
           "compact": {
             "type": "boolean",
@@ -685,7 +685,7 @@
         "properties": {
           "floor": {
             "type": "integer",
-            "description": "층 번호. 가능한 값: 2, 5, 6"
+            "description": "층 번호. 가능한 값: -1 (지하 1층 스터디존), 2, 5, 6"
           },
           "window": {
             "type": "boolean",

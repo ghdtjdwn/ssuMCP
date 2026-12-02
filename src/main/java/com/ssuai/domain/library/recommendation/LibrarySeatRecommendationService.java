@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.springframework.stereotype.Service;
 
@@ -24,22 +25,15 @@ public class LibrarySeatRecommendationService {
     private static final int BASE_AVAILABLE_SCORE = 50;
     public static final String GRADUATE_ONLY_AUDIENCE = "graduate_only";
 
-    private static final Map<LibraryFloor, List<Integer>> FLOOR_ROOMS;
     private static final Map<Integer, String> ROOM_CODES = Map.of(
             53, "soongsil-square-on",
             54, "open-reading-2f",
             57, "maru-reading",
             58, "graduate-reading",
             59, "recliner-5f",
-            60, "multi-lounge-5f");
+            60, "multi-lounge-5f",
+            62, "basement-reading-b1");
 
-    static {
-        Map<LibraryFloor, List<Integer>> m = new LinkedHashMap<>();
-        m.put(LibraryFloor.F2, List.of(53, 54));
-        m.put(LibraryFloor.F5, List.of(59, 60));
-        m.put(LibraryFloor.F6, List.of(57, 58));
-        FLOOR_ROOMS = Collections.unmodifiableMap(m);
-    }
 
     private final LibraryAvailableSeatsService availableSeatsService;
     private final LibrarySeatCatalogService catalogService;
@@ -76,7 +70,10 @@ public class LibrarySeatRecommendationService {
                 ? new LibrarySeatPreference(null, null, null, null, null, null)
                 : preference;
 
-        List<Integer> roomIds = FLOOR_ROOMS.getOrDefault(floor, List.of());
+        List<Integer> roomIds = floor.roomIds();
+        // A floor with no seat-level catalog yet (B1) is still reservable: rank its live seats
+        // without attributes instead of dropping every seat.
+        boolean uncatalogedFloor = catalogService.entriesFor(floor).isEmpty();
         List<LiveSeat> liveSeats = new ArrayList<>();
         int liveSeatItemsSeen = 0;
 
@@ -91,7 +88,8 @@ public class LibrarySeatRecommendationService {
                 throw e;
             }
             for (PyxisSeatInfo seat : roomData.seats()) {
-                liveSeats.add(new LiveSeat(ROOM_CODES.get(roomId), seat.label(), seat.status(), seat.externalSeatId()));
+                liveSeats.add(new LiveSeat(
+                        ROOM_CODES.get(roomId), roomData.roomName(), seat.label(), seat.status(), seat.externalSeatId()));
                 liveSeatItemsSeen++;
             }
         }
@@ -101,10 +99,17 @@ public class LibrarySeatRecommendationService {
                 .filter("available"::equals)
                 .count();
 
+        int liveClosed = (int) liveSeats.stream()
+                .map(LiveSeat::status)
+                .filter(LibraryAvailableSeatsService.CLOSED_STATUS::equals)
+                .count();
+
         Set<String> excludedRooms = new LinkedHashSet<>();
         List<LibrarySeatRecommendation> allRecommendations = liveSeats.stream()
                 .filter(seat -> "available".equals(seat.status()))
-                .flatMap(seat -> catalogService.find(floor, seat.roomCode(), seat.label()).stream()
+                .flatMap(seat -> uncatalogedFloor
+                        ? Stream.of(uncatalogedRecommendation(seat, effectivePreference))
+                        : catalogService.find(floor, seat.roomCode(), seat.label()).stream()
                         .filter(entry -> {
                             if (!withGraduateOnly && GRADUATE_ONLY_AUDIENCE.equals(entry.audience())) {
                                 excludedRooms.add(entry.roomName());
@@ -145,13 +150,40 @@ public class LibrarySeatRecommendationService {
                 floor.displayLabel(),
                 limit,
                 source,
-                messageFor(liveSeatItemsSeen, liveAvailable, allRecommendations, effectivePreference, excludedRooms),
+                messageFor(liveSeatItemsSeen, liveAvailable, liveClosed, allRecommendations, effectivePreference, excludedRooms),
                 List.copyOf(excludedRooms),
                 warnings,
                 limited,
                 true,
                 effectivePreference.requestedCount(),
                 "POSITIVE_ONLY");
+    }
+
+    private static LibrarySeatRecommendation uncatalogedRecommendation(
+            LiveSeat seat, LibrarySeatPreference preference) {
+        LibrarySeatAttributes unknown = new LibrarySeatAttributes(false, false, false, false, false, false);
+        Score score = score(unknown, preference);
+        return new LibrarySeatRecommendation(
+                seat.label(),
+                Integer.toString(seat.externalSeatId()),
+                seat.label(),
+                seat.roomCode(),
+                seat.roomName(),
+                null,
+                null,
+                null,
+                seat.status(),
+                score.value(),
+                score.matchedPreferences(),
+                score.missingPreferences(),
+                unknown,
+                "좌석 위치·속성 정보가 아직 없는 공간입니다.",
+                preference.requestedCount(),
+                score.matchedPreferences().size(),
+                score.unknownPreferences(),
+                attributeStates(unknown),
+                score.confidence(),
+                score.attributeCoverage());
     }
 
     private static LibrarySeatRecommendation buildRecommendation(
@@ -317,6 +349,7 @@ public class LibrarySeatRecommendationService {
     private static String messageFor(
             int liveSeatItemsSeen,
             int liveAvailable,
+            int liveClosed,
             List<LibrarySeatRecommendation> recommendations,
             LibrarySeatPreference preference,
             Set<String> excludedRooms) {
@@ -326,6 +359,9 @@ public class LibrarySeatRecommendationService {
                         + ")은 기본 제외했습니다. 포함하려면 include_graduate_only=true.";
         if (liveSeatItemsSeen == 0) {
             return "No per-seat data was returned for the requested floor. The library may be closed.";
+        }
+        if (liveAvailable == 0 && liveClosed > 0) {
+            return "이 층 열람실은 지금 예약을 받지 않는 기간입니다. 다른 층을 확인하세요.";
         }
         if (liveAvailable == 0) {
             return "All seats on this floor are currently occupied.";
@@ -370,6 +406,6 @@ public class LibrarySeatRecommendationService {
     ) {
     }
 
-    private record LiveSeat(String roomCode, String label, String status, int externalSeatId) {
+    private record LiveSeat(String roomCode, String roomName, String label, String status, int externalSeatId) {
     }
 }

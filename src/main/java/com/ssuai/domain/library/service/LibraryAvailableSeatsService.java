@@ -1,11 +1,13 @@
 package com.ssuai.domain.library.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
@@ -13,10 +15,12 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.ssuai.domain.library.auth.LibrarySessionStore;
+import com.ssuai.domain.library.connector.LibrarySeatConnector;
 import com.ssuai.domain.library.dto.LibraryAllAvailableSeatsResponse;
 import com.ssuai.domain.library.dto.LibraryAllAvailableSeatsRoomSummary;
 import com.ssuai.domain.library.dto.LibraryRoomAvailableSeatsResponse;
@@ -43,18 +47,81 @@ public class LibraryAvailableSeatsService {
         ROOM_NAMES = Collections.unmodifiableMap(m);
     }
 
+    /** Seat status for every seat of a room the public list marks as not taking reservations. */
+    public static final String CLOSED_STATUS = "closed";
+    // The room list changes only at opening and closing hours.
+    private static final Duration CLOSED_ROOMS_TTL = Duration.ofMinutes(1);
+
     private final LibraryRoomSeatCache roomSeatCache;
     private final LibrarySessionStore sessionStore;
     private final boolean authRequired;
+    private final LibrarySeatConnector seatConnector;
+    private volatile ClosedRooms closedRooms;
 
     public LibraryAvailableSeatsService(
             LibraryRoomSeatCache roomSeatCache,
             LibrarySessionStore sessionStore,
-            @Value("${ssuai.connector.library-seat:mock}") String connectorMode
+            String connectorMode
+    ) {
+        this(roomSeatCache, sessionStore, connectorMode, null);
+    }
+
+    @Autowired
+    public LibraryAvailableSeatsService(
+            LibraryRoomSeatCache roomSeatCache,
+            LibrarySessionStore sessionStore,
+            @Value("${ssuai.connector.library-seat:mock}") String connectorMode,
+            LibrarySeatConnector seatConnector
     ) {
         this.roomSeatCache = roomSeatCache;
         this.sessionStore = sessionStore;
         this.authRequired = "real".equalsIgnoreCase(connectorMode);
+        this.seatConnector = seatConnector;
+    }
+
+    /**
+     * Live seats of a room. A closed room (e.g. 숭실멀티라운지 out of season) still lists every seat as
+     * available and only fails at reservation, so its seats are reported as {@link #CLOSED_STATUS}.
+     */
+    private List<PyxisSeatInfo> seats(int roomId, String token) {
+        return seats(roomId, token, closedRoomIds());
+    }
+
+    private List<PyxisSeatInfo> seats(int roomId, String token, Set<Integer> closedRoomIds) {
+        List<PyxisSeatInfo> seats = roomSeatCache.get(roomId, token);
+        if (!closedRoomIds.contains(roomId)) {
+            return seats;
+        }
+        return seats.stream()
+                .map(seat -> "available".equals(seat.status())
+                        ? new PyxisSeatInfo(seat.externalSeatId(), seat.label(), seat.seatType(),
+                                CLOSED_STATUS, seat.remainingTime(), seat.chargeTime())
+                        : seat)
+                .toList();
+    }
+
+    /** Fails open: when the room list cannot be read, no room is treated as closed. */
+    private Set<Integer> closedRoomIds() {
+        if (seatConnector == null) {
+            return Set.of();
+        }
+        Instant now = Instant.now();
+        ClosedRooms cached = closedRooms;
+        if (cached != null && cached.fetchedAt().plus(CLOSED_ROOMS_TTL).isAfter(now)) {
+            return cached.roomIds();
+        }
+        Set<Integer> roomIds;
+        try {
+            roomIds = seatConnector.fetchClosedRoomIds(null);  // the room list is public
+        } catch (RuntimeException exception) {
+            log.warn("library room list unavailable: error={}", exception.getClass().getSimpleName());
+            roomIds = Set.of();
+        }
+        closedRooms = new ClosedRooms(now, roomIds);
+        return roomIds;
+    }
+
+    private record ClosedRooms(Instant fetchedAt, Set<Integer> roomIds) {
     }
 
     public LibraryAllAvailableSeatsResponse getAllAvailableSeats(String sessionKey) {
@@ -70,12 +137,14 @@ public class LibraryAvailableSeatsService {
         // each is an independent upstream round-trip, so serial fetches paid ~7x
         // the latency. Virtual threads (Java 21) fit blocking I/O fan-out without a
         // shared pool to size or starve; the try-with-resources joins all tasks.
+        // One room-list read for the whole fan-out, not one per room.
+        Set<Integer> closedRoomIds = closedRoomIds();
         List<LibraryAllAvailableSeatsRoomSummary> rooms;
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<CompletableFuture<LibraryAllAvailableSeatsRoomSummary>> futures = ALL_ROOM_IDS.stream()
                     .map(roomId -> CompletableFuture.supplyAsync(() -> {
                         log.debug("fetching per-seat data: roomId={}", roomId);
-                        return toRoomSummary(roomId, roomSeatCache.get(roomId, token), page);
+                        return toRoomSummary(roomId, seats(roomId, token, closedRoomIds), page);
                     }, executor))
                     .toList();
             try {
@@ -128,7 +197,7 @@ public class LibraryAvailableSeatsService {
         String token = resolveToken(sessionKey);
         SeatPage page = SeatPage.of(compact, offset, limit);
         log.debug("fetching per-seat data: roomId={}", roomId);
-        List<PyxisSeatInfo> seats = roomSeatCache.get(roomId, token);
+        List<PyxisSeatInfo> seats = seats(roomId, token);
         return toRoomDetailResponse(roomId, seats, page);
     }
 
@@ -142,11 +211,12 @@ public class LibraryAvailableSeatsService {
      */
     public Optional<LiveSeatLocation> findSeat(long externalSeatId, String sessionKey, Integer hintRoomId) {
         String token = resolveToken(sessionKey);
+        Set<Integer> closedRoomIds = closedRoomIds();
         List<Integer> order = ALL_ROOM_IDS.stream()
                 .sorted((a, b) -> Boolean.compare(!a.equals(hintRoomId), !b.equals(hintRoomId)))
                 .toList();
         for (int roomId : order) {
-            Optional<PyxisSeatInfo> seat = roomSeatCache.get(roomId, token).stream()
+            Optional<PyxisSeatInfo> seat = seats(roomId, token, closedRoomIds).stream()
                     .filter(candidate -> candidate.externalSeatId() == externalSeatId)
                     .findFirst();
             if (seat.isPresent()) {

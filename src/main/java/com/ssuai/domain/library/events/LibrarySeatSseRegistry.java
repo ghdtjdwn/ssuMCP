@@ -1,5 +1,7 @@
 package com.ssuai.domain.library.events;
 
+import com.ssuai.domain.library.dto.LibraryFloor;
+
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -124,16 +126,7 @@ public class LibrarySeatSseRegistry {
     }
 
     private int getFloorCodeFromRoomId(int roomId) {
-        if (roomId == 53 || roomId == 54) {
-            return 2;
-        }
-        if (roomId == 59 || roomId == 60) {
-            return 5;
-        }
-        if (roomId == 57 || roomId == 58) {
-            return 6;
-        }
-        return 0;
+        return LibraryFloor.ofRoomId(roomId).map(LibraryFloor::code).orElse(0);
     }
 
     // Package-private method for testing

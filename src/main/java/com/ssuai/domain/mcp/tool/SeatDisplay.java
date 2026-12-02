@@ -42,6 +42,13 @@ final class SeatDisplay {
                     externalSeatId)));
         }
         LiveSeatLocation seat = found.get();
+        if (LibraryAvailableSeatsService.CLOSED_STATUS.equals(seat.seat().status())) {
+            // A wait would never be served there: the selector skips rooms out of their period.
+            return new Resolution(seat, LibraryPrepareResult.seatUnavailable(String.format(
+                    "%s은(는) 열람실이 지금 예약을 받지 않는 기간이라 예약을 준비하지 않았습니다. "
+                            + "다른 열람실의 좌석을 recommend_library_seats로 다시 고르세요.",
+                    describe(seat))));
+        }
         if (!"available".equals(seat.seat().status())) {
             return new Resolution(seat, LibraryPrepareResult.seatUnavailable(String.format(
                     "%s 지금 예약할 수 없어 예약을 준비하지 않았습니다(%s). "

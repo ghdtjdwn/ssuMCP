@@ -60,7 +60,7 @@ class LibrarySeatMcpToolTests {
     void rejectsMissingFloorWithKoreanMessage() {
         assertThatThrownBy(() -> tool.getLibrarySeatStatus(null, null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+                .hasMessage("floor: 필수 값입니다. 가능한 값: -1, 2, 5, 6.");
     }
 
     @Test

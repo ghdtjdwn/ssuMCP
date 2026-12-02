@@ -40,7 +40,7 @@ public class LibrarySeatRecommendationMcpTool {
                     + "mcp_session_id 필요(LIBRARY 로그인)."
     )
     public McpPrivateToolResponse<LibrarySeatRecommendationResponse> recommendLibrarySeats(
-            @ToolParam(description = "조회할 도서관 층 코드. 가능한 값: 2, 5, 6.")
+            @ToolParam(description = "조회할 도서관 층 코드. 가능한 값: -1 (지하 1층 스터디존), 2, 5, 6.")
             Integer floor,
             @ToolParam(description = "true면 창가 좌석 선호, false면 회피.", required = false)
             Boolean window,
@@ -63,7 +63,7 @@ public class LibrarySeatRecommendationMcpTool {
             String mcp_session_id
     ) {
         if (floor == null) {
-            throw new IllegalArgumentException("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+            throw new IllegalArgumentException("floor: 필수 값입니다. 가능한 값: -1, 2, 5, 6.");
         }
         LibraryFloor target = LibraryFloor.fromCode(floor);
         LibrarySeatPreference preference = new LibrarySeatPreference(

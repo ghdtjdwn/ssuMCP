@@ -251,7 +251,7 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `read_lms_syllabus` | 과목 강의계획서 텍스트(평가 비율 표·주차 계획) | LMS | `mcp_session_id`, `course_id`, `term_id`·`cursor`·`max_chars` (선택) |
 | `prepare_lms_material_export` | 선택 자료 내보내기 준비 (용량/개수 제한 검증 및 ActionAudit 생성). content_id는 `get_my_lms_courses` 응답에 포함됨 | LMS | `mcp_session_id`, `content_ids`, `term_id` (선택) |
 | `confirm_lms_material_export` | 내보내기 최종 승인 및 다운로드 링크 발급 (기본 20분, `SSUAI_LMS_EXPORT_DOWNLOAD_TTL` 설정 가능) | LMS | `mcp_session_id` |
-| `get_library_seat_status` | 도서관 층별 공개 좌석 현황 (room-level) | 불필요 | `floor` (2/5/6), `compact` (선택) |
+| `get_library_seat_status` | 도서관 층별 공개 좌석 현황 (room-level) | 불필요 | `floor` (-1=지하 1층 스터디존/2/5/6), `compact` (선택) |
 | `get_library_available_seats` | 전체 7개 열람실 live per-seat 가용 좌석 요약. externalSeatId 목록 포함 | LIBRARY | `mcp_session_id` |
 | `get_room_available_seats` | 특정 열람실 per-seat 상태 목록 (available/occupied/away/inactive, remainingTime) | LIBRARY | `room_id`, `mcp_session_id` |
 | `recommend_library_seats` | 선호도 기반 좌석 추천. live availability와 정적 좌석 카탈로그를 결합. 대학원 전용 열람실은 기본 제외(`excludedRooms`로 보고), `include_graduate_only=true`로 포함 가능(경고 동반) | LIBRARY | `floor`, `window`, `outlet`, `standing`, `edge`, `quiet`, `near_entrance`, `include_graduate_only`, `limit`, `mcp_session_id` |

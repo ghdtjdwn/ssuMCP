@@ -17,6 +17,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import com.ssuai.domain.library.auth.LibrarySessionStore;
+import com.ssuai.domain.library.connector.LibrarySeatConnector;
 import com.ssuai.domain.library.dto.LibraryAllAvailableSeatsResponse;
 import com.ssuai.domain.library.dto.LibraryRoomAvailableSeatsResponse;
 import com.ssuai.domain.library.dto.PyxisSeatInfo;
@@ -47,6 +48,26 @@ class LibraryAvailableSeatsServiceTests {
                 + response.inactiveSeats() + response.otherSeats())
                 .isEqualTo(response.physicalTotalSeats());
         verify(cache).get(57, null);
+    }
+
+    @Test
+    void seatsOfARoomOutOfItsReservablePeriodAreReportedClosed() {
+        LibraryRoomSeatCache cache = mock(LibraryRoomSeatCache.class);
+        LibrarySeatConnector connector = mock(LibrarySeatConnector.class);
+        when(connector.fetchClosedRoomIds(null)).thenReturn(java.util.Set.of(60));
+        LibraryAvailableSeatsService service = new LibraryAvailableSeatsService(
+                cache, mock(LibrarySessionStore.class), "mock", connector);
+        when(cache.get(eq(60), isNull())).thenReturn(List.of(
+                new PyxisSeatInfo(3358, "1", "일반용", "available", 0, 0)));
+
+        LibraryRoomAvailableSeatsResponse response = service.getRoomAvailableSeats(60, "session");
+
+        assertThat(response.availableSeats()).isZero();
+        assertThat(response.seats()).singleElement()
+                .extracting(PyxisSeatInfo::status)
+                .isEqualTo(LibraryAvailableSeatsService.CLOSED_STATUS);
+        assertThat(service.findSeat(3358, "session", 60))
+                .hasValueSatisfying(found -> assertThat(found.seat().status()).isEqualTo("closed"));
     }
 
     @Test

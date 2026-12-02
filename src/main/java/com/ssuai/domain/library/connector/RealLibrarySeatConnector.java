@@ -223,13 +223,18 @@ public class RealLibrarySeatConnector implements LibrarySeatConnector {
         List<LibrarySeatZone> zones = new ArrayList<>();
 
         for (JsonNode room : list) {
-            if (room.path("floor").asInt(Integer.MIN_VALUE) != requestedFloor.code()) {
+            if (room.path("floor").asInt(Integer.MIN_VALUE) != requestedFloor.upstreamFloor()) {
                 continue;
             }
             JsonNode seats = room.path("seats");
             int roomId       = room.path("id").asInt(-1);
             int roomTotal    = seats.path("total").asInt(0);
-            int roomAvail    = seats.path("available").asInt(0);
+            // A room out of its reservable period still reports every seat as available.
+            boolean closed   = room.path("isChargeable").isBoolean() && !room.path("isChargeable").asBoolean();
+            String unavailableMessage = closed
+                    ? textOr(room.path("unableMessage"), "지금은 예약을 받지 않는 기간입니다.")
+                    : null;
+            int roomAvail    = closed ? 0 : seats.path("available").asInt(0);
             int roomOccupied = seats.path("occupied").asInt(0);
             int roomAway     = seats.path("away").asInt(0);
             int roomWaiting  = seats.path("waiting").asInt(0);
@@ -265,7 +270,8 @@ public class RealLibrarySeatConnector implements LibrarySeatConnector {
                     roomFixed,
                     roomOther,
                     seatCodes,
-                    List.of()));
+                    List.of(),
+                    unavailableMessage));
         }
 
         if (activeSeats == 0 && zones.isEmpty()) {

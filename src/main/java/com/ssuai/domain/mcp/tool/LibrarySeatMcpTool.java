@@ -33,13 +33,13 @@ public class LibrarySeatMcpTool {
                     + "이 도구는 읽기 전용이며, 좌석 예약은 별도의 동작 도구로 분리되어 있습니다."
     )
     public Object getLibrarySeatStatus(
-            @ToolParam(description = "조회할 도서관 층 코드. 가능한 값: 2 (2층), 5 (5층), 6 (6층).")
+            @ToolParam(description = "조회할 도서관 층 코드. 가능한 값: -1 (지하 1층 스터디존), 2 (2층), 5 (5층), 6 (6층).")
             Integer floor,
             @ToolParam(description = "compact=true: 전체/가용/예약 수치만 반환 (층 요약). compact=false(기본): 구역별 상세 포함.", required = false)
             Boolean compact
     ) {
         if (floor == null) {
-            throw new IllegalArgumentException("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+            throw new IllegalArgumentException("floor: 필수 값입니다. 가능한 값: -1, 2, 5, 6.");
         }
         LibraryFloor target = LibraryFloor.fromCode(floor);
         boolean isCompact = Boolean.TRUE.equals(compact);

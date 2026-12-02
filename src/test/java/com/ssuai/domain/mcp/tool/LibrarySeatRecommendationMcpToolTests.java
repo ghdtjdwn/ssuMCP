@@ -97,7 +97,7 @@ class LibrarySeatRecommendationMcpToolTests {
         assertThatThrownBy(() ->
                 tool.recommendLibrarySeats(null, null, null, null, null, null, null, null, null, SESSION_ID))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("floor: 필수 값입니다. 가능한 값: 2, 5, 6.");
+                .hasMessage("floor: 필수 값입니다. 가능한 값: -1, 2, 5, 6.");
         verify(authHelper, never()).principalKey(any(), any());
     }
 

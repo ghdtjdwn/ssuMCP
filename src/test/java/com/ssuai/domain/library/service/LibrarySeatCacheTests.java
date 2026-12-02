@@ -199,6 +199,7 @@ class LibrarySeatCacheTests {
                 case F2 -> f2Calls;
                 case F5 -> f5Calls;
                 case F6 -> f6Calls;
+                case B1 -> throw new IllegalArgumentException("B1 is not used by these tests");
             };
         }
     }

@@ -49,7 +49,7 @@ public class LibraryWaitMcpTool {
     public McpPrivateToolResponse<String> waitForLibrarySeat(
             @ToolParam(required = false, description = "선택 MCP session ID. 생략하면 현재 MCP transport에 안전하게 바인딩된 세션을 사용합니다.")
             String mcp_session_id,
-            @ToolParam(required = false, description = "선호 층: 2, 5, 6, 2F, 5F, 6F 중 하나.")
+            @ToolParam(required = false, description = "선호 층: B1, 2, 5, 6, 2F, 5F, 6F 중 하나.")
             String floor,
             @ToolParam(required = false, description = "선호 Pyxis room ID. JSON 배열 또는 CSV 형식, 예: [57,58] 또는 57,58.")
             String room_ids,
