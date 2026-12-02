@@ -509,7 +509,7 @@ ssuAI 의 가장 중요한 write tool 범위는 도서관 좌석 예약/이석/�
 - 모든 write tool 은 **`prepare_X` + 공용 `confirm_action(mcp_session_id, action_id?)`** 두 개의 MCP tool 로 노출한다. `action_id` 는 선택값이며 `prepare_X` 응답의 `actionId` 를 넘기면 특정 액션을 지정 확정한다(하위 호환: 생략 가능).
 - `prepare_X` 가 정확한 dry-run 문구를 반환하고 `action_audit` 에 MCP session owner가 포함된 `PENDING` row 를 기록한다. 같은 `(owner, actionType, targetKey)`의 직전 PENDING만 `SUPERSEDED`로 전이된다. 서로 다른 대상의 action은 공존할 수 있으므로 owner-wide supersede를 가정하면 안 된다.
 - `confirm_action` 은 (지정 시) `action_id` 의 MCP session owner·PENDING·미만료를 행 락 WHERE 절로 재검증해 그 액션만 실행하고, 타 owner·미존재·이미 처리/만료는 `NO_PENDING_ACTION`으로 거부하며 다른 액션으로 폴백하지 않는다. 생략 시 활성 PENDING 0건→`NO_PENDING_ACTION`, 다수→`ACTION_CONFLICT`와 action_id 요구, 1건→그 액션 확정이다. 예약 action은 immediate `library_reservation_intents` row를 만들고 즉시 접수 응답을 반환한다. 최종 결과는 `get_library_wait_status` 또는 SSE로 확인하며, MCP 호출 스레드는 worker를 폴링하지 않는다. 반납/이석은 직접 upstream 호출 경로다.
-- Pyxis가 반납 단계에서 `warning.smuf.notAvailableState`를 반환하면 미입실 배정 상태로 해석한다.
+- Pyxis가 반납 단계에서 `warning.smuf.notAvailableState`를 반환하면 미입실 배정 상태로 해석하고, 도서관 웹앱과 같은 예약 취소 호출(`DELETE /seat-charges/{id}`)로 좌석을 놓는다. 이 호출도 거절되면 기존 안내를 돌려준다.
   `confirm_action`은 generic 오류 대신 입실 후 재시도/자동취소 가능성/기존 예약 유지(이석)를 안내한다.
 - 예외: `wait_for_library_seat`는 오래 기다리는 intent 등록 도구라서 prepare gate를 두지 않는다. 등록 호출이 동의이고, 실행 단위는 `library_reservation_intents` row다. 세부 설계는 [ADR 0022](adr/0022-library-reservation-intent-queue.md)를 따른다.
 - `pending_action_id` TTL 은 5분.
