@@ -140,7 +140,7 @@ public class McpAuthHelper {
             return McpPrivateToolResponse.noSession(provider.name());
         }
 
-        McpAuthStateEntry state = mcpAuthService.generateState(session.id(), provider);
+        McpAuthStateEntry state = mcpAuthService.pendingOrNewState(session.id(), provider);
         String loginUrl = urlFactory.buildLoginUrl(provider, state.state());
         return McpPrivateToolResponse.authRequired(
                 session.id().value(), provider.name(), loginUrl, state.expiresAt());
