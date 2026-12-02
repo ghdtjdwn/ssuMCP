@@ -67,7 +67,7 @@ public class LmsMaterialExportMcpTool {
             + "현재 학기 전체 과목의 LMS 학습 자료(PDF, PPT, HWP, DOC 등)를 한 번에 수집하여 내보내기 미리보기를 반환합니다. "
             + "결과에는 과목별 파일 목록, 파일 수, 용량, 제외 항목이 포함됩니다. "
             + "확인 후 confirm_lms_material_export를 호출하면 ZIP 다운로드 링크가 발급됩니다. "
-            + "비디오·오디오 파일은 용량 제한으로 자동 제외됩니다. "
+            + "강의 영상·음성 파일은 저작권과 LMS 이용약관 문제로 내보내지 않습니다. "
             + "mcp_session_id 필요(LMS 로그인)."
     )
     public McpPrivateToolResponse<Object> exportAllLmsMaterials(
