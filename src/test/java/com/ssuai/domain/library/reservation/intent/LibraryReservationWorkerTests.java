@@ -69,7 +69,7 @@ class LibraryReservationWorkerTests {
                 new LibraryRedisProperties());
 
         when(transactions.claimExpiredLeases()).thenReturn(List.of());
-        when(seatSelector.selectionForTargetSeat(SEAT_ID)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.selectionForTargetSeat(eq(SEAT_ID), any())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(seatSelector.findFreshAvailableSeat(
                 any(LibraryReservationIntent.class),
                 any(LibraryReservationSeatSelection.class),

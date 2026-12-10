@@ -147,7 +147,7 @@ public class LibraryReservationWorker {
         try {
             if (intent.isImmediateReservation()) {
                 Optional<LibraryReservationSeatSelection> selection =
-                        seatSelector.selectionForTargetSeat(intent.getTargetSeatId());
+                        seatSelector.selectionForTargetSeat(intent.getTargetSeatId(), intent.getSessionKey());
                 if (selection.isEmpty()) {
                     transactions.failUpstream(
                             intent.getId(),
