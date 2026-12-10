@@ -207,8 +207,9 @@ public class LibraryReservationWebController {
     @GetMapping("/wait/current")
     public ApiResponse<LibraryReservationIntentView> currentWait(HttpServletRequest httpRequest) {
         String sessionKey = requireLibrarySession(httpRequest);
-        return ApiResponse.success(intentTransactions.latestForSession(sessionKey)
-                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND)));
+        // "No wait" is the normal state the page polls for, not an error: 404 made every poll a
+        // failed request (console error, client retries).
+        return ApiResponse.success(intentTransactions.latestForSession(sessionKey).orElse(null));
     }
 
     @DeleteMapping("/wait")

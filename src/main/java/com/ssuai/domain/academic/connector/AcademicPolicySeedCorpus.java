@@ -31,6 +31,19 @@ final class AcademicPolicySeedCorpus {
                         "LIVE_SOURCE",
                         "학사과정 졸업, 이수, 다전공, 학적 규정 원문"),
                 new AcademicPolicySource(
+                        "university-rule",
+                        "숭실대학교학칙",
+                        "graduation",
+                        "rule",
+                        "https://rule.ssu.ac.kr/lmxsrv/law/lawDetail.do?SEQ=89",
+                        "https://rule.ssu.ac.kr/lmxsrv/law/lawFullContent.do?SEQ=89",
+                        "dynamic-current",
+                        null,
+                        LocalDate.of(2026, 12, 10),
+                        true,
+                        "LIVE_SOURCE",
+                        "휴학·복학·제적·재입학 등 학적, 수업연한, 등록, 졸업의 기본 규정 원문"),
+                new AcademicPolicySource(
                         "scholarship-regulation",
                         "장학규정",
                         "scholarship",
@@ -130,6 +143,10 @@ final class AcademicPolicySeedCorpus {
                     학칙시행세칙(학사과정)은 학사과정의 수업, 학점, 이수, 다전공, 졸업 등에 관한 기준을 둔다.
                     졸업 사정은 입학연도, 소속, 전공, 복수전공 또는 부전공, 교양 및 전공 이수 기준을 함께 확인해야 한다.
                     학점 인정과 졸업 요건은 단과대학과 학과별 교육과정, 적용 연도, 경과조치에 따라 달라질 수 있다.
+                    """;
+            case "university-rule" -> """
+                    숭실대학교학칙은 입학, 수업연한과 재학연한, 등록, 휴학·복학·제적·재입학 등 학적 변동, 수업과 학점, 졸업의 기본 기준을 둔다.
+                    휴학 기간의 상한, 휴학이 제한되는 시기, 복학 절차 같은 세부 내용은 학칙 원문의 해당 조문으로 확인해야 한다.
                     """;
             case "scholarship-regulation" -> """
                     장학규정은 장학금의 종류, 선발, 지급, 제한 및 중복 수혜 원칙을 둔다.

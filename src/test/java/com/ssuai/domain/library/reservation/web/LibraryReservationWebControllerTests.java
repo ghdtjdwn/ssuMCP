@@ -386,6 +386,16 @@ class LibraryReservationWebControllerTests {
     }
 
     @Test
+    void currentWait_withNoIntent_returnsEmptySuccess() throws Exception {
+        when(intentTransactions.latestForSession(anyString())).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/library/reservations/wait/current").cookie(LIBRARY_COOKIE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.error").doesNotExist());
+    }
+
+    @Test
     void cancelWait_withNoActiveIntent_returns404() throws Exception {
         when(intentTransactions.cancelActive(anyString())).thenReturn(Optional.empty());
 
