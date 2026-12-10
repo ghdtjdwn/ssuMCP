@@ -27,6 +27,22 @@ public class LibrarySessionEntity {
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
+    // McpProviderHealth name; a newly captured credential is UNKNOWN until its first call.
+    @Column(name = "health", nullable = false, length = 16)
+    private String health = "UNKNOWN";
+
+    @Column(name = "last_validated_at")
+    private Instant lastValidatedAt;
+
+    @Column(name = "last_successful_call_at")
+    private Instant lastSuccessfulCallAt;
+
+    @Column(name = "last_failure_at")
+    private Instant lastFailureAt;
+
+    @Column(name = "failure_code", length = 64)
+    private String failureCode;
+
     protected LibrarySessionEntity() {
         // JPA
     }
@@ -83,5 +99,34 @@ public class LibrarySessionEntity {
 
     public void setExpiresAt(Instant expiresAt) {
         this.expiresAt = expiresAt;
+    }
+
+    public String getHealth() {
+        return health;
+    }
+
+    public Instant getLastValidatedAt() {
+        return lastValidatedAt;
+    }
+
+    public Instant getLastSuccessfulCallAt() {
+        return lastSuccessfulCallAt;
+    }
+
+    public Instant getLastFailureAt() {
+        return lastFailureAt;
+    }
+
+    public String getFailureCode() {
+        return failureCode;
+    }
+
+    /** A copied credential starts with the health its source already earned. */
+    void copyHealthFrom(LibrarySessionEntity source) {
+        this.health = source.health;
+        this.lastValidatedAt = source.lastValidatedAt;
+        this.lastSuccessfulCallAt = source.lastSuccessfulCallAt;
+        this.lastFailureAt = source.lastFailureAt;
+        this.failureCode = source.failureCode;
     }
 }

@@ -99,6 +99,8 @@ class LibraryReservationWorkerTests {
         verify(transactions, never()).failRace(eq(2L), any(), any());
         verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
         verify(seatEventPublisher).reserve(null, SEAT_ID);
+        verify(sessionStore).recordSuccess("session-1");
+        verify(sessionStore, never()).recordSuccess("session-2");
     }
 
     @Test

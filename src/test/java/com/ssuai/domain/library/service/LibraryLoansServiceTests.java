@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -64,6 +66,22 @@ class LibraryLoansServiceTests {
         LibraryLoansResponse response = service.getLoansForSession(SESSION_KEY);
 
         assertThat(response).isSameAs(stub);
+        verify(store).recordSuccess(SESSION_KEY);
+    }
+
+    @Test
+    void tokenRejectedByTheLibraryMarksTheSessionExpired() {
+        LibraryLoansConnector connector = mock(LibraryLoansConnector.class);
+        LibrarySessionStore store = mock(LibrarySessionStore.class);
+        when(store.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
+        when(connector.fetchLoans(TOKEN)).thenThrow(new LibraryAuthRequiredException());
+        LibraryLoansService service = new LibraryLoansService(connector, store, "real");
+
+        assertThatThrownBy(() -> service.getLoansForSession(SESSION_KEY))
+                .isInstanceOf(LibraryAuthRequiredException.class);
+
+        verify(store).recordAuthFailure(SESSION_KEY);
+        verify(store, never()).recordSuccess(SESSION_KEY);
     }
 
     @Test

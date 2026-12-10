@@ -245,6 +245,7 @@ public class ConfirmActionMcpTool {
             log.warn("confirm_action cancel outcome unknown; reconciliation scheduled", exception);
             return pendingVerification(mcpSessionId, "좌석 반납");
         }
+        sessionStore.recordSuccess(claimed.getStudentId());  // the action's owner is the credential key
         completeDurably(claimed, ActionService.OUTCOME_SUCCESS,
                 "예약 " + request.chargeId() + " 반납 완료");
         seatEventPublisher.cancel(request.roomId(), request.seatId());
@@ -274,6 +275,7 @@ public class ConfirmActionMcpTool {
             return pendingVerification(mcpSessionId, "자리 변경");
         }
         seatEventPublisher.swapDischarge(request.oldRoomId(), request.oldSeatId());
+        sessionStore.recordSuccess(claimed.getStudentId());
 
         LibraryReservationResult result;
         try {

@@ -40,7 +40,12 @@ public class LibraryLoansService {
             });
         }
         try {
-            return connector.fetchLoans(token);
+            LibraryLoansResponse loans = connector.fetchLoans(token);
+            sessionStore.recordSuccess(sessionKey);
+            return loans;
+        } catch (LibraryAuthRequiredException exception) {
+            sessionStore.recordAuthFailure(sessionKey);
+            throw exception;
         } catch (ConnectorException exception) {
             log.warn("library loans fetch failure: code={}", exception.getErrorCode().name());
             throw exception;

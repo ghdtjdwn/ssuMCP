@@ -20,7 +20,11 @@ import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.ssuai.domain.auth.mcp.McpProviderHealth;
+import com.ssuai.domain.auth.mcp.McpProviderHealthSnapshot;
 
 @SpringBootTest(classes = LibrarySessionStoreTests.JpaTestApplication.class)
 @ActiveProfiles("test")
@@ -197,6 +201,55 @@ class LibrarySessionStoreTests {
                 new LibrarySessionStore(repository, props, Clock.fixed(T0.plusSeconds(1), ZoneOffset.UTC));
 
         assertThat(secondStore.token("session-a")).hasValue("ssotoken-aaaaaa");
+    }
+
+    // Health is written in its own transaction, so these rows must be committed to be seen.
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void healthFollowsAuthenticatedCallOutcomes() {
+        LibrarySessionStore store = newStore(T0, Duration.ofHours(2));
+        try {
+            store.put("session-a", "ssotoken-aaaaaa");
+            assertThat(store.health("session-a")).map(McpProviderHealthSnapshot::health)
+                    .hasValue(McpProviderHealth.UNKNOWN);
+
+            store.recordSuccess("session-a");
+            McpProviderHealthSnapshot valid = store.health("session-a").orElseThrow();
+            assertThat(valid.health()).isEqualTo(McpProviderHealth.VALID);
+            assertThat(valid.lastSuccessfulCallAt()).isEqualTo(T0);
+            assertThat(valid.failureCode()).isNull();
+
+            // A copy into another owner namespace keeps what the source already proved.
+            assertThat(store.copy("session-a", "session-b")).isTrue();
+            assertThat(store.health("session-b")).map(McpProviderHealthSnapshot::health)
+                    .hasValue(McpProviderHealth.VALID);
+
+            store.recordAuthFailure("session-a");
+            McpProviderHealthSnapshot expired = store.health("session-a").orElseThrow();
+            assertThat(expired.health()).isEqualTo(McpProviderHealth.EXPIRED);
+            assertThat(expired.failureCode()).isEqualTo("UPSTREAM_SESSION_EXPIRED");
+            assertThat(expired.lastSuccessfulCallAt()).isEqualTo(T0);
+            assertThat(expired.lastFailureAt()).isEqualTo(T0);
+
+            // Signing in again stores a new token, whose health is not yet known.
+            store.put("session-a", "ssotoken-bbbbbb");
+            assertThat(store.health("session-a")).map(McpProviderHealthSnapshot::health)
+                    .hasValue(McpProviderHealth.UNKNOWN);
+        } finally {
+            repository.deleteAll();
+        }
+    }
+
+    @Test
+    void healthIsEmptyWithoutAnUnexpiredSession() {
+        MutableClock clock = new MutableClock(T0);
+        LibrarySessionStore store = new LibrarySessionStore(repository, properties(Duration.ofMinutes(30)), clock);
+        store.put("session-a", "ssotoken-aaaaaa");
+
+        assertThat(store.health("missing")).isEmpty();
+        store.recordSuccess("missing");  // nothing to update, nothing thrown
+        clock.advance(Duration.ofMinutes(31));
+        assertThat(store.health("session-a")).isEmpty();
     }
 
     @Test
