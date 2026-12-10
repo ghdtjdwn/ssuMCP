@@ -81,6 +81,116 @@ class McpAuthStateStoreTests {
     }
 
     @Test
+    void aUsedStateReportsHowItsOneUseEndedWithoutBeingConsumableAgain() throws Exception {
+        String state = "used-state";
+        McpAuthStateEntity entity = new McpAuthStateEntity(
+                state, SESSION_ID.value(), McpProviderType.LMS.name(), T0.plus(TTL), T0);
+        when(repository.findByStateAndExpiresAtAfter(eq(state), any())).thenReturn(Optional.of(entity));
+        when(repository.deleteIfActive(eq(state), any())).thenReturn(1).thenReturn(0);
+
+        assertThat(store.previousUse(state, Duration.ZERO)).isEmpty();
+        store.consume(state);
+        assertThat(store.consume(state)).isEmpty();
+        assertThat(store.previousUse(state, Duration.ZERO)).contains(McpAuthStateStore.Use.IN_PROGRESS);
+
+        // A duplicate request waits for the first one to finish and then sees its outcome.
+        java.util.concurrent.CompletableFuture<Optional<McpAuthStateStore.Use>> waiting =
+                java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> store.previousUse(state, Duration.ofSeconds(5)));
+        Thread.sleep(50);
+        store.finishUse(state, true);
+        assertThat(waiting.get(5, java.util.concurrent.TimeUnit.SECONDS)).contains(McpAuthStateStore.Use.LINKED);
+
+        // The consumer's failure settlement never overrides a recorded success.
+        store.finishUse(state, false);
+        assertThat(store.previousUse(state, Duration.ZERO)).contains(McpAuthStateStore.Use.LINKED);
+    }
+
+    @Test
+    void repeatsBeyondTheWaiterCapAnswerInProgressWithoutWaiting() throws Exception {
+        String state = "flooded-state";
+        McpAuthStateEntity entity = new McpAuthStateEntity(
+                state, SESSION_ID.value(), McpProviderType.LMS.name(), T0.plus(TTL), T0);
+        when(repository.findByStateAndExpiresAtAfter(eq(state), any())).thenReturn(Optional.of(entity));
+        when(repository.deleteIfActive(eq(state), any())).thenReturn(1);
+        store.consume(state);
+
+        java.util.List<Thread> waiting = new java.util.ArrayList<>();
+        for (int i = 0; i < McpAuthStateStore.MAX_WAITERS; i++) {
+            Thread thread = new Thread(() -> store.previousUse(state, Duration.ofSeconds(30)));
+            thread.start();
+            waiting.add(thread);
+        }
+        long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (waiting.stream().anyMatch(t -> t.getState() != Thread.State.TIMED_WAITING)
+                && System.nanoTime() < until) {
+            Thread.sleep(5);
+        }
+
+        long start = System.nanoTime();
+        assertThat(store.previousUse(state, Duration.ofSeconds(30))).contains(McpAuthStateStore.Use.IN_PROGRESS);
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
+
+        store.finishUse(state, true);
+        for (Thread thread : waiting) {
+            thread.join(5_000);
+            assertThat(thread.isAlive()).isFalse();
+        }
+        // The slots are free again once the waiters leave.
+        assertThat(store.previousUse(state, Duration.ofSeconds(1))).contains(McpAuthStateStore.Use.LINKED);
+    }
+
+    @Test
+    void failedUseIsReportedAndUnconsumedStatesStayUnknown() {
+        String state = "failed-state";
+        McpAuthStateEntity entity = new McpAuthStateEntity(
+                state, SESSION_ID.value(), McpProviderType.SAINT.name(), T0.plus(TTL), T0);
+        when(repository.findByStateAndExpiresAtAfter(eq(state), any())).thenReturn(Optional.of(entity));
+        when(repository.deleteIfActive(eq(state), any())).thenReturn(1);
+
+        store.finishUse("never-consumed", true);
+        assertThat(store.previousUse("never-consumed", Duration.ZERO)).isEmpty();
+
+        store.consume(state);
+        store.finishUse(state, false);
+        assertThat(store.previousUse(state, Duration.ZERO)).contains(McpAuthStateStore.Use.FAILED);
+    }
+
+    @Test
+    void usedStatesAreForgottenAfterTheStateTtl() {
+        java.util.concurrent.atomic.AtomicReference<Instant> now = new java.util.concurrent.atomic.AtomicReference<>(T0);
+        Clock moving = new Clock() {
+            @Override
+            public ZoneOffset getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        McpAuthProperties props = new McpAuthProperties();
+        props.setStateTtl(TTL);
+        McpAuthStateStore movingStore = new McpAuthStateStore(repository, props, moving);
+        String state = "old-state";
+        when(repository.findByStateAndExpiresAtAfter(eq(state), any())).thenReturn(Optional.of(
+                new McpAuthStateEntity(state, SESSION_ID.value(), McpProviderType.LMS.name(), T0.plus(TTL), T0)));
+        when(repository.deleteIfActive(eq(state), any())).thenReturn(1);
+        movingStore.consume(state);
+        movingStore.finishUse(state, true);
+
+        now.set(T0.plus(TTL).plusSeconds(1));
+
+        assertThat(movingStore.previousUse(state, Duration.ZERO)).isEmpty();
+    }
+
+    @Test
     void concurrentLoserGetsEmptyEvenWhenFindObservedTheRow() {
         // Atomic-claim race: the find still sees the row, but a concurrent caller already
         // deleted it, so deleteIfActive returns 0 and this caller must get empty.

@@ -107,8 +107,9 @@ public class McpLibraryAuthController {
             authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
             throw exception;
         }
-        // Success is counted inside complete(), where the linked session is known.
-        if (!response.getStatusCode().is2xxSuccessful()) {
+        // Success is counted inside complete(), where the linked session is known; a repeat of an
+        // already-used state is not a login attempt.
+        if (!response.getStatusCode().is2xxSuccessful() && !isRepeat(response)) {
             authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, false);
         }
         return response;
@@ -119,10 +120,24 @@ public class McpLibraryAuthController {
         // concurrent callbacks from logging in and overwriting the same owner namespace.
         McpAuthStateEntry entry = mcpAuthService.consumeState(request.state()).orElse(null);
         if (entry == null) {
+            McpAuthStateStore.Use previous = mcpAuthService.previousCallback(request.state()).orElse(null);
+            if (previous != null) {
+                log.info("mcp library callback: state already used outcome={}", previous);
+                return repeated(previous);
+            }
             log.warn("mcp library callback: state invalid or expired");
             return ResponseEntity.badRequest().body(
                     ApiResponse.error(new ErrorResponse("INVALID_STATE", "인증 요청이 만료되었거나 유효하지 않습니다. start_auth를 다시 호출해주세요.")));
         }
+        try {
+            return linkConsumed(entry, request);
+        } finally {
+            // Settles every failure exit below; a success recorded before it is kept.
+            mcpAuthService.finishCallback(entry.state(), false);
+        }
+    }
+
+    private ResponseEntity<ApiResponse<Void>> linkConsumed(McpAuthStateEntry entry, McpLibraryCallbackRequest request) {
         if (entry.provider() != McpProviderType.LIBRARY) {
             log.warn("mcp library callback: provider mismatch expected=LIBRARY actual={}", entry.provider());
             return ResponseEntity.badRequest().body(
@@ -166,9 +181,30 @@ public class McpLibraryAuthController {
         }
         credentialService.invalidate(previousLink);
         log.debug("mcp library callback: linked session={}", entry.mcpSessionId().fingerprint());
+        mcpAuthService.finishCallback(entry.state(), true);
         authMetrics.result(McpProviderType.LIBRARY, AuthMetrics.Channel.MCP, true, request.loginId(),
                 entry.mcpSessionId().value());
         return ResponseEntity.ok(ApiResponse.success(null));
+    }
+
+    private static final String STATE_ALREADY_USED = "STATE_ALREADY_USED";
+    private static final String LOGIN_IN_PROGRESS = "LOGIN_IN_PROGRESS";
+
+    /** A double-submitted form: report how the first submission ended; never log in again. */
+    private static ResponseEntity<ApiResponse<Void>> repeated(McpAuthStateStore.Use previous) {
+        return switch (previous) {
+            case LINKED -> ResponseEntity.ok(ApiResponse.success(null));
+            case IN_PROGRESS -> ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(new ErrorResponse(
+                    LOGIN_IN_PROGRESS, "로그인을 처리하고 있습니다. 잠시 후 MCP 클라이언트로 돌아가 다시 요청하세요.")));
+            case FAILED -> ResponseEntity.badRequest().body(ApiResponse.error(new ErrorResponse(
+                    STATE_ALREADY_USED, "이 로그인 요청은 이미 사용되었고 로그인에 실패했습니다. start_auth를 다시 호출해주세요.")));
+        };
+    }
+
+    private static boolean isRepeat(ResponseEntity<ApiResponse<Void>> response) {
+        ApiResponse<Void> body = response.getBody();
+        String code = body == null || body.error() == null ? null : body.error().code();
+        return STATE_ALREADY_USED.equals(code) || LOGIN_IN_PROGRESS.equals(code);
     }
 
     /** Request body for the library credential login callback. */

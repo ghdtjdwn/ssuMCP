@@ -105,6 +105,35 @@ class McpLmsAuthControllerTests {
     }
 
     @Test
+    void repeatOfASuccessfullyUsedStateShowsAlreadyDoneWithoutLoggingInAgain() throws Exception {
+        when(mcpAuthService.consumeState("used")).thenReturn(Optional.empty());
+        when(mcpAuthService.previousCallback("used")).thenReturn(Optional.of(McpAuthStateStore.Use.LINKED));
+
+        mockMvc.perform(get("/api/mcp/auth/lms/callback")
+                        .param("sToken", "t").param("sIdno", "20231234").param("state", "used"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("이미 인증이 완료되었습니다")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("20231234"))));
+
+        verify(lmsSsoService, never()).authenticateForSession(any(), any(), any());
+        verify(mcpAuthService, never()).linkProviderIfCurrentAttempt(any(), any(), anyString(), anyLong());
+        org.mockito.Mockito.verifyNoInteractions(authMetrics);
+    }
+
+    @Test
+    void consumedCallbackRecordsItsOutcome() throws Exception {
+        McpAuthStateEntry entry = new McpAuthStateEntry("fresh", SESSION_ID, McpProviderType.LMS, EXPIRES, 1L);
+        when(mcpAuthService.consumeState("fresh")).thenReturn(Optional.of(entry));
+
+        mockMvc.perform(get("/api/mcp/auth/lms/callback")
+                        .param("sToken", "tok").param("sIdno", "20231234").param("state", "fresh"))
+                .andExpect(status().isOk());
+
+        verify(mcpAuthService).finishCallback("fresh", true);
+    }
+
+    @Test
     void doubleQuestionMarkStateIsHandled() throws Exception {
         McpAuthStateEntry entry = new McpAuthStateEntry("valid-state", SESSION_ID, McpProviderType.LMS, EXPIRES, 1L);
         when(mcpAuthService.consumeState("valid-state")).thenReturn(Optional.of(entry));

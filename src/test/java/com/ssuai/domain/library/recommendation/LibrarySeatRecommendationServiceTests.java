@@ -91,6 +91,21 @@ class LibrarySeatRecommendationServiceTests {
     }
 
     @Test
+    void diversifiesSeveralUncatalogedSeatsWhoseZoneIsNull() {
+        when(availableSeatsService.getRoomAvailableSeats(62, SESSION_KEY))
+                .thenReturn(roomWithSeats(62, "스터디존(B1)", List.of(
+                        new PyxisSeatInfo(7001, "1", "일반용", "available", 0, 0),
+                        new PyxisSeatInfo(7002, "2", "일반용", "available", 0, 0),
+                        new PyxisSeatInfo(7003, "3", "일반용", "available", 0, 0))));
+
+        LibrarySeatRecommendationResponse response = recommendationService.recommend(
+                LibraryFloor.B1, SESSION_KEY, null, 3);
+
+        assertThat(response.recommendations()).hasSize(3)
+                .allSatisfy(recommendation -> assertThat(recommendation.zone()).isNull());
+    }
+
+    @Test
     void returnsLiveExternalSeatIdEvenWhenCatalogHoldsADifferentOne() {
         when(availableSeatsService.getRoomAvailableSeats(ROOM_SQUARE, SESSION_KEY))
                 .thenReturn(roomWithSeats(ROOM_SQUARE, "숭실스퀘어ON(2F)", List.of(

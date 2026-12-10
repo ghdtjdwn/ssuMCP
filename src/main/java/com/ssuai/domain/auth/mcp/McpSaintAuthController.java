@@ -6,9 +6,7 @@ import java.nio.charset.StandardCharsets;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -118,9 +116,23 @@ public class McpSaintAuthController {
 
         McpAuthStateEntry entry = mcpAuthService.consumeState(state).orElse(null);
         if (entry == null) {
+            McpAuthStateStore.Use previous = mcpAuthService.previousCallback(state).orElse(null);
+            if (previous != null) {
+                log.info("mcp saint callback: state already used outcome={}", previous);
+                return McpCallbackPages.repeated(previous);
+            }
             log.warn("mcp saint callback: state invalid or expired");
             return completionPage(false, "인증 요청이 만료되었거나 유효하지 않습니다. start_auth를 다시 호출해주세요.");
         }
+        try {
+            return linkConsumed(entry, sToken, sIdno);
+        } finally {
+            // Settles every failure exit below; a success recorded before it is kept.
+            mcpAuthService.finishCallback(entry.state(), false);
+        }
+    }
+
+    private ResponseEntity<String> linkConsumed(McpAuthStateEntry entry, String sToken, String sIdno) {
         if (entry.provider() != McpProviderType.SAINT) {
             log.warn("mcp saint callback: provider mismatch expected=SAINT actual={}", entry.provider());
             return completionPage(false, "잘못된 인증 요청입니다. provider가 일치하지 않습니다.");
@@ -159,6 +171,7 @@ public class McpSaintAuthController {
         }
         credentialService.invalidate(previousLink);
         log.debug("mcp saint callback: linked session={}", entry.mcpSessionId().fingerprint());
+        mcpAuthService.finishCallback(entry.state(), true);
 
         return completionPage(true, "u-SAINT 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.",
                 confirmed, entry.mcpSessionId().value());
@@ -174,25 +187,6 @@ public class McpSaintAuthController {
         authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.MCP, success,
                 confirmed == null ? null : confirmed.studentId(), mcpSessionId,
                 confirmed == null ? null : new AccessLog.Profile(confirmed.name(), confirmed.major()));
-        String title = success ? "로그인 완료" : "로그인 실패";
-        String html = "<!DOCTYPE html><html lang=\"ko\"><head>"
-                + "<meta charset=\"UTF-8\">"
-                + "<title>" + title + "</title>"
-                + "<style>body{font-family:sans-serif;text-align:center;padding:40px}"
-                + ".ok{color:#2563eb}.err{color:#dc2626}</style>"
-                + "</head><body>"
-                + "<h2 class=\"" + (success ? "ok" : "err") + "\">" + title + "</h2>"
-                + "<p>" + escapeHtml(message) + "</p>"
-                + (success ? "<p style=\"color:#059669;font-weight:600;margin-top:20px\">"
-                        + "🔒 입력하신 로그인 정보는 서버에 저장되지 않습니다.</p>" : "")
-                + "</body></html>";
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_HTML_VALUE + "; charset=UTF-8")
-                .body(html);
-    }
-
-    private static String escapeHtml(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace("\"", "&quot;");
+        return McpCallbackPages.completion(success, message);
     }
 }

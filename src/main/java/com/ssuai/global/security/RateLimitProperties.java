@@ -41,14 +41,30 @@ public class RateLimitProperties {
      */
     private int refreshPerMinute = 60;
 
-    /** Max Streamable HTTP MCP POST requests per IP per window. */
-    private int mcpPerMinute = 120;
+    /**
+     * Max Streamable HTTP MCP requests per IP per window. One IP can be a gateway (PlayMCP, the
+     * Claude.ai connector) carrying many students.
+     */
+    private int mcpPerMinute = 600;
 
-    /** Max concurrent MCP requests from one resolved client IP on a single pod. */
-    private int mcpConcurrentPerIp = 4;
+    /**
+     * Max concurrent MCP requests from one resolved client IP on a single pod, listening GET streams
+     * included. A gateway or a client with parallel tool calls fits; ten sources are needed to fill
+     * the global cap.
+     */
+    private int mcpConcurrentPerIp = 16;
 
-    /** Max concurrent MCP requests across all clients on a single pod. */
-    private int mcpConcurrentGlobal = 64;
+    /**
+     * Max listening GET streams from one resolved client IP on a single pod. A stream holds its lease
+     * up to {@link #mcpAsyncLeaseTimeout}, so a client reopening transports cannot pile them up.
+     */
+    private int mcpStreamsPerIp = 4;
+
+    /**
+     * Max concurrent MCP requests across all clients on a single pod. Below the 200 Tomcat threads, so
+     * REST and login callbacks keep room even when every MCP lease is a synchronous tool call.
+     */
+    private int mcpConcurrentGlobal = 160;
 
     /**
      * Hard lifetime for an async MCP SSE request while it owns a concurrency
@@ -134,6 +150,14 @@ public class RateLimitProperties {
 
     public void setMcpConcurrentPerIp(int mcpConcurrentPerIp) {
         this.mcpConcurrentPerIp = mcpConcurrentPerIp;
+    }
+
+    public int getMcpStreamsPerIp() {
+        return mcpStreamsPerIp;
+    }
+
+    public void setMcpStreamsPerIp(int mcpStreamsPerIp) {
+        this.mcpStreamsPerIp = mcpStreamsPerIp;
     }
 
     public int getMcpConcurrentGlobal() {

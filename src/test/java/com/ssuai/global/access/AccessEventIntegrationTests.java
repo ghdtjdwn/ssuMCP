@@ -110,16 +110,18 @@ class AccessEventIntegrationTests {
         List<JsonNode> events = events();
         JsonNode connect = first(events, "session", "connect");
         assertThat(connect.get("channel").asText()).isEqualTo("mcp");
+        assertThat(connect.get("client").asText()).isEqualTo("claude-ai");
+        assertThat(connect.get("session").asText()).matches("s:[0-9a-f]{16}");
         JsonNode created = first(events, "session", "create");
         JsonNode status = first(events, "tool", "get_auth_status");
         assertThat(status.get("user").asText()).isEqualTo("u:f8bbb7da574ced40");
-        assertThat(status.get("client").asText()).isEqualTo("claude");
+        assertThat(status.get("client").asText()).isEqualTo("claude-ai");
         assertThat(status.get("status").asText()).isEqualTo("OK");
         assertThat(status.get("session").asText()).matches("s:[0-9a-f]{16}");
         assertThat(created.get("session").asText()).isEqualTo(status.get("session").asText());
         JsonNode failed = first(events, "tool", "get_meal_by_date");
         assertThat(failed.get("outcome").asText()).isEqualTo("error");
-        assertThat(first(events, "session", "disconnect")).isNotNull();
+        assertThat(first(events, "session", "disconnect").get("client").asText()).isEqualTo("claude-ai");
         // A client reusing its transport for many calls connects once.
         assertThat(events).filteredOn(e -> e.get("action").asText().equals("connect")).hasSize(1);
         assertNoSensitiveData(sessionId);

@@ -315,7 +315,7 @@ class LmsMaterialReadServiceTests {
     @Test
     void allSlotsTakenAnswersBusy() throws Exception {
         properties.setMaxConcurrentExtractions(1);
-        properties.setAcquireTimeout(java.time.Duration.ofMillis(50));
+        properties.setQueueTimeout(java.time.Duration.ofMillis(50));
         fileBytes = "본문".getBytes(StandardCharsets.UTF_8);
         ownerMaterials.add(material("first", DB, "a.txt", "file"));
         ownerMaterials.add(material("second", DB, "b.txt", "file"));
@@ -442,6 +442,115 @@ class LmsMaterialReadServiceTests {
     }
 
     @Test
+    void oneOwnersParallelReadsQueueOneAtATimeAndAllSucceed() throws Exception {
+        fileBytes = "본문".getBytes(StandardCharsets.UTF_8);
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ids.add("doc-" + i);
+            ownerMaterials.add(material("doc-" + i, DB, "doc-" + i + ".txt", "file"));
+        }
+        java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger maxInFlight = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(invocation -> {
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            Thread.sleep(20);
+            invocation.<OutputStream>getArgument(2).write(fileBytes);
+            inFlight.decrementAndGet();
+            return null;
+        }).when(connector).download(any(), anyString(), any());
+        LmsMaterialReadService reader = service();
+
+        java.util.concurrent.ExecutorService burst = java.util.concurrent.Executors.newFixedThreadPool(10);
+        try {
+            List<CompletableFuture<LmsMaterialTextResponse>> reads = ids.stream()
+                    .map(id -> CompletableFuture.supplyAsync(
+                            () -> reader.read(OWNER, id, null, null, null, null), burst))
+                    .toList();
+            for (CompletableFuture<LmsMaterialTextResponse> read : reads) {
+                assertThat(read.get(10, TimeUnit.SECONDS).text()).isEqualTo("본문");
+            }
+        } finally {
+            burst.shutdownNow();
+        }
+        // Still one upstream download at a time for one owner.
+        assertThat(maxInFlight.get()).isEqualTo(1);
+    }
+
+    @Test
+    void repeatsOfOneReadQueuedBehindItDownloadOnce() throws Exception {
+        fileBytes = "본문".getBytes(StandardCharsets.UTF_8);
+        ownerMaterials.add(material("doc", DB, "doc.txt", "file"));
+        CountDownLatch downloading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            downloading.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            invocation.<OutputStream>getArgument(2).write(fileBytes);
+            return null;
+        }).when(connector).download(any(), anyString(), any());
+        LmsMaterialReadService reader = service();
+
+        CompletableFuture<LmsMaterialTextResponse> first = CompletableFuture.supplyAsync(
+                () -> reader.read(OWNER, "doc", null, null, null, null));
+        assertThat(downloading.await(5, TimeUnit.SECONDS)).isTrue();
+        java.util.concurrent.ExecutorService repeats = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            List<CompletableFuture<LmsMaterialTextResponse>> queued = Stream.generate(() ->
+                            CompletableFuture.supplyAsync(() -> reader.read(OWNER, "doc", null, null, null, null), repeats))
+                    .limit(3).toList();
+            Thread.sleep(200);
+            release.countDown();
+
+            assertThat(first.get(5, TimeUnit.SECONDS).text()).isEqualTo("본문");
+            for (CompletableFuture<LmsMaterialTextResponse> read : queued) {
+                assertThat(read.get(5, TimeUnit.SECONDS).text()).isEqualTo("본문");
+            }
+        } finally {
+            repeats.shutdownNow();
+        }
+        verify(connector, times(1)).download(any(), anyString(), any());
+    }
+
+    @Test
+    void oneOwnersQueueIsBoundedAndTheExtraReadIsBusy() throws Exception {
+        fileBytes = "본문".getBytes(StandardCharsets.UTF_8);
+        int queued = LmsMaterialReadService.MAX_QUEUED_PER_OWNER;
+        for (int i = 0; i <= queued; i++) {
+            ownerMaterials.add(material("doc-" + i, DB, "doc-" + i + ".txt", "file"));
+        }
+        CountDownLatch downloading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            downloading.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            invocation.<OutputStream>getArgument(2).write(fileBytes);
+            return null;
+        }).when(connector).download(any(), anyString(), any());
+        LmsMaterialReadService reader = service();
+
+        java.util.concurrent.ExecutorService burst = java.util.concurrent.Executors.newFixedThreadPool(queued);
+        try {
+            List<CompletableFuture<LmsMaterialTextResponse>> reads = new ArrayList<>();
+            for (int i = 0; i < queued; i++) {
+                String id = "doc-" + i;
+                reads.add(CompletableFuture.supplyAsync(() -> reader.read(OWNER, id, null, null, null, null), burst));
+            }
+            assertThat(downloading.await(5, TimeUnit.SECONDS)).isTrue();
+            Thread.sleep(300);
+
+            assertThatThrownBy(() -> reader.read(OWNER, "doc-" + queued, null, null, null, null))
+                    .satisfies(thrown -> assertThat(outcomeOf(thrown)).isEqualTo(Outcome.BUSY));
+
+            release.countDown();
+            for (CompletableFuture<LmsMaterialTextResponse> read : reads) {
+                assertThat(read.get(10, TimeUnit.SECONDS).text()).isEqualTo("본문");
+            }
+        } finally {
+            burst.shutdownNow();
+        }
+    }
+
+    @Test
     void oneOwnerCannotHoldMoreThanOneExtraction() throws Exception {
         fileBytes = "본문".getBytes(StandardCharsets.UTF_8);
         ownerMaterials.add(material("first", DB, "a.txt", "file"));
@@ -460,13 +569,17 @@ class LmsMaterialReadServiceTests {
         CompletableFuture<LmsMaterialTextResponse> first = CompletableFuture.supplyAsync(
                 () -> reader.read(OWNER, "first", null, null, null, null));
         assertThat(downloading.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThatThrownBy(() -> reader.read(OWNER, "second", null, null, null, null))
-                .satisfies(thrown -> assertThat(outcomeOf(thrown)).isEqualTo(Outcome.BUSY));
+        CompletableFuture<LmsMaterialTextResponse> second = CompletableFuture.supplyAsync(
+                () -> reader.read(OWNER, "second", null, null, null, null));
+        // Another owner is not held up by this owner's queue.
         assertThat(reader.read(OTHER_OWNER, "theirs", null, null, null, null).text()).isEqualTo("본문");
+        // The second read waits for its turn instead of downloading in parallel or failing.
+        assertThat(second).isNotDone();
+        verify(connector, never()).download(any(), eq("https://commons.example/download/second"), any());
         release.countDown();
 
         assertThat(first.get(5, TimeUnit.SECONDS).text()).isEqualTo("본문");
-        assertThat(reader.read(OWNER, "second", null, null, null, null).text()).isEqualTo("본문");
+        assertThat(second.get(5, TimeUnit.SECONDS).text()).isEqualTo("본문");
     }
 
     @Test

@@ -235,6 +235,7 @@ public class ToolResultCompactor {
         ObjectNode compact = objectMapper.createObjectNode();
         copyIntIfPresent(node, compact, "year");
         copyTextIfPresent(node, compact, "semester");
+        copyBooleanIfPresent(node, compact, "available");
         copyIntIfPresent(node, compact, "absenceAllowedCount");
         copyIntIfPresent(node, compact, "absenceUsedCount");
         copyTextIfPresent(node, compact, "result");

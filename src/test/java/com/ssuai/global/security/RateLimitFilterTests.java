@@ -184,7 +184,7 @@ class RateLimitFilterTests {
 
             assertThat(appender.list).hasSize(1);
             assertThat(appender.list.getFirst().getFormattedMessage())
-                    .isEqualTo("event=rate_limit_exceeded route=/mcp")
+                    .isEqualTo("event=rate_limit_exceeded route=/mcp rule=rate")
                     .doesNotContain("\r", "\n", "\u0000", "forged", "stream");
         } finally {
             logger.detachAppender(appender);
@@ -213,6 +213,65 @@ class RateLimitFilterTests {
         whileStreaming.setRemoteAddr("10.0.0.1");
         whileStreaming.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
         assertThat(fire(filter, whileStreaming)).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+
+        streaming.getAsyncContext().complete();
+
+        MockHttpServletRequest afterCompletion = new MockHttpServletRequest("GET", "/mcp");
+        afterCompletion.setRemoteAddr("10.0.0.1");
+        afterCompletion.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+        assertThat(fire(filter, afterCompletion)).isEqualTo(HttpStatus.OK.value());
+    }
+
+    @Test
+    void concurrencyRefusalIsLoggedAsTheConcurrencyRule() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(RateLimitFilter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            RateLimitFilter filter = RateLimitFilter.forRules(
+                    2, 3, 4, 5, 10, 1, 2,
+                    MCP_ASYNC_LEASE_TIMEOUT, Duration.ofMinutes(1), MAPPER);
+            MockHttpServletRequest streaming = new MockHttpServletRequest("GET", "/mcp");
+            streaming.setRemoteAddr("10.0.0.1");
+            streaming.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+            streaming.setAsyncSupported(true);
+            filter.doFilter(streaming, new MockHttpServletResponse(), (request, response) ->
+                    ((HttpServletRequest) request).startAsync());
+
+            assertThat(fire(filter, post("/mcp", "8.8.4.4"))).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+
+            assertThat(appender.list).singleElement()
+                    .extracting(ILoggingEvent::getFormattedMessage)
+                    .isEqualTo("event=rate_limit_exceeded route=/mcp rule=concurrency");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void listeningStreamsHaveTheirOwnSmallerPerIpCapWhileToolCallsStillPass() throws Exception {
+        RateLimitFilter filter = RateLimitFilter.forRules(
+                2, 3, 4, 5, 100, 4, 1, 8,
+                MCP_ASYNC_LEASE_TIMEOUT, Duration.ofMinutes(1), MAPPER);
+        MockHttpServletRequest streaming = new MockHttpServletRequest("GET", "/mcp");
+        streaming.setRemoteAddr("10.0.0.1");
+        streaming.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+        streaming.setAsyncSupported(true);
+        filter.doFilter(streaming, new MockHttpServletResponse(), (request, response) ->
+                ((HttpServletRequest) request).startAsync());
+
+        MockHttpServletRequest secondStream = new MockHttpServletRequest("GET", "/mcp");
+        secondStream.setRemoteAddr("10.0.0.1");
+        secondStream.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+        assertThat(fire(filter, secondStream)).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+        // Tool calls from the same IP and streams from another IP are not held up by that stream.
+        assertThat(fire(filter, post("/mcp", "8.8.4.4"))).isEqualTo(HttpStatus.OK.value());
+        MockHttpServletRequest otherIpStream = new MockHttpServletRequest("GET", "/mcp");
+        otherIpStream.setRemoteAddr("10.0.0.1");
+        otherIpStream.addHeader(ClientIpResolver.X_FORWARDED_FOR, "1.1.1.1");
+        assertThat(fire(filter, otherIpStream)).isEqualTo(HttpStatus.OK.value());
 
         streaming.getAsyncContext().complete();
 

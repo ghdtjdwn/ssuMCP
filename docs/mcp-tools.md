@@ -231,9 +231,9 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 
 | tool name | 설명 | 필요 provider | 인자 |
 | --- | --- | --- | --- |
-| `get_my_schedule` | 시간표 조회. 과목별 meeting 슬롯(요일·교시·강의실) 그룹핑. year·term 파라미터로 특정 학기 지정 가능 | SAINT | `year` (선택), `term` 1=봄·2=여름·3=가을·4=겨울 (선택), `mcp_session_id` |
+| `get_my_schedule` | 시간표 조회. 과목별 meeting 슬롯(요일·교시·강의실) 그룹핑. year·term 파라미터로 특정 학기 지정 가능. 그 학기에 시간표가 없으면(u-SAINT `No schedule information`) 오류가 아니라 과목이 빈 `OK`다 | SAINT | `year` (선택), `term` 1=봄·2=여름·3=가을·4=겨울 (선택), `mcp_session_id` |
 | `get_my_grades` | 누적 GPA + 학기별 과목 수 | SAINT | `mcp_session_id` |
-| `get_my_chapel_info` | 채플 출석 현황 | SAINT | `year` (선택), `semester` (선택), `mcp_session_id` |
+| `get_my_chapel_info` | 채플 출석 현황. `data.available=false`는 그 학기 채플 기록이 없다는 뜻이다(출석·결석 필드는 `null`·빈 목록이며 "결석 0회"가 아니다) | SAINT | `year` (선택), `semester` (선택), `mcp_session_id` |
 | `check_graduation_requirements` | 졸업 요건 충족 여부 및 잔여 학점 | SAINT | `mcp_session_id` |
 | `evaluate_graduation_with_policy` | u-SAINT 졸업요건 상태와 공식 학칙·졸업 근거를 함께 반환. 응답 `mismatchWarnings`는 사정표와 정책 근거의 숫자가 다를 때(총 이수학점·채플) 확인 안내를 담는다(없으면 빈 리스트, ADR 0073) | SAINT | `question`, `live` (선택), `mcp_session_id` |
 | `get_my_scholarships` | 장학금 수혜 내역 | SAINT | `year` (선택), `mcp_session_id` |

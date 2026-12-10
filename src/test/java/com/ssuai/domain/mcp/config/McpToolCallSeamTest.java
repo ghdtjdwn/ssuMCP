@@ -124,6 +124,29 @@ class McpToolCallSeamTest {
     }
 
     @Test
+    void wrapperLogsTheToolErrorWithoutTheCallersArguments() {
+        Logger configLogger = (Logger) LoggerFactory.getLogger(McpServerConfig.class);
+        ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+        warnings.start();
+        configLogger.addAppender(warnings);
+        McpSchema.CallToolResult result = McpSchema.CallToolResult.builder()
+                .content(List.<McpSchema.Content>of(new McpSchema.TextContent(
+                        "Unknown category: 20231234-private")))
+                .isError(true)
+                .build();
+        try {
+            McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), null, metrics, null)
+                    .apply(null, null);
+        } finally {
+            configLogger.detachAppender(warnings);
+        }
+
+        assertThat(warnings.list).singleElement()
+                .extracting(ILoggingEvent::getFormattedMessage).asString()
+                .isEqualTo("mcp tool error tool=test_tool message_length=34");
+    }
+
+    @Test
     void wrapperWritesTheAuditLineForAThrownExceptionWithoutKafkaProducer() {
         var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> {
             throw new IllegalStateException("tool failed");

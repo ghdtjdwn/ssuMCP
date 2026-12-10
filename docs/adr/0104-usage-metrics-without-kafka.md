@@ -112,3 +112,5 @@ status 조합까지 센 값이라 실제로는 닿지 않는다.
   않는다. `mcp.sessions.active`는 만료되지 않은 MCP 인증 세션 수(최대 7일)이며 지금 연결 중인 수가 아니다.
 - ssuAgent가 `clientInfo.name`을 기본값(`fastmcp`)으로 보내는 동안 in-house agent 호출은 `other`로 잡힌다.
 - 새 도구나 connector가 닫힌 집합 밖의 status를 내면 `OTHER`로 모인다. `OTHER`가 늘면 집합에 추가한다.
+- envelope status는 대문자 토큰(`[A-Z][A-Z0-9_]*`)만이다. 결과 맨 위의 `status`·`code`가 그 모양이 아니면
+  (예: `get_notice_detail`의 공지 상태 `진행`, 빈 문자열) envelope가 아닌 도메인 필드로 보고 `NONE`(ok)으로 센다(ADR 0109).
