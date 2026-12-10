@@ -22,4 +22,14 @@ public interface AcademicEmbeddingStore {
      * caller then degrades to lexical-only search.
      */
     List<float[]> embed(List<String> chunkTexts);
+
+    /**
+     * Like {@link #embed} but never calls the embedding API: returns vectors only when
+     * every chunk is already persisted, otherwise an empty list. For the request path,
+     * where paced embedding of new chunks (minutes under the free-tier quota) would
+     * outlast the caller's timeout.
+     */
+    default List<float[]> embedCachedOnly(List<String> chunkTexts) {
+        return List.of();
+    }
 }
