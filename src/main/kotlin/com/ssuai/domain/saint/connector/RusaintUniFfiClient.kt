@@ -596,15 +596,6 @@ class RusaintUniFfiClient : RusaintClient {
         internal const val CHAPEL_COURSE_CODE = "21501015"
 
         /**
-         * Returns true if the given transcript row is a chapel course.
-         *
-         * Matches by course code first (catalog-level, stable across renames),
-         * then falls back to Korean/English name patterns as insurance.
-         * Extracted as a pure function so it can be unit-tested without a live
-         * rusaint session — the matching logic that silently failed three times
-         * previously now has direct CI coverage.
-         */
-        /**
          * rusaint ChapelApplication.information() answers a semester without a chapel record for the
          * student with ElementError::NoSuchContent { "General Chapel Information", "No data provided" },
          * which the flat FFI error carries only as message text.
@@ -616,6 +607,15 @@ class RusaintUniFfiClient : RusaintClient {
         internal fun isNoScheduleInformation(message: String?): Boolean =
             message != null && message.contains("No schedule information provided")
 
+        /**
+         * Returns true if the given transcript row is a chapel course.
+         *
+         * Matches by course code first (catalog-level, stable across renames),
+         * then falls back to Korean/English name patterns as insurance.
+         * Extracted as a pure function so it can be unit-tested without a live
+         * rusaint session — the matching logic that silently failed three times
+         * previously now has direct CI coverage.
+         */
         internal fun isChapelCourse(code: String, className: String): Boolean =
             code == CHAPEL_COURSE_CODE ||
                 className.contains("채플") ||

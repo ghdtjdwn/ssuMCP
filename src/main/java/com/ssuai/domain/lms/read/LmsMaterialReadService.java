@@ -25,6 +25,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -212,10 +213,22 @@ public class LmsMaterialReadService {
     private void downloadAndExtract(String owner, LmsMaterial material, String format) {
         long queueDeadline = System.nanoTime() + properties.getQueueTimeout().toNanos();
         OwnerTurn turn = joinTurn(owner);
+        if (turn == null) {
+            throw new LmsMaterialReadException(Outcome.BUSY);
+        }
         boolean ownTurn = false;
         try {
             ownTurn = tryAcquire(turn.semaphore, queueDeadline);
-            if (!ownTurn || !tryAcquire(slots, queueDeadline)) {
+            if (!ownTurn) {
+                throw new LmsMaterialReadException(Outcome.BUSY);
+            }
+            // A repeat of the same read queued behind the first one: that one has filled the cache.
+            if (cache.read(owner, material.contentId(), 0, 1).isPresent()) {
+                turn.semaphore.release();
+                leaveTurn(owner, turn);
+                return;
+            }
+            if (!tryAcquire(slots, queueDeadline)) {
                 throw new LmsMaterialReadException(Outcome.BUSY);
             }
         } catch (LmsMaterialReadException busy) {
@@ -226,6 +239,14 @@ public class LmsMaterialReadService {
             throw busy;
         }
         boolean handedOff = false;
+        // The turn ends when both the extraction thread and this one (after cache.put) are done, so a
+        // repeat of this read queued behind it finds the cache filled.
+        AtomicInteger turnHolders = new AtomicInteger(2);
+        Runnable endTurn = () -> {
+            if (turnHolders.decrementAndGet() == 0) {
+                releaseTurn(owner);
+            }
+        };
         Path source = null;
         Path text = null;
         try {
@@ -240,7 +261,7 @@ public class LmsMaterialReadService {
             Path taskText = text;
             long deadline = System.nanoTime() + properties.getExtractionTimeout().toNanos();
             Future<MaterialTextExtractor.Extraction> future = executor.submit(
-                    () -> extractOwningSlot(owner, format, taskSource, taskText, deadline, cancellation));
+                    () -> extractOwningSlot(endTurn, format, taskSource, taskText, deadline, cancellation));
             handedOff = true;
             MaterialTextExtractor.Extraction extraction = await(future, cancellation, System.nanoTime());
             if (!extraction.hasText()) {
@@ -261,6 +282,8 @@ public class LmsMaterialReadService {
                 slots.release();
                 releaseTurn(owner);
                 deleteQuietly(source);
+            } else {
+                endTurn.run();
             }
             deleteQuietly(text);
         }
@@ -285,15 +308,22 @@ public class LmsMaterialReadService {
         }
     }
 
+    // Above an LLM client's usual parallel burst (~10); each waiter holds a servlet thread.
+    static final int MAX_QUEUED_PER_OWNER = 16;
+
     private static final class OwnerTurn {
         private final Semaphore semaphore = new Semaphore(1, true);
         /** Requests holding or waiting for this turn. */
         private int users;
     }
 
+    /** Null when the owner already has {@link #MAX_QUEUED_PER_OWNER} reads holding or waiting. */
     private OwnerTurn joinTurn(String owner) {
         synchronized (ownerTurns) {
             OwnerTurn turn = ownerTurns.computeIfAbsent(owner, ignored -> new OwnerTurn());
+            if (turn.users >= MAX_QUEUED_PER_OWNER) {
+                return null;
+            }
             turn.users++;
             return turn;
         }
@@ -389,7 +419,7 @@ public class LmsMaterialReadService {
     }
 
     /** Runs on an extraction thread; releases the slots and deletes the download whatever happens. */
-    private MaterialTextExtractor.Extraction extractOwningSlot(String owner,
+    private MaterialTextExtractor.Extraction extractOwningSlot(Runnable endTurn,
             String format, Path source, Path text, long deadline, Cancellation cancellation) throws IOException {
         // REPLACE (the default here) turns a lone surrogate into one '?', so offsets stay exact.
         try (Writer writer = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(text),
@@ -403,7 +433,7 @@ public class LmsMaterialReadService {
             throw new LmsMaterialReadException(Outcome.MATERIAL_UNREADABLE);
         } finally {
             slots.release();
-            releaseTurn(owner);
+            endTurn.run();
             deleteQuietly(source);
         }
     }

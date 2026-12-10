@@ -227,11 +227,13 @@ ssuai:
     # Streamable HTTP MCP stays anonymously reachable for public tools, but request volume is
     # Redis-shared across replicas and in-flight servlet work is bounded per pod.
     # One IP can be a gateway (Kakao PlayMCP, the Claude.ai connector) carrying many students, or
-    # one client holding a listening GET per transport plus a burst of parallel tool calls. The
-    # per-IP caps only stop a single source from taking the pod; the global cap is the real bound.
+    # one client making parallel tool calls. Listening GET streams last up to the lease timeout,
+    # so they get their own small per-IP cap and no handful of IPs can fill the global cap.
+    # The global cap stays under the 200 Tomcat threads so REST and login callbacks keep room.
     mcp-per-minute: ${SSUAI_RATELIMIT_MCP_PER_MINUTE:600}
-    mcp-concurrent-per-ip: ${SSUAI_RATELIMIT_MCP_CONCURRENT_PER_IP:32}
-    mcp-concurrent-global: ${SSUAI_RATELIMIT_MCP_CONCURRENT_GLOBAL:64}
+    mcp-concurrent-per-ip: ${SSUAI_RATELIMIT_MCP_CONCURRENT_PER_IP:16}
+    mcp-streams-per-ip: ${SSUAI_RATELIMIT_MCP_STREAMS_PER_IP:4}
+    mcp-concurrent-global: ${SSUAI_RATELIMIT_MCP_CONCURRENT_GLOBAL:160}
     # The WebMVC MCP SDK creates SSE requests with no servlet timeout. Bound the
     # in-process concurrency lease so a disconnected idle client cannot hold a
     # slot until the pod restarts. Listening GET clients may reconnect by spec;

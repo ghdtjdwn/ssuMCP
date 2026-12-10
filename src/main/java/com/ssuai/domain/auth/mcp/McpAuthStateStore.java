@@ -149,6 +149,9 @@ public class McpAuthStateStore {
     // Keyed by a hash of the state, never the state itself; guarded by itself.
     private final Map<String, ConsumedState> consumed = new LinkedHashMap<>();
     private static final int MAX_CONSUMED = 1_000;
+    // Each waiter holds a servlet thread; past this many, a repeat gets "in progress" without waiting.
+    static final int MAX_WAITERS = 8;
+    private int waiters;
 
     /**
      * Records how the callback that consumed {@code state} ended. {@code linked=false} settles a use
@@ -181,21 +184,35 @@ public class McpAuthStateStore {
         String key = key(state);
         long deadline = System.nanoTime() + wait.toNanos();
         synchronized (consumed) {
-            while (true) {
-                prune();
-                ConsumedState current = consumed.get(key);
-                if (current == null) {
-                    return Optional.empty();
+            boolean counted = false;
+            try {
+                while (true) {
+                    prune();
+                    ConsumedState current = consumed.get(key);
+                    if (current == null) {
+                        return Optional.empty();
+                    }
+                    long remaining = deadline - System.nanoTime();
+                    if (current.use() != Use.IN_PROGRESS || remaining <= 0) {
+                        return Optional.of(current.use());
+                    }
+                    if (!counted) {
+                        if (waiters >= MAX_WAITERS) {
+                            return Optional.of(Use.IN_PROGRESS);
+                        }
+                        waiters++;
+                        counted = true;
+                    }
+                    try {
+                        TimeUnit.NANOSECONDS.timedWait(consumed, remaining);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return Optional.of(Use.IN_PROGRESS);
+                    }
                 }
-                long remaining = deadline - System.nanoTime();
-                if (current.use() != Use.IN_PROGRESS || remaining <= 0) {
-                    return Optional.of(current.use());
-                }
-                try {
-                    TimeUnit.NANOSECONDS.timedWait(consumed, remaining);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return Optional.of(Use.IN_PROGRESS);
+            } finally {
+                if (counted) {
+                    waiters--;
                 }
             }
         }

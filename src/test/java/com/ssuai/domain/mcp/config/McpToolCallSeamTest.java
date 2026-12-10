@@ -124,14 +124,14 @@ class McpToolCallSeamTest {
     }
 
     @Test
-    void wrapperLogsTheToolErrorTextOnOneBoundedLine() {
+    void wrapperLogsTheToolErrorWithoutTheCallersArguments() {
         Logger configLogger = (Logger) LoggerFactory.getLogger(McpServerConfig.class);
         ListAppender<ILoggingEvent> warnings = new ListAppender<>();
         warnings.start();
         configLogger.addAppender(warnings);
         McpSchema.CallToolResult result = McpSchema.CallToolResult.builder()
                 .content(List.<McpSchema.Content>of(new McpSchema.TextContent(
-                        "year and term must be provided together\nat line 2")))
+                        "Unknown category: 20231234-private")))
                 .isError(true)
                 .build();
         try {
@@ -143,7 +143,7 @@ class McpToolCallSeamTest {
 
         assertThat(warnings.list).singleElement()
                 .extracting(ILoggingEvent::getFormattedMessage).asString()
-                .isEqualTo("mcp tool error tool=test_tool message=year and term must be provided together");
+                .isEqualTo("mcp tool error tool=test_tool message_length=34");
     }
 
     @Test

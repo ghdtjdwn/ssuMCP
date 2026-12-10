@@ -53,7 +53,6 @@ import com.ssuai.domain.mcp.tool.SaintScheduleMcpTool;
 import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.kafka.ToolCallEvent;
 import com.ssuai.global.kafka.ToolCallEventProducer;
-import com.ssuai.global.observability.LogText;
 import com.ssuai.global.observability.ToolCallAuditLog;
 
 import io.modelcontextprotocol.server.McpServer;
@@ -294,10 +293,11 @@ class McpServerConfig {
 
     private static final Logger TOOL_ERRORS = LoggerFactory.getLogger(McpServerConfig.class);
 
-    private static String errorText(McpSchema.CallToolResult result) {
+    // Only the length: tool error texts quote the caller's arguments, which are never stored.
+    private static int errorLength(McpSchema.CallToolResult result) {
         return result.content() != null && !result.content().isEmpty()
-                && result.content().get(0) instanceof McpSchema.TextContent text
-                ? LogText.oneLine(text.text(), 200) : "";
+                && result.content().get(0) instanceof McpSchema.TextContent text && text.text() != null
+                ? text.text().length() : 0;
     }
 
     static BiFunction<McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult> wrapCallHandler(
@@ -318,7 +318,7 @@ class McpServerConfig {
                 if (result != null && Boolean.TRUE.equals(result.isError())) {
                     outcome = "tool_error";
                     // Spring AI turns a thrown tool exception into this result without logging it.
-                    TOOL_ERRORS.warn("mcp tool error tool={} message={}", toolName, errorText(result));
+                    TOOL_ERRORS.warn("mcp tool error tool={} message_length={}", toolName, errorLength(result));
                 }
                 return result;
             } catch (RuntimeException ex) {

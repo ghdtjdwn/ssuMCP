@@ -2,6 +2,8 @@ package com.ssuai.global.observability;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.Test;
 
 class LogTextTests {
@@ -33,5 +35,24 @@ class LogTextTests {
                 .doesNotContain("AjExMDAg")
                 .doesNotContain("s3cr3t")
                 .contains("Request error");
+    }
+
+    @Test
+    void redactsJsonShapedSecretsAndStudentIds() {
+        assertThat(LogText.oneLine("{\"sToken\":\"short\",\"studentId\":\"20231234\",\"kind\":\"x\"}", 300))
+                .doesNotContain("short")
+                .doesNotContain("20231234")
+                .contains("kind");
+    }
+
+    @Test
+    void aHugeAdversarialLineIsHandledQuicklyAndStillRedacted() {
+        String hostile = "sToken=abc123 " + "a-".repeat(100_000);
+
+        long start = System.nanoTime();
+        String line = LogText.oneLine(hostile, 200);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
+        assertThat(line).doesNotContain("abc123").hasSizeLessThanOrEqualTo(200);
     }
 }

@@ -64,10 +64,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
     /** Trusted proxy hop default used by the legacy (test-only) local-limiter factory. */
     private static final int DEFAULT_TRUSTED_PROXY_COUNT = 1;
 
-    /** A single (path, limiter) rule. */
-    record Rule(String path, RateLimiterGate limiter, RequestConcurrencyLimiter concurrencyLimiter) {
+    /**
+     * A single (path, limiter) rule. {@code streamLimiter}, when set, additionally bounds the
+     * long-lived listening GET streams per IP.
+     */
+    record Rule(String path, RateLimiterGate limiter, RequestConcurrencyLimiter concurrencyLimiter,
+            RequestConcurrencyLimiter streamLimiter) {
         Rule(String path, RateLimiterGate limiter) {
-            this(path, limiter, null);
+            this(path, limiter, null, null);
         }
     }
 
@@ -129,7 +133,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
+        RequestConcurrencyLimiter streamLimiter =
+                "GET".equalsIgnoreCase(request.getMethod()) ? rule.streamLimiter() : null;
+        if (streamLimiter != null && !streamLimiter.tryAcquire(clientIp)) {
+            reject(response, 1L, rule.path(), "concurrency");
+            return;
+        }
         if (!concurrencyLimiter.tryAcquire(clientIp)) {
+            if (streamLimiter != null) {
+                streamLimiter.release(clientIp);
+            }
             reject(response, 1L, rule.path(), "concurrency");
             return;
         }
@@ -137,8 +150,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 request,
                 response,
                 filterChain,
-                concurrencyLimiter,
-                clientIp,
+                () -> {
+                    concurrencyLimiter.release(clientIp);
+                    if (streamLimiter != null) {
+                        streamLimiter.release(clientIp);
+                    }
+                },
                 mcpAsyncLeaseTimeoutMillis);
     }
 
@@ -164,13 +181,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain,
-            RequestConcurrencyLimiter limiter,
-            String clientIp,
+            Runnable release,
             long asyncLeaseTimeoutMillis) throws IOException, ServletException {
         AtomicBoolean released = new AtomicBoolean();
         Runnable releaseOnce = () -> {
             if (released.compareAndSet(false, true)) {
-                limiter.release(clientIp);
+                release.run();
             }
         };
         try {
@@ -260,14 +276,32 @@ public class RateLimitFilter extends OncePerRequestFilter {
             Duration mcpAsyncLeaseTimeout,
             Duration window,
             ObjectMapper objectMapper) {
+        return forRules(loginLimit, chatLimit, confirmLimit, refreshLimit, mcpLimit, mcpConcurrentPerIp,
+                mcpConcurrentPerIp, mcpConcurrentGlobal, mcpAsyncLeaseTimeout, window, objectMapper);
+    }
+
+    static RateLimitFilter forRules(
+            int loginLimit,
+            int chatLimit,
+            int confirmLimit,
+            int refreshLimit,
+            int mcpLimit,
+            int mcpConcurrentPerIp,
+            int mcpStreamsPerIp,
+            int mcpConcurrentGlobal,
+            Duration mcpAsyncLeaseTimeout,
+            Duration window,
+            ObjectMapper objectMapper) {
         RequestConcurrencyLimiter mcpConcurrency =
                 new RequestConcurrencyLimiter(mcpConcurrentPerIp, mcpConcurrentGlobal);
+        RequestConcurrencyLimiter mcpStreams = new RequestConcurrencyLimiter(
+                Math.min(mcpStreamsPerIp, mcpConcurrentGlobal), mcpConcurrentGlobal);
         return new RateLimitFilter(List.of(
                 new Rule("/api/library/login", new IpRateLimiter(loginLimit, window)),
                 new Rule("/api/chat", new IpRateLimiter(chatLimit, window)),
                 new Rule("/api/library/reservations/confirm", new IpRateLimiter(confirmLimit, window)),
                 new Rule("/api/auth/refresh", new IpRateLimiter(refreshLimit, window)),
-                new Rule("/mcp", new IpRateLimiter(mcpLimit, window), mcpConcurrency)),
+                new Rule("/mcp", new IpRateLimiter(mcpLimit, window), mcpConcurrency, mcpStreams)),
                 objectMapper, DEFAULT_TRUSTED_PROXY_COUNT, mcpAsyncLeaseTimeout);
     }
 
@@ -287,6 +321,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         Duration window = properties.getWindow();
         RequestConcurrencyLimiter mcpConcurrency = new RequestConcurrencyLimiter(
                 properties.getMcpConcurrentPerIp(), properties.getMcpConcurrentGlobal());
+        RequestConcurrencyLimiter mcpStreams = new RequestConcurrencyLimiter(
+                Math.min(properties.getMcpStreamsPerIp(), properties.getMcpConcurrentGlobal()),
+                properties.getMcpConcurrentGlobal());
         return new RateLimitFilter(List.of(
                 new Rule("/api/library/login",
                         new SharedIpRateLimiter(redissonClient, "login", properties.getLoginPerMinute(), window, redisMetrics)),
@@ -298,7 +335,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         new SharedIpRateLimiter(redissonClient, "refresh", properties.getRefreshPerMinute(), window, redisMetrics)),
                 new Rule("/mcp",
                         new SharedIpRateLimiter(redissonClient, "mcp", properties.getMcpPerMinute(), window, redisMetrics),
-                        mcpConcurrency)),
+                        mcpConcurrency, mcpStreams)),
                 objectMapper,
                 properties.getTrustedProxyCount(),
                 properties.getMcpAsyncLeaseTimeout());

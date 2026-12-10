@@ -251,6 +251,37 @@ class RateLimitFilterTests {
     }
 
     @Test
+    void listeningStreamsHaveTheirOwnSmallerPerIpCapWhileToolCallsStillPass() throws Exception {
+        RateLimitFilter filter = RateLimitFilter.forRules(
+                2, 3, 4, 5, 100, 4, 1, 8,
+                MCP_ASYNC_LEASE_TIMEOUT, Duration.ofMinutes(1), MAPPER);
+        MockHttpServletRequest streaming = new MockHttpServletRequest("GET", "/mcp");
+        streaming.setRemoteAddr("10.0.0.1");
+        streaming.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+        streaming.setAsyncSupported(true);
+        filter.doFilter(streaming, new MockHttpServletResponse(), (request, response) ->
+                ((HttpServletRequest) request).startAsync());
+
+        MockHttpServletRequest secondStream = new MockHttpServletRequest("GET", "/mcp");
+        secondStream.setRemoteAddr("10.0.0.1");
+        secondStream.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+        assertThat(fire(filter, secondStream)).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+        // Tool calls from the same IP and streams from another IP are not held up by that stream.
+        assertThat(fire(filter, post("/mcp", "8.8.4.4"))).isEqualTo(HttpStatus.OK.value());
+        MockHttpServletRequest otherIpStream = new MockHttpServletRequest("GET", "/mcp");
+        otherIpStream.setRemoteAddr("10.0.0.1");
+        otherIpStream.addHeader(ClientIpResolver.X_FORWARDED_FOR, "1.1.1.1");
+        assertThat(fire(filter, otherIpStream)).isEqualTo(HttpStatus.OK.value());
+
+        streaming.getAsyncContext().complete();
+
+        MockHttpServletRequest afterCompletion = new MockHttpServletRequest("GET", "/mcp");
+        afterCompletion.setRemoteAddr("10.0.0.1");
+        afterCompletion.addHeader(ClientIpResolver.X_FORWARDED_FOR, "8.8.4.4");
+        assertThat(fire(filter, afterCompletion)).isEqualTo(HttpStatus.OK.value());
+    }
+
+    @Test
     void mcpAsyncLeaseIsReleasedWhenBoundedTimeoutFires() throws Exception {
         RateLimitFilter filter = RateLimitFilter.forRules(
                 2, 3, 4, 5, 10, 1, 2,

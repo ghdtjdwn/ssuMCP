@@ -107,6 +107,40 @@ class McpAuthStateStoreTests {
     }
 
     @Test
+    void repeatsBeyondTheWaiterCapAnswerInProgressWithoutWaiting() throws Exception {
+        String state = "flooded-state";
+        McpAuthStateEntity entity = new McpAuthStateEntity(
+                state, SESSION_ID.value(), McpProviderType.LMS.name(), T0.plus(TTL), T0);
+        when(repository.findByStateAndExpiresAtAfter(eq(state), any())).thenReturn(Optional.of(entity));
+        when(repository.deleteIfActive(eq(state), any())).thenReturn(1);
+        store.consume(state);
+
+        java.util.List<Thread> waiting = new java.util.ArrayList<>();
+        for (int i = 0; i < McpAuthStateStore.MAX_WAITERS; i++) {
+            Thread thread = new Thread(() -> store.previousUse(state, Duration.ofSeconds(30)));
+            thread.start();
+            waiting.add(thread);
+        }
+        long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+        while (waiting.stream().anyMatch(t -> t.getState() != Thread.State.TIMED_WAITING)
+                && System.nanoTime() < until) {
+            Thread.sleep(5);
+        }
+
+        long start = System.nanoTime();
+        assertThat(store.previousUse(state, Duration.ofSeconds(30))).contains(McpAuthStateStore.Use.IN_PROGRESS);
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
+
+        store.finishUse(state, true);
+        for (Thread thread : waiting) {
+            thread.join(5_000);
+            assertThat(thread.isAlive()).isFalse();
+        }
+        // The slots are free again once the waiters leave.
+        assertThat(store.previousUse(state, Duration.ofSeconds(1))).contains(McpAuthStateStore.Use.LINKED);
+    }
+
+    @Test
     void failedUseIsReportedAndUnconsumedStatesStayUnknown() {
         String state = "failed-state";
         McpAuthStateEntity entity = new McpAuthStateEntity(
