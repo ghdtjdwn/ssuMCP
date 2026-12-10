@@ -14,6 +14,7 @@ class McpAuthServiceImpl implements McpAuthService {
 
     // A link with less than this left is not worth handing out again; start a fresh attempt instead.
     private static final Duration MIN_REUSABLE_STATE_LIFETIME = Duration.ofMinutes(2);
+    private static final Duration REPEAT_CALLBACK_WAIT = Duration.ofSeconds(15);
 
     private final McpAuthSessionStore sessionStore;
     private final McpAuthStateStore stateStore;
@@ -73,6 +74,17 @@ class McpAuthServiceImpl implements McpAuthService {
     @Override
     public Optional<McpAuthStateEntry> consumeState(String state) {
         return stateStore.consume(state);
+    }
+
+    @Override
+    public void finishCallback(String state, boolean linked) {
+        stateStore.finishUse(state, linked);
+    }
+
+    @Override
+    public Optional<McpAuthStateStore.Use> previousCallback(String state) {
+        // A SmartID or library login takes a few seconds; a duplicate request waits for it, bounded.
+        return stateStore.previousUse(state, REPEAT_CALLBACK_WAIT);
     }
 
     @Override

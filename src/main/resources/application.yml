@@ -226,8 +226,11 @@ ssuai:
     trusted-proxy-count: ${SSUAI_RATELIMIT_TRUSTED_PROXY_COUNT:1}
     # Streamable HTTP MCP stays anonymously reachable for public tools, but request volume is
     # Redis-shared across replicas and in-flight servlet work is bounded per pod.
-    mcp-per-minute: ${SSUAI_RATELIMIT_MCP_PER_MINUTE:120}
-    mcp-concurrent-per-ip: ${SSUAI_RATELIMIT_MCP_CONCURRENT_PER_IP:4}
+    # One IP can be a gateway (Kakao PlayMCP, the Claude.ai connector) carrying many students, or
+    # one client holding a listening GET per transport plus a burst of parallel tool calls. The
+    # per-IP caps only stop a single source from taking the pod; the global cap is the real bound.
+    mcp-per-minute: ${SSUAI_RATELIMIT_MCP_PER_MINUTE:600}
+    mcp-concurrent-per-ip: ${SSUAI_RATELIMIT_MCP_CONCURRENT_PER_IP:32}
     mcp-concurrent-global: ${SSUAI_RATELIMIT_MCP_CONCURRENT_GLOBAL:64}
     # The WebMVC MCP SDK creates SSE requests with no servlet timeout. Bound the
     # in-process concurrency lease so a disconnected idle client cannot hold a
@@ -446,6 +449,7 @@ ssuai:
       download-idle-timeout: ${SSUAI_LMS_READ_DOWNLOAD_IDLE_TIMEOUT:20s}
       extraction-timeout: ${SSUAI_LMS_READ_EXTRACTION_TIMEOUT:15s}
       max-concurrent-extractions: ${SSUAI_LMS_READ_MAX_CONCURRENT:2}
+      queue-timeout: ${SSUAI_LMS_READ_QUEUE_TIMEOUT:45s}
       cache-dir: ${SSUAI_LMS_READ_CACHE_DIR:${java.io.tmpdir}/ssuai-lms-text}
       cache-ttl: ${SSUAI_LMS_READ_CACHE_TTL:30m}
 

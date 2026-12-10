@@ -7,6 +7,10 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.ContentCachingRequestWrapper;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * Writes a {@code request} access event for every {@code /api/**} request, and {@code connect} /
@@ -17,6 +21,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * final status, the authenticated student (request attribute) and the trace id (response header).
  */
 class AccessLogFilter extends OncePerRequestFilter {
+
+    private static final int INITIALIZE_BYTES = 16 * 1024;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final AccessLog accessLog;
 
@@ -35,6 +42,11 @@ class AccessLogFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         long start = System.nanoTime();
         int status = 500;
+        // An initialize (POST /mcp without a transport id) carries clientInfo.name: keep its first bytes.
+        if ("POST".equals(request.getMethod()) && request.getRequestURI().equals("/mcp")
+                && request.getHeader("Mcp-Session-Id") == null) {
+            request = new ContentCachingRequestWrapper(request, INITIALIZE_BYTES);
+        }
         try {
             chain.doFilter(request, response);
             status = response.getStatus();
@@ -59,9 +71,22 @@ class AccessLogFilter extends OncePerRequestFilter {
         boolean newTransport = request.getHeader("Mcp-Session-Id") == null
                 && response.getHeader("Mcp-Session-Id") != null;
         if ("POST".equals(request.getMethod()) && newTransport) {
-            accessLog.session("connect", null, response.getHeader("Mcp-Session-Id"));
+            accessLog.mcpTransport(request, "connect", response.getHeader("Mcp-Session-Id"), clientName(request));
         } else if ("DELETE".equals(request.getMethod()) && request.getHeader("Mcp-Session-Id") != null) {
-            accessLog.session("disconnect", null);
+            accessLog.mcpTransport(request, "disconnect", request.getHeader("Mcp-Session-Id"), null);
+        }
+    }
+
+    /** {@code params.clientInfo.name} of the initialize request, or null. */
+    private static String clientName(HttpServletRequest request) {
+        if (!(request instanceof ContentCachingRequestWrapper cached)) {
+            return null;
+        }
+        try {
+            JsonNode name = JSON.readTree(cached.getContentAsByteArray()).path("params").path("clientInfo").path("name");
+            return name.isTextual() ? name.asText() : null;
+        } catch (IOException | RuntimeException notJson) {
+            return null;
         }
     }
 }

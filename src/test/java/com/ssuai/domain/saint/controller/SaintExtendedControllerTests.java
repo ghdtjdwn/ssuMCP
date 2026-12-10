@@ -65,10 +65,28 @@ class SaintExtendedControllerTests {
                 .andExpect(jsonPath("$.data.year").value(2025))
                 .andExpect(jsonPath("$.data.semester").value("2학기"))
                 .andExpect(jsonPath("$.data.seatNumber").value("J-5-5"))
+                .andExpect(jsonPath("$.data.available").value(true))
                 .andExpect(jsonPath("$.data.absenceApplications[0].reason").value("예비군"))
                 .andExpect(jsonPath("$.data.absenceApplications[0].status").value("승인"));
 
         verify(chapelService).fetchChapelInfo("20241234", 2025, "2학기");
+    }
+
+    @Test
+    void chapelEndpointReturnsNoRecordInsteadOfAnErrorWhenSemesterHasNoChapel() throws Exception {
+        when(chapelService.fetchChapelInfo("20241234", null, null))
+                .thenReturn(ChapelInfo.notAvailable(2026, "2학기"));
+
+        mockMvc.perform(get("/api/saint/chapel")
+                        .requestAttr(AuthAttributes.STUDENT_ID, "20241234"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.error").doesNotExist())
+                .andExpect(jsonPath("$.data.available").value(false))
+                .andExpect(jsonPath("$.data.year").value(2026))
+                .andExpect(jsonPath("$.data.semester").value("2학기"))
+                .andExpect(jsonPath("$.data.absenceUsedCount").isEmpty())
+                .andExpect(jsonPath("$.data.result").isEmpty())
+                .andExpect(jsonPath("$.data.attendances").isEmpty());
     }
 
     @Test

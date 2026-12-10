@@ -124,6 +124,29 @@ class McpToolCallSeamTest {
     }
 
     @Test
+    void wrapperLogsTheToolErrorTextOnOneBoundedLine() {
+        Logger configLogger = (Logger) LoggerFactory.getLogger(McpServerConfig.class);
+        ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+        warnings.start();
+        configLogger.addAppender(warnings);
+        McpSchema.CallToolResult result = McpSchema.CallToolResult.builder()
+                .content(List.<McpSchema.Content>of(new McpSchema.TextContent(
+                        "year and term must be provided together\nat line 2")))
+                .isError(true)
+                .build();
+        try {
+            McpServerConfig.wrapCallHandler(spec((exchange, request) -> result), null, metrics, null)
+                    .apply(null, null);
+        } finally {
+            configLogger.detachAppender(warnings);
+        }
+
+        assertThat(warnings.list).singleElement()
+                .extracting(ILoggingEvent::getFormattedMessage).asString()
+                .isEqualTo("mcp tool error tool=test_tool message=year and term must be provided together");
+    }
+
+    @Test
     void wrapperWritesTheAuditLineForAThrownExceptionWithoutKafkaProducer() {
         var wrapped = McpServerConfig.wrapCallHandler(spec((exchange, request) -> {
             throw new IllegalStateException("tool failed");

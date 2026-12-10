@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.ai.mcp.McpToolUtils;
 import org.springframework.ai.mcp.customizer.McpServerCustomizer;
@@ -51,6 +53,7 @@ import com.ssuai.domain.mcp.tool.SaintScheduleMcpTool;
 import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.kafka.ToolCallEvent;
 import com.ssuai.global.kafka.ToolCallEventProducer;
+import com.ssuai.global.observability.LogText;
 import com.ssuai.global.observability.ToolCallAuditLog;
 
 import io.modelcontextprotocol.server.McpServer;
@@ -289,6 +292,14 @@ class McpServerConfig {
         return null;
     }
 
+    private static final Logger TOOL_ERRORS = LoggerFactory.getLogger(McpServerConfig.class);
+
+    private static String errorText(McpSchema.CallToolResult result) {
+        return result.content() != null && !result.content().isEmpty()
+                && result.content().get(0) instanceof McpSchema.TextContent text
+                ? LogText.oneLine(text.text(), 200) : "";
+    }
+
     static BiFunction<McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult> wrapCallHandler(
             McpServerFeatures.SyncToolSpecification original,
             ToolCallEventProducer producer,
@@ -306,6 +317,8 @@ class McpServerConfig {
                 result = delegate.apply(exchange, request);
                 if (result != null && Boolean.TRUE.equals(result.isError())) {
                     outcome = "tool_error";
+                    // Spring AI turns a thrown tool exception into this result without logging it.
+                    TOOL_ERRORS.warn("mcp tool error tool={} message={}", toolName, errorText(result));
                 }
                 return result;
             } catch (RuntimeException ex) {
@@ -317,8 +330,9 @@ class McpServerConfig {
                 try {
                     McpToolCallMetrics.Result classified = metrics.record(toolName, exchange, result, elapsedNanos);
                     if (accessLog != null) {
-                        accessLog.tool(toolName, classified.client(), classified.outcome(), classified.status(),
-                                durationMs);
+                        McpSchema.Implementation clientInfo = exchange == null ? null : exchange.getClientInfo();
+                        accessLog.tool(toolName, clientInfo == null ? null : clientInfo.name(), classified.outcome(),
+                                classified.status(), durationMs);
                         if (LOGOUT_TOOLS.contains(toolName)) {
                             accessLog.logout("logout_all".equals(toolName) ? "logout" : "unlink",
                                     logoutProvider(request), AccessLog.Channel.MCP, classified.status());

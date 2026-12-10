@@ -120,7 +120,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String clientIp = ClientIpResolver.resolve(request, trustedProxyCount);
         IpRateLimiter.Outcome outcome = rule.limiter().tryAcquire(clientIp);
         if (!outcome.allowed()) {
-            reject(response, outcome.retryAfterSeconds(), rule.path());
+            reject(response, outcome.retryAfterSeconds(), rule.path(), "rate");
             return;
         }
 
@@ -130,7 +130,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
         if (!concurrencyLimiter.tryAcquire(clientIp)) {
-            reject(response, 1L, rule.path());
+            reject(response, 1L, rule.path(), "concurrency");
             return;
         }
         filterWithConcurrencyLease(
@@ -226,10 +226,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private void reject(
             HttpServletResponse response,
             long retryAfterSeconds,
-            String matchedRoute) throws IOException {
+            String matchedRoute,
+            String limitKind) throws IOException {
         // matchedRoute comes from the static rule configuration, never the raw
         // request URI. Client IP and attacker-controlled path data are omitted.
-        log.warn("event=rate_limit_exceeded route={}", matchedRoute);
+        // limitKind (rate | concurrency) says which check refused the request.
+        log.warn("event=rate_limit_exceeded route={} rule={}", matchedRoute, limitKind);
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");

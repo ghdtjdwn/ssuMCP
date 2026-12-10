@@ -12,11 +12,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -84,8 +85,12 @@ public class LmsMaterialReadService {
     private final MeterRegistry meterRegistry;
     private final MaterialTextExtractor extractor;
     private final Semaphore slots;
-    /** Owners with a download or extraction in progress: one at a time per owner. */
-    private final Set<String> activeOwners = ConcurrentHashMap.newKeySet();
+    /**
+     * One download or extraction at a time per owner. A second read from the same owner queues
+     * for its turn (LLM clients issue several reads in parallel) instead of being refused.
+     * Guarded by itself; an entry lives only while someone holds or waits for it.
+     */
+    private final Map<String, OwnerTurn> ownerTurns = new HashMap<>();
     private final ExecutorService executor;
     private final ExecutorService downloads;
 
@@ -205,13 +210,19 @@ public class LmsMaterialReadService {
     }
 
     private void downloadAndExtract(String owner, LmsMaterial material, String format) {
-        if (!activeOwners.add(owner)) {
-            throw new LmsMaterialReadException(Outcome.BUSY);
-        }
+        long queueDeadline = System.nanoTime() + properties.getQueueTimeout().toNanos();
+        OwnerTurn turn = joinTurn(owner);
+        boolean ownTurn = false;
         try {
-            acquireSlot();
+            ownTurn = tryAcquire(turn.semaphore, queueDeadline);
+            if (!ownTurn || !tryAcquire(slots, queueDeadline)) {
+                throw new LmsMaterialReadException(Outcome.BUSY);
+            }
         } catch (LmsMaterialReadException busy) {
-            activeOwners.remove(owner);
+            if (ownTurn) {
+                turn.semaphore.release();
+            }
+            leaveTurn(owner, turn);
             throw busy;
         }
         boolean handedOff = false;
@@ -248,7 +259,7 @@ public class LmsMaterialReadService {
         } finally {
             if (!handedOff) {
                 slots.release();
-                activeOwners.remove(owner);
+                releaseTurn(owner);
                 deleteQuietly(source);
             }
             deleteQuietly(text);
@@ -264,15 +275,46 @@ public class LmsMaterialReadService {
         return head.startsWith("<script") && head.contains("alert(");
     }
 
-    private void acquireSlot() {
+    /** Fair wait until {@code deadline} (System.nanoTime); false when the time is up. */
+    private static boolean tryAcquire(Semaphore semaphore, long deadline) {
         try {
-            if (!slots.tryAcquire(properties.getAcquireTimeout().toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new LmsMaterialReadException(Outcome.BUSY);
-            }
+            return semaphore.tryAcquire(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new LmsMaterialReadException(Outcome.BUSY);
+            return false;
         }
+    }
+
+    private static final class OwnerTurn {
+        private final Semaphore semaphore = new Semaphore(1, true);
+        /** Requests holding or waiting for this turn. */
+        private int users;
+    }
+
+    private OwnerTurn joinTurn(String owner) {
+        synchronized (ownerTurns) {
+            OwnerTurn turn = ownerTurns.computeIfAbsent(owner, ignored -> new OwnerTurn());
+            turn.users++;
+            return turn;
+        }
+    }
+
+    private void leaveTurn(String owner, OwnerTurn turn) {
+        synchronized (ownerTurns) {
+            if (--turn.users == 0) {
+                ownerTurns.remove(owner);
+            }
+        }
+    }
+
+    /** Ends the owner's turn held by a finished download or extraction. */
+    private void releaseTurn(String owner) {
+        OwnerTurn turn;
+        synchronized (ownerTurns) {
+            turn = ownerTurns.get(owner);
+        }
+        turn.semaphore.release();
+        leaveTurn(owner, turn);
     }
 
     private void download(String owner, String contentId, Path target) throws IOException {
@@ -361,7 +403,7 @@ public class LmsMaterialReadService {
             throw new LmsMaterialReadException(Outcome.MATERIAL_UNREADABLE);
         } finally {
             slots.release();
-            activeOwners.remove(owner);
+            releaseTurn(owner);
             deleteQuietly(source);
         }
     }

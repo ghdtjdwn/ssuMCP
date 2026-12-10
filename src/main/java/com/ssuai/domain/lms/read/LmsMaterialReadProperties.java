@@ -40,8 +40,14 @@ public class LmsMaterialReadProperties {
     private Duration extractionTimeout = Duration.ofSeconds(15);
     /** Concurrent download+extract slots for the whole JVM. */
     private int maxConcurrentExtractions = 2;
-    /** How long a request waits for a slot before answering BUSY. */
+    /** How long an extraction waits for the JVM-wide PDF slot before answering BUSY. */
     private Duration acquireTimeout = Duration.ofSeconds(5);
+    /**
+     * How long a request queues for its turn (the same owner's earlier reads, one at a time) and
+     * then a download+extract slot before answering BUSY. Under the 60 s request timeout common
+     * MCP clients use, so a burst of ~10 parallel reads from one client is served in turn.
+     */
+    private Duration queueTimeout = Duration.ofSeconds(45);
     private int defaultMaxChars = 12_000;
     private int minMaxChars = 1_000;
     private int maxMaxChars = 20_000;
@@ -172,6 +178,14 @@ public class LmsMaterialReadProperties {
 
     public void setAcquireTimeout(Duration acquireTimeout) {
         this.acquireTimeout = acquireTimeout;
+    }
+
+    public Duration getQueueTimeout() {
+        return queueTimeout;
+    }
+
+    public void setQueueTimeout(Duration queueTimeout) {
+        this.queueTimeout = queueTimeout;
     }
 
     public int getDefaultMaxChars() {

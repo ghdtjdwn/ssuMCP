@@ -1,10 +1,18 @@
 package com.ssuai.domain.auth.mcp;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -123,7 +131,102 @@ public class McpAuthStateStore {
             return Optional.empty();
         }
         int claimed = repository.deleteIfActive(state, now);
-        return claimed == 1 ? found.map(this::toEntry) : Optional.empty();
+        if (claimed != 1) {
+            return Optional.empty();
+        }
+        remember(state, Use.IN_PROGRESS);
+        return found.map(this::toEntry);
+    }
+
+    /** How the one callback that consumed a state ended. */
+    public enum Use { IN_PROGRESS, LINKED, FAILED }
+
+    private record ConsumedState(Use use, Instant until) {
+    }
+
+    // shortcut: in memory, so a repeat that reaches another instance or comes after a restart gets the
+    // ordinary "expired" page; move this onto the mcp_auth_states row if the backend runs more than one instance.
+    // Keyed by a hash of the state, never the state itself; guarded by itself.
+    private final Map<String, ConsumedState> consumed = new LinkedHashMap<>();
+    private static final int MAX_CONSUMED = 1_000;
+
+    /**
+     * Records how the callback that consumed {@code state} ended. {@code linked=false} settles a use
+     * still in progress as failed and never overrides a success. A state not consumed here is ignored.
+     */
+    public void finishUse(String state, boolean linked) {
+        if (state == null) {
+            return;
+        }
+        String key = key(state);
+        synchronized (consumed) {
+            ConsumedState current = consumed.get(key);
+            if (current == null || current.use() == Use.LINKED) {
+                return;
+            }
+            consumed.put(key, new ConsumedState(linked ? Use.LINKED : Use.FAILED, current.until()));
+            consumed.notifyAll();
+        }
+    }
+
+    /**
+     * For a state that could not be consumed: how its earlier use here ended, waiting up to
+     * {@code wait} while that use is still in progress (a browser that sent the callback twice).
+     * Empty when the state was not consumed here within its TTL. Never consumes or links anything.
+     */
+    public Optional<Use> previousUse(String state, Duration wait) {
+        if (state == null || state.isBlank()) {
+            return Optional.empty();
+        }
+        String key = key(state);
+        long deadline = System.nanoTime() + wait.toNanos();
+        synchronized (consumed) {
+            while (true) {
+                prune();
+                ConsumedState current = consumed.get(key);
+                if (current == null) {
+                    return Optional.empty();
+                }
+                long remaining = deadline - System.nanoTime();
+                if (current.use() != Use.IN_PROGRESS || remaining <= 0) {
+                    return Optional.of(current.use());
+                }
+                try {
+                    TimeUnit.NANOSECONDS.timedWait(consumed, remaining);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return Optional.of(Use.IN_PROGRESS);
+                }
+            }
+        }
+    }
+
+    private void remember(String state, Use use) {
+        synchronized (consumed) {
+            prune();
+            consumed.put(key(state), new ConsumedState(use, clock.instant().plus(properties.getStateTtl())));
+            while (consumed.size() > MAX_CONSUMED) {
+                consumed.remove(consumed.keySet().iterator().next());
+            }
+        }
+    }
+
+    /** Entries are in insertion order, so the expired ones are at the front. */
+    private void prune() {
+        Instant now = clock.instant();
+        Iterator<ConsumedState> entries = consumed.values().iterator();
+        while (entries.hasNext() && entries.next().until().isBefore(now)) {
+            entries.remove();
+        }
+    }
+
+    private static String key(String state) {
+        try {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(state.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
     }
 
     @Scheduled(fixedDelay = 3_600_000)

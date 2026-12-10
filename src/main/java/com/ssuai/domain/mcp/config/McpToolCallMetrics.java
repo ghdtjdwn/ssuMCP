@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
@@ -51,6 +52,7 @@ class McpToolCallMetrics {
     // The envelopes put status/code first; only this prefix of a result is ever parsed.
     static final int MAX_SCAN_CHARS = 64 * 1024;
     private static final JsonFactory JSON = new JsonFactory();
+    private static final Pattern ENVELOPE_TOKEN = Pattern.compile("[A-Z][A-Z0-9_]*");
 
     private final MeterRegistry registry;
 
@@ -93,7 +95,9 @@ class McpToolCallMetrics {
             return "NONE";
         }
         String value = envelopeStatus(text.text());
-        if (value == null) {
+        // A domain field that happens to be named status/code (get_notice_detail's "진행", "") is not
+        // an envelope: envelope codes are always UPPER_SNAKE tokens.
+        if (value == null || !ENVELOPE_TOKEN.matcher(value).matches()) {
             return "NONE";
         }
         return STATUSES.contains(value) ? value : "OTHER";

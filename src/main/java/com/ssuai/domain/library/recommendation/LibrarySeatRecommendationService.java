@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -331,17 +332,18 @@ public class LibrarySeatRecommendationService {
             return 0;
         }
         return selected.stream().mapToInt(existing -> {
-            if (!existing.roomCode().equals(candidate.roomCode())) {
+            // Uncataloged rooms carry a null zone (and possibly other nulls); compare null-safely.
+            if (!Objects.equals(existing.roomCode(), candidate.roomCode())) {
                 return 10_000;
             }
-            if (!existing.zone().equals(candidate.zone())) {
+            if (!Objects.equals(existing.zone(), candidate.zone())) {
                 return 5_000;
             }
             try {
                 return Math.abs(Integer.parseInt(existing.seatId())
                         - Integer.parseInt(candidate.seatId()));
             } catch (NumberFormatException ignored) {
-                return existing.seatId().equals(candidate.seatId()) ? 0 : 1;
+                return Objects.equals(existing.seatId(), candidate.seatId()) ? 0 : 1;
             }
         }).min().orElse(0);
     }

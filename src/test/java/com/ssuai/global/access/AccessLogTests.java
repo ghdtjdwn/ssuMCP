@@ -176,6 +176,38 @@ class AccessLogTests {
     }
 
     @Test
+    void mcpClientNamesAreBoundedAndCharacterRestricted() {
+        assertThat(AccessLog.mcpClient("PlayMCP")).isEqualTo("playmcp");
+        assertThat(AccessLog.mcpClient("Anthropic/ClaudeAI")).isEqualTo("anthropic/claudeai");
+        assertThat(AccessLog.mcpClient("codex-mcp-client")).isEqualTo("codex-mcp-client");
+        assertThat(AccessLog.mcpClient("Claude Desktop")).isEqualTo("claude_desktop");
+        assertThat(AccessLog.mcpClient("x\"\n{\"kind\":1}")).matches("[a-z0-9._/-]{1,32}");
+        assertThat(AccessLog.mcpClient("a".repeat(100))).hasSize(32);
+        assertThat(AccessLog.mcpClient(" ")).isEqualTo("unknown");
+        assertThat(AccessLog.mcpClient(null)).isEqualTo("unknown");
+    }
+
+    @Test
+    void connectAndDisconnectNameTheClientAndTheRequestTheyCameFrom() throws Exception {
+        MockHttpServletRequest connect = request("POST", "/mcp");
+        connect.addHeader("User-Agent", "node");
+        accessLog.mcpTransport(connect, "connect", "transport-1", "PlayMCP");
+        MockHttpServletRequest disconnect = request("DELETE", "/mcp");
+        disconnect.addHeader("Mcp-Session-Id", "transport-1");
+        disconnect.addHeader("User-Agent", "node");
+        accessLog.mcpTransport(disconnect, "disconnect", "transport-1", null);
+
+        List<JsonNode> events = all();
+        assertThat(events).extracting(e -> e.get("action").asText()).containsExactly("connect", "disconnect");
+        assertThat(events).allSatisfy(event -> {
+            assertThat(event.get("client").asText()).isEqualTo("playmcp");
+            assertThat(event.get("session").asText()).matches("s:[0-9a-f]{16}");
+            assertThat(event.get("ua").asText()).isEqualTo("node");
+        });
+        assertThat(events.get(0).get("session").asText()).isEqualTo(events.get(1).get("session").asText());
+    }
+
+    @Test
     void selfChosenUaAndTraceIdCannotCarryAStudentIdToTheShippedLine() throws Exception {
         MockHttpServletRequest request = request("GET", "/api/meals/today");
         request.addHeader("User-Agent", "20231234/1.0");

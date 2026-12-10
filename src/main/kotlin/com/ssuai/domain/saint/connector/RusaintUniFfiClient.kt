@@ -14,10 +14,12 @@ import com.ssuai.domain.saint.dto.ScheduleResponse
 import com.ssuai.domain.saint.dto.ScholarshipEntry
 import com.ssuai.domain.saint.dto.TermGpa
 import com.ssuai.domain.saint.dto.TermSchedule
+import com.ssuai.global.observability.LogText
 import dev.eatsteak.rusaint.ffi.ChapelApplicationBuilder
 import dev.eatsteak.rusaint.ffi.CourseGradesApplicationBuilder
 import dev.eatsteak.rusaint.ffi.GraduationRequirementsApplicationBuilder
 import dev.eatsteak.rusaint.ffi.PersonalCourseScheduleApplicationBuilder
+import dev.eatsteak.rusaint.ffi.RusaintException
 import dev.eatsteak.rusaint.ffi.ScholarshipsApplicationBuilder
 import dev.eatsteak.rusaint.ffi.StudentInformationApplicationBuilder
 import dev.eatsteak.rusaint.ffi.USaintSession
@@ -126,12 +128,18 @@ class RusaintUniFfiClient : RusaintClient {
                             }
                             val responseYear = requestedYear.toInt()
                             val responseTerm = termNumber(requestedSemester)
-                            val schedule = app.schedule(requestedYear, requestedSemester)
+                            // No timetable for the student in that term is an answer (no classes), not a failure.
+                            val schedule = try {
+                                app.schedule(requestedYear, requestedSemester).schedule
+                            } catch (exception: RusaintException.General) {
+                                if (!isNoScheduleInformation(exception.message)) throw exception
+                                emptyMap()
+                            }
                             ScheduleResponse(
                                 enrollmentYear(studentId),
                                 responseYear,
                                 responseTerm,
-                                listOf(TermSchedule(responseYear, responseTerm, mapSchedule(schedule.schedule))),
+                                listOf(TermSchedule(responseYear, responseTerm, mapSchedule(schedule))),
                             )
                         }
                     }
@@ -209,7 +217,12 @@ class RusaintUniFfiClient : RusaintClient {
                                 selected.semester == SemesterType.WINTER -> SemesterType.TWO
                                 else -> selected.semester
                             }
-                            mapChapelInfo(app.information(requestedYear, requestedSemester))
+                            try {
+                                mapChapelInfo(app.information(requestedYear, requestedSemester))
+                            } catch (exception: RusaintException.General) {
+                                if (!isNoChapelRecord(exception.message)) throw exception
+                                ChapelInfo.notAvailable(requestedYear.toInt(), termLabel(requestedSemester))
+                            }
                         }
                     }
             }
@@ -559,7 +572,10 @@ class RusaintUniFfiClient : RusaintClient {
         } catch (exception: RusaintClientException) {
             throw exception
         } catch (exception: Exception) {
-            log.warn("rusaint client error — {}: {}", message, exception.javaClass.simpleName)
+            log.warn(
+                "rusaint client error — {}: {} {}",
+                message, exception.javaClass.simpleName, LogText.oneLine(exception.message, 200),
+            )
             throw RusaintClientException(message, exception)
         }
 
@@ -588,6 +604,18 @@ class RusaintUniFfiClient : RusaintClient {
          * rusaint session — the matching logic that silently failed three times
          * previously now has direct CI coverage.
          */
+        /**
+         * rusaint ChapelApplication.information() answers a semester without a chapel record for the
+         * student with ElementError::NoSuchContent { "General Chapel Information", "No data provided" },
+         * which the flat FFI error carries only as message text.
+         */
+        internal fun isNoChapelRecord(message: String?): Boolean =
+            message != null && message.contains("General Chapel Information") && message.contains("No data provided")
+
+        /** rusaint ApplicationError::NoScheduleInformation: the student has no timetable in that term. */
+        internal fun isNoScheduleInformation(message: String?): Boolean =
+            message != null && message.contains("No schedule information provided")
+
         internal fun isChapelCourse(code: String, className: String): Boolean =
             code == CHAPEL_COURSE_CODE ||
                 className.contains("채플") ||

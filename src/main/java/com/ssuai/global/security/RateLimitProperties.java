@@ -41,11 +41,18 @@ public class RateLimitProperties {
      */
     private int refreshPerMinute = 60;
 
-    /** Max Streamable HTTP MCP POST requests per IP per window. */
-    private int mcpPerMinute = 120;
+    /**
+     * Max Streamable HTTP MCP requests per IP per window. One IP can be a gateway (PlayMCP, the
+     * Claude.ai connector) carrying many students.
+     */
+    private int mcpPerMinute = 600;
 
-    /** Max concurrent MCP requests from one resolved client IP on a single pod. */
-    private int mcpConcurrentPerIp = 4;
+    /**
+     * Max concurrent MCP requests from one resolved client IP on a single pod, listening GET streams
+     * included. Half the global cap: a gateway or a client with parallel tool calls fits, one source
+     * still cannot take the whole pod.
+     */
+    private int mcpConcurrentPerIp = 32;
 
     /** Max concurrent MCP requests across all clients on a single pod. */
     private int mcpConcurrentGlobal = 64;

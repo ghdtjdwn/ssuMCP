@@ -60,6 +60,15 @@ public interface McpAuthService {
      */
     Optional<McpAuthStateEntry> consumeState(String state);
 
+    /** Records how the callback that consumed {@code state} ended ({@link McpAuthStateStore#finishUse}). */
+    void finishCallback(String state, boolean linked);
+
+    /**
+     * For a callback whose state could not be consumed: how the earlier use of that state ended,
+     * waiting briefly while it is still in progress. Empty when it was not used here recently.
+     */
+    Optional<McpAuthStateStore.Use> previousCallback(String state);
+
     /**
      * Returns the session whose {@code transport_session_id} matches, if active.
      * Fallback lookup path when the LLM drops the opaque session id (ADR 0036 §1B).

@@ -8,7 +8,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -73,6 +75,15 @@ public class AccessLog {
             "axios", "curl", "wget", "okhttp", "go-http-client", "java", "apache-httpclient", "claude-user",
             "chatgpt-user", "openai-mcp", "cursor", "mcp-remote", "postmanruntime", "insomnia", "ssuagent");
     private static final Pattern ACTION_CHARS = Pattern.compile("[^A-Za-z0-9_ /{}.*:-]");
+    private static final Pattern CLIENT_CHARS = Pattern.compile("[^a-z0-9._/-]+");
+    private static final int CLIENT_MAX = 32;
+    /** Client name per open MCP transport, so its disconnect names the same client. LRU-bounded. */
+    private final Map<String, String> transportClients = new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > 4_096;
+        }
+    };
     private static final String[] PROXY_HEADERS = {"x-vercel-id", "x-vercel-forwarded-for", "x-vercel-proxy-signature"};
 
     private final AccessIdentity identity;
@@ -111,9 +122,13 @@ public class AccessLog {
         }
     }
 
-    /** One MCP tool call; {@code client} and {@code status} come from the tool metric (ADR 0104). */
-    public void tool(String toolName, String client, String outcome, String status, long durationMs) {
-        write(currentRequest(), Type.TOOL, Channel.MCP, null, null, client, null, toolName, outcome, status, durationMs);
+    /**
+     * One MCP tool call; {@code status} comes from the tool metric (ADR 0104), {@code clientName} is the
+     * MCP client's own {@code clientInfo.name}.
+     */
+    public void tool(String toolName, String clientName, String outcome, String status, long durationMs) {
+        write(currentRequest(), Type.TOOL, Channel.MCP, null, null, mcpClient(clientName), null, toolName, outcome,
+                status, durationMs);
     }
 
     /** A login result. {@code studentId} is the identity the provider confirmed, or null on failure. */
@@ -134,21 +149,48 @@ public class AccessLog {
     public record Profile(String name, String major) {
     }
 
-    /** MCP session lifecycle: {@code create}, {@code connect}, {@code disconnect}. */
+    /** MCP auth session lifecycle: {@code create}. */
     public void session(String action, String mcpSessionId) {
-        session(action, mcpSessionId, null);
-    }
-
-    /** Lifecycle event for a transport the response just created (its id is not on the request yet). */
-    public void session(String action, String mcpSessionId, String newTransportId) {
         HttpServletRequest request = currentRequest();
         if (request != null && mcpSessionId != null) {
             request.setAttribute(MCP_SESSION_ATTRIBUTE, mcpSessionId);
         }
-        if (request != null && newTransportId != null) {
-            request.setAttribute(TRANSPORT_ATTRIBUTE, newTransportId);
-        }
         write(request, Type.SESSION, Channel.MCP, null, null, null, null, action, "ok", "OK", 0);
+    }
+
+    /**
+     * MCP transport lifecycle from {@link AccessLogFilter}, which runs outside the request scope and so
+     * passes the request itself: {@code connect} for a transport the response just created (its id is
+     * not on the request yet; {@code clientName} from the initialize request), {@code disconnect} for
+     * the transport on the request, named by the client it connected as.
+     */
+    void mcpTransport(HttpServletRequest request, String action, String transportId, String clientName) {
+        String client;
+        synchronized (transportClients) {
+            if ("connect".equals(action)) {
+                request.setAttribute(TRANSPORT_ATTRIBUTE, transportId);
+                client = mcpClient(clientName);
+                transportClients.put(transportId, client);
+            } else {
+                client = transportClients.remove(transportId);
+            }
+        }
+        write(request, Type.SESSION, Channel.MCP, null, null, client == null ? "unknown" : client, null, action,
+                "ok", "OK", 0);
+    }
+
+    /**
+     * The MCP client as it names itself ({@code clientInfo.name}), lower-cased, limited to
+     * {@code [a-z0-9._/-]} and the 32-character column; {@code unknown} when it sent none. Only for the
+     * access event: the metric tag stays the closed bucket of {@code McpToolCallMetrics.client}.
+     */
+    static String mcpClient(String name) {
+        if (name == null) {
+            return "unknown";
+        }
+        String cleaned = CLIENT_CHARS.matcher(name.strip().toLowerCase(Locale.ROOT)).replaceAll("_");
+        cleaned = cleaned.length() > CLIENT_MAX ? cleaned.substring(0, CLIENT_MAX) : cleaned;
+        return cleaned.isEmpty() ? "unknown" : cleaned;
     }
 
     /** Logout or provider unlink; {@code provider} null for all providers. */

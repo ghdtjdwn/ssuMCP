@@ -28,7 +28,13 @@ class McpToolCallMetricsTests {
                 .isEqualTo("RATE_LIMITED");
         assertThat(McpToolCallMetrics.status(text("{\"data\":{\"status\":\"OK\"},\"status\":\"OK\"}")))
                 .isEqualTo("OK");
-        assertThat(McpToolCallMetrics.status(text("{\"status\":\"student 20231234\"}"))).isEqualTo("OTHER");
+        assertThat(McpToolCallMetrics.status(text("{\"status\":\"SOMETHING_NEW\"}"))).isEqualTo("OTHER");
+        // Not envelope-shaped: a domain field named status, e.g. get_notice_detail's notice state.
+        assertThat(McpToolCallMetrics.status(text("{\"status\":\"student 20231234\"}"))).isEqualTo("NONE");
+        assertThat(McpToolCallMetrics.status(text(
+                "{\"title\":\"공지\",\"link\":\"https://x\",\"date\":\"2026.12.01\",\"status\":\"진행\"}")))
+                .isEqualTo("NONE");
+        assertThat(McpToolCallMetrics.status(text("{\"title\":\"공지\",\"status\":\"\"}"))).isEqualTo("NONE");
         assertThat(McpToolCallMetrics.status(text("{\"menus\":[{\"name\":\"rice\"}]}"))).isEqualTo("NONE");
         assertThat(McpToolCallMetrics.status(text("plain text result"))).isEqualTo("NONE");
         assertThat(McpToolCallMetrics.status(text("{\"status\":"))).isEqualTo("NONE");
