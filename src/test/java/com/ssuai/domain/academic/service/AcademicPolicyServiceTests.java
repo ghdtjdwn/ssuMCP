@@ -31,6 +31,21 @@ class AcademicPolicyServiceTests {
             new AcademicPolicyService(corpusCache, embeddingClient, classifier, new ScholarshipPolicyEvaluator());
 
     @Test
+    void evidenceHeadingIsTheArticleTheMatchedTextSitsUnder() {
+        AcademicPolicySource source = source("academic", "학칙");
+        // The matched clause is the tail of 제27조 and lands in a chunk that no longer contains
+        // that heading but does contain the next article's.
+        String text = "제27조(휴학) " + "신청과 허가 절차를 정한다. ".repeat(50)
+                + "⑥ 통산하여 6학기를 초과할 수 없다. 제28조(복학) 복학 절차는 따로 정한다.";
+        when(corpusCache.embeddedCorpus(false)).thenReturn(EmbeddedCorpus.lexicalOnly(snapshot(source, text)));
+
+        var response = service.search("통산", "academic", 3, false);
+
+        assertThat(response.evidence()).isNotEmpty();
+        assertThat(response.evidence().getFirst().heading()).isEqualTo("제27조(휴학)");
+    }
+
+    @Test
     void searchReturnsScoredEvidenceFromOfficialSnapshot() {
         AcademicPolicySource source = source("graduation", "졸업사정 안내");
         AcademicPolicyCorpusSnapshot snapshot = snapshot(source, "졸업요건은 전공 학점, 교양 학점, 채플을 함께 확인한다.");

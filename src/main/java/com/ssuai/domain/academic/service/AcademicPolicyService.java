@@ -5,10 +5,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
@@ -279,7 +281,7 @@ public class AcademicPolicyService {
             }
             List<String> chunks = AcademicTextChunker.chunk(document.text());
             for (int index = 0; index < chunks.size(); index++) {
-                String heading = heading(chunks.get(index), document.source(), tokens);
+                String heading = heading(chunks.get(index), document.source(), tokens, document.text());
                 Score score = score(chunks.get(index), document.source(), heading, tokens, query);
                 if (score.value() > 0) {
                     candidates.add(new Candidate(
@@ -295,6 +297,8 @@ public class AcademicPolicyService {
     }
 
     private List<Candidate> vectorCandidates(EmbeddedCorpus corpus, String category, float[] queryVector) {
+        Map<String, String> textBySource = new HashMap<>();
+        corpus.snapshot().documents().forEach(document -> textBySource.put(document.source().id(), document.text()));
         return corpus.chunks().stream()
                 .filter(chunk -> matchesCategory(chunk.source(), category))
                 .map(chunk -> Map.entry(chunk, chunk.cosineSimilarity(queryVector)))
@@ -305,7 +309,8 @@ public class AcademicPolicyService {
                     EmbeddedChunk chunk = entry.getKey();
                     return new Candidate(
                             chunk.source(), chunk.chunkIndex(), chunk.text(),
-                            heading(chunk.text(), chunk.source(), List.of()), 0, List.of());
+                            heading(chunk.text(), chunk.source(), List.of(), textBySource.get(chunk.source().id())),
+                            0, List.of());
                 })
                 .toList();
     }
@@ -432,17 +437,51 @@ public class AcademicPolicyService {
         return boost;
     }
 
-    private static String heading(String chunk, AcademicPolicySource source, List<String> tokens) {
-        List<String> headings = ARTICLE_HEADING.matcher(chunk == null ? "" : chunk).results()
-                .map(result -> result.group().replaceAll("\\s+", " ").trim())
-                .toList();
-        for (String article : headings) {
-            String normalized = normalize(article);
+    private static String heading(
+            String chunk, AcademicPolicySource source, List<String> tokens, String documentText) {
+        String text = chunk == null ? "" : chunk;
+        List<MatchResult> headings = ARTICLE_HEADING.matcher(text).results().toList();
+        for (MatchResult article : headings) {
+            String normalized = normalize(article.group());
             if (tokens.stream().anyMatch(normalized::contains)) {
-                return article;
+                return cleanHeading(article.group());
             }
         }
-        return headings.isEmpty() ? source.title() : headings.getFirst();
+        // A chunk often starts mid-article and runs into the next one. The first heading
+        // inside it then names the *following* article (제27조 ⑥ was cited as 제28조,
+        // prod 2026-12-10), so use the article the matched text actually sits under.
+        String lowered = text.toLowerCase(Locale.ROOT);
+        int matchAt = tokens.stream()
+                .mapToInt(lowered::indexOf)
+                .filter(index -> index >= 0)
+                .min()
+                .orElse(0);
+        String governing = null;
+        for (MatchResult article : headings) {
+            if (article.start() <= matchAt) {
+                governing = cleanHeading(article.group());
+            }
+        }
+        if (governing == null && documentText != null) {
+            int chunkAt = documentText.indexOf(text);
+            if (chunkAt > 0) {
+                // Titled matches only: a bare "제27조" before the chunk is usually a reference.
+                governing = ARTICLE_HEADING.matcher(documentText.substring(0, chunkAt)).results()
+                        .map(MatchResult::group)
+                        .filter(article -> article.endsWith(")"))
+                        .reduce((first, second) -> second)
+                        .map(AcademicPolicyService::cleanHeading)
+                        .orElse(null);
+            }
+        }
+        if (governing != null) {
+            return governing;
+        }
+        return headings.isEmpty() ? source.title() : cleanHeading(headings.getFirst().group());
+    }
+
+    private static String cleanHeading(String article) {
+        return article.replaceAll("\\s+", " ").trim();
     }
 
     private static List<Candidate> deduplicateNearDuplicates(List<Candidate> ranked) {
