@@ -147,7 +147,7 @@ public class LibraryReservationWorker {
         try {
             if (intent.isImmediateReservation()) {
                 Optional<LibraryReservationSeatSelection> selection =
-                        seatSelector.selectionForTargetSeat(intent.getTargetSeatId());
+                        seatSelector.selectionForTargetSeat(intent.getTargetSeatId(), intent.getSessionKey());
                 if (selection.isEmpty()) {
                     transactions.failUpstream(
                             intent.getId(),
@@ -356,10 +356,12 @@ public class LibraryReservationWorker {
             transactions.succeed(intent.intentId(), seatId, successMessage(result));
             refusals.remove(intent.intentId());
             seatEventPublisher.reserve(result.roomId(), result.seatId() == null ? seatId : result.seatId());
+            sessionStore.recordSuccess(intent.intent().getSessionKey());
         } catch (LibrarySeatNotAvailableException exception) {
             refused(intent, seatId, exception.getPyxisCode());
         } catch (LibraryAuthRequiredException exception) {
             transactions.failAuth(intent.intentId(), "Library session was rejected by upstream.");
+            sessionStore.recordAuthFailure(intent.intent().getSessionKey());
         } catch (ConnectorTimeoutException exception) {
             transactions.failUpstream(intent.intentId(), "Library reservation upstream timed out.");
         } catch (RuntimeException exception) {

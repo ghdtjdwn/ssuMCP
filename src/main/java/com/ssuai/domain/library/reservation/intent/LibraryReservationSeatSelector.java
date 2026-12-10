@@ -124,8 +124,14 @@ public class LibraryReservationSeatSelector {
     private record ClosedRooms(Instant fetchedAt, Optional<Set<Integer>> roomIds) {
     }
 
-    public Optional<LibraryReservationSeatSelection> selectionForTargetSeat(long targetSeatId) {
+    /**
+     * The room of a seat the user confirmed. The catalog answers without an upstream read; rooms
+     * it has no seats for (B1 스터디존) are found in the live seat list, as at prepare time.
+     */
+    public Optional<LibraryReservationSeatSelection> selectionForTargetSeat(long targetSeatId, String sessionKey) {
         return catalogService.findRoomIdByExternalSeatId(Long.toString(targetSeatId))
+                .or(() -> availableSeatsService.findSeat(targetSeatId, sessionKey, null)
+                        .map(LibraryAvailableSeatsService.LiveSeatLocation::roomId))
                 .map(roomId -> new LibraryReservationSeatSelection(targetSeatId, roomId));
     }
 

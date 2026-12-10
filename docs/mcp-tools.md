@@ -151,7 +151,7 @@ corpus를 갱신한다. 도구 응답에는 `live`, `fallbackUsed`, `revision`, 
 | tool name | 설명 | 주요 인자 |
 | --- | --- | --- |
 | `get_auth_status` | 현재 MCP 세션의 provider 연결 상태 조회. 명시 `mcp_session_id`가 있으면 정확히 그 세션만, 없을 때만 transport binding으로 탐색. `status`: `OK` / `INVALID_SESSION` / `SESSION_MISMATCH` / `NO_SESSION`. 각 provider는 `linked`, `health`, 검증·성공·실패 시각, `failureCode`, `credentialVersion`을 반환 | `mcp_session_id` (선택) |
-| `start_auth` | 지정 provider 로그인 URL 생성. 없으면 새 세션 발급. 실행 시 현재 HTTP 연결의 transport session ID를 세션에 바인딩 | `provider` (SAINT/LMS/LIBRARY), `mcp_session_id` (선택) |
+| `start_auth` | 지정 provider 로그인 URL 생성. `mcp_session_id`가 없으면 현재 연결에 바인딩된 세션을 재사용하고, 그것도 없을 때만 새 세션 발급. 실행 시 현재 HTTP 연결의 transport session ID를 세션에 바인딩 | `provider` (SAINT/LMS/LIBRARY), `mcp_session_id` (선택) |
 | `logout_provider` | 특정 provider 연결 해제 | `provider`, `mcp_session_id` |
 | `logout_all` | MCP 세션 전체 삭제 | `mcp_session_id` |
 

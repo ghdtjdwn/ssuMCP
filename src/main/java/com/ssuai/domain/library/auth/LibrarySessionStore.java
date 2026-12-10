@@ -23,6 +23,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ssuai.domain.auth.mcp.McpProviderHealth;
+import com.ssuai.domain.auth.mcp.McpProviderHealthSnapshot;
+
 /**
  * Persistent store of captured library session tokens, keyed by ssuAI session id
  * (Spring HttpSession id for MVP). Values are the upstream {@code Pyxis-Auth-Token}
@@ -148,13 +151,55 @@ public class LibrarySessionStore {
                 sourceEntity.getCapturedAt(),
                 sourceEntity.getExpiresAt());
         Entry copied = encrypt(decrypt(source), source.capturedAt(), source.expiresAt());
-        repository.save(new LibrarySessionEntity(
+        LibrarySessionEntity targetEntity = new LibrarySessionEntity(
                 targetKey,
                 Base64.getEncoder().encodeToString(copied.iv()),
                 Base64.getEncoder().encodeToString(copied.ciphertext()),
                 copied.capturedAt(),
-                copied.expiresAt()));
+                copied.expiresAt());
+        targetEntity.copyHealthFrom(sourceEntity);
+        repository.save(targetEntity);
         return true;
+    }
+
+    /** Last known health of a stored, unexpired credential; empty when there is none. */
+    public Optional<McpProviderHealthSnapshot> health(String sessionKey) {
+        if (sessionKey == null || sessionKey.isBlank()) {
+            return Optional.empty();
+        }
+        return repository.findById(sessionKey)
+                .filter(entity -> !entity.getExpiresAt().isBefore(clock.instant()))
+                .map(entity -> new McpProviderHealthSnapshot(
+                        McpProviderHealth.valueOf(entity.getHealth()),
+                        entity.getLastValidatedAt(),
+                        entity.getLastSuccessfulCallAt(),
+                        entity.getLastFailureAt(),
+                        entity.getFailureCode(),
+                        1));
+    }
+
+    /** An authenticated Pyxis call made with this credential succeeded. */
+    public void recordSuccess(String sessionKey) {
+        recordHealth(sessionKey, () -> repository.markValid(sessionKey, clock.instant()));
+    }
+
+    /** Pyxis rejected this credential's token; it stays EXPIRED until the user signs in again. */
+    public void recordAuthFailure(String sessionKey) {
+        recordHealth(sessionKey,
+                () -> repository.markExpired(sessionKey, clock.instant(), "UPSTREAM_SESSION_EXPIRED"));
+    }
+
+    // Health is bookkeeping: it must never turn a library call that succeeded into a failure.
+    private void recordHealth(String sessionKey, Runnable update) {
+        if (sessionKey == null || sessionKey.isBlank()) {
+            return;
+        }
+        try {
+            update.run();
+        } catch (RuntimeException exception) {
+            log.warn("library session health not recorded: sessionKey={} error={}",
+                    fingerprint(sessionKey), exception.getClass().getSimpleName());
+        }
     }
 
     @Transactional

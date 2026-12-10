@@ -60,6 +60,7 @@ public class LibraryCurrentSeatMcpTool {
 
         try {
             LibraryReservationResult current = reservationConnector.getCurrentCharge(token).orElse(null);
+            sessionStore.recordSuccess(sessionKey);
             if (current == null) {
                 return McpPrivateToolResponse.ok(
                         mcpSessionId, McpProviderType.LIBRARY.name(), "현재 예약된 좌석이 없습니다.");

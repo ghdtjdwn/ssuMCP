@@ -54,9 +54,8 @@ public class McpProviderCredentialService {
                     .orElseGet(() -> expired("AUTH_REQUIRED"));
             case LMS -> lmsSessions.health(link.principalKey())
                     .orElseGet(() -> expired("AUTH_REQUIRED"));
-            case LIBRARY -> librarySessions.has(link.principalKey())
-                    ? McpProviderHealthSnapshot.unknown(1)
-                    : expired("AUTH_REQUIRED");
+            case LIBRARY -> librarySessions.health(link.principalKey())
+                    .orElseGet(() -> expired("AUTH_REQUIRED"));
         };
     }
 

@@ -51,6 +51,9 @@ class McpAuthMcpToolsTests {
         revocationService = mock(McpSessionRevocationService.class);
         tools = new McpAuthMcpTools(
                 mcpAuthService, urlFactory, mcpAuthHelper, credentialService, revocationService);
+        // Default: the transport is not bound to any session yet.
+        when(mcpAuthHelper.resolveDetailed(null))
+                .thenReturn(Resolution.failure(Code.NO_SESSION, Source.NONE));
     }
 
     // --- get_auth_status ---
@@ -127,6 +130,50 @@ class McpAuthMcpToolsTests {
         assertThat(resp.message()).contains("https://login.url/saint");
         assertThat(resp.message()).contains("Do not substitute");
         assertThat(resp.message()).contains("finish this login before opening another");
+    }
+
+    @Test
+    void startAuth_withoutSessionOnBoundTransport_reusesBoundSession() {
+        McpAuthSession bound = new McpAuthSession(SESSION_ID, Instant.now(), EXPIRES, java.util.Map.of());
+        McpAuthStateEntry state = new McpAuthStateEntry("state-token", SESSION_ID, McpProviderType.LMS, EXPIRES);
+        when(mcpAuthHelper.resolveDetailed(null)).thenReturn(Resolution.success(bound, Source.TRANSPORT));
+        when(mcpAuthHelper.bindCurrentTransportId(SESSION_ID)).thenReturn(true);
+        when(mcpAuthService.generateState(SESSION_ID, McpProviderType.LMS)).thenReturn(state);
+        when(urlFactory.buildLoginUrl(McpProviderType.LMS, "state-token")).thenReturn("https://login.url/lms");
+
+        McpAuthStartResponse resp = tools.startAuth("LMS", null);
+
+        assertThat(resp.status()).isEqualTo("LOGIN_STARTED");
+        assertThat(resp.mcpSessionId()).isEqualTo(SESSION_ID.value());
+        verify(mcpAuthService, never()).createSession();
+    }
+
+    @Test
+    void startAuth_withoutSessionOnTransportOwnedByAnotherClient_isRefusedWithoutCreatingASession() {
+        when(mcpAuthHelper.resolveDetailed(null))
+                .thenReturn(Resolution.failure(Code.SESSION_MISMATCH, Source.TRANSPORT));
+
+        McpAuthStartResponse resp = tools.startAuth("LMS", null);
+
+        assertThat(resp.status()).isEqualTo("SESSION_MISMATCH");
+        assertThat(resp.mcpSessionId()).isNull();
+        assertThat(resp.loginUrl()).isNull();
+        verify(mcpAuthService, never()).createSession();
+        verify(mcpAuthService, never()).generateState(any(), any());
+    }
+
+    @Test
+    void startAuth_withForeignExplicitSession_isStillRefused() {
+        McpAuthSession foreign = new McpAuthSession(SESSION_ID, Instant.now(), EXPIRES, java.util.Map.of());
+        when(mcpAuthHelper.resolveForAuthentication(SESSION_ID.value()))
+                .thenReturn(Resolution.success(foreign, Source.EXPLICIT));
+        when(mcpAuthHelper.bindCurrentTransportId(SESSION_ID)).thenReturn(false);
+
+        McpAuthStartResponse resp = tools.startAuth("LMS", SESSION_ID.value());
+
+        assertThat(resp.status()).isEqualTo("SESSION_MISMATCH");
+        assertThat(resp.mcpSessionId()).isNull();
+        verify(mcpAuthService, never()).generateState(any(), any());
     }
 
     @Test

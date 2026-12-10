@@ -79,15 +79,28 @@ class McpProviderCredentialServiceTests {
     }
 
     @Test
-    void libraryCredentialRemainsAvailableWithoutActiveHealthProbe() {
+    void libraryCredentialReportsItsRecordedHealth() {
         McpProviderLink link = link(McpProviderType.LIBRARY, "library-owner");
-        when(librarySessions.has("library-owner")).thenReturn(true);
+        when(librarySessions.health("library-owner")).thenReturn(Optional.of(snapshot(
+                McpProviderHealth.VALID, null)));
 
         McpProviderCredentialStatus status = service.status(link);
 
         assertThat(status.linked()).isTrue();
         assertThat(status.available()).isTrue();
-        verify(librarySessions).has("library-owner");
+        assertThat(status.health().health()).isEqualTo(McpProviderHealth.VALID);
+    }
+
+    @Test
+    void libraryCredentialWithoutAStoredSessionIsExpired() {
+        McpProviderLink link = link(McpProviderType.LIBRARY, "library-owner");
+        when(librarySessions.health("library-owner")).thenReturn(Optional.empty());
+
+        McpProviderCredentialStatus status = service.status(link);
+
+        assertThat(status.linked()).isFalse();
+        assertThat(status.health().health()).isEqualTo(McpProviderHealth.EXPIRED);
+        assertThat(status.health().failureCode()).isEqualTo("AUTH_REQUIRED");
     }
 
     private static McpProviderLink link(McpProviderType provider, String owner) {

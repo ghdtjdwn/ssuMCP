@@ -147,9 +147,34 @@ class LibraryReservationSeatSelectorTests {
         when(catalogService.findRoomIdByExternalSeatId(Long.toString(STALE_SEAT_ID)))
                 .thenReturn(Optional.of(ROOM_ID));
 
-        Optional<LibraryReservationSeatSelection> selection = selector.selectionForTargetSeat(STALE_SEAT_ID);
+        Optional<LibraryReservationSeatSelection> selection =
+                selector.selectionForTargetSeat(STALE_SEAT_ID, SESSION_KEY);
 
         assertThat(selection).contains(new LibraryReservationSeatSelection(STALE_SEAT_ID, ROOM_ID));
+        verifyNoInteractions(availableSeatsService);
+    }
+
+    @Test
+    void targetSeatOutsideTheCatalogTakesItsRoomFromTheLiveSeatList() {
+        long studyZoneSeatId = 3613L;  // 스터디존(B1): no seat catalog
+        int studyZoneRoomId = 62;
+        when(catalogService.findRoomIdByExternalSeatId(Long.toString(studyZoneSeatId)))
+                .thenReturn(Optional.empty());
+        when(availableSeatsService.findSeat(studyZoneSeatId, SESSION_KEY, null))
+                .thenReturn(Optional.of(new LibraryAvailableSeatsService.LiveSeatLocation(
+                        studyZoneRoomId, "스터디존(B1)", seat(studyZoneSeatId, "available"))));
+
+        assertThat(selector.selectionForTargetSeat(studyZoneSeatId, SESSION_KEY))
+                .contains(new LibraryReservationSeatSelection(studyZoneSeatId, studyZoneRoomId));
+    }
+
+    @Test
+    void targetSeatInNeitherCatalogNorLiveListHasNoSelection() {
+        when(catalogService.findRoomIdByExternalSeatId(Long.toString(STALE_SEAT_ID)))
+                .thenReturn(Optional.empty());
+        when(availableSeatsService.findSeat(STALE_SEAT_ID, SESSION_KEY, null)).thenReturn(Optional.empty());
+
+        assertThat(selector.selectionForTargetSeat(STALE_SEAT_ID, SESSION_KEY)).isEmpty();
     }
 
     private static PyxisSeatInfo seat(long externalSeatId, String status) {

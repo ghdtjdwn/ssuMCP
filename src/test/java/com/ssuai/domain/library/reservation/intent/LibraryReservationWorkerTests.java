@@ -69,7 +69,7 @@ class LibraryReservationWorkerTests {
                 new LibraryRedisProperties());
 
         when(transactions.claimExpiredLeases()).thenReturn(List.of());
-        when(seatSelector.selectionForTargetSeat(SEAT_ID)).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.selectionForTargetSeat(eq(SEAT_ID), any())).thenReturn(Optional.of(selection(SEAT_ID)));
         when(seatSelector.findFreshAvailableSeat(
                 any(LibraryReservationIntent.class),
                 any(LibraryReservationSeatSelection.class),
@@ -99,6 +99,8 @@ class LibraryReservationWorkerTests {
         verify(transactions, never()).failRace(eq(2L), any(), any());
         verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
         verify(seatEventPublisher).reserve(null, SEAT_ID);
+        verify(sessionStore).recordSuccess("session-1");
+        verify(sessionStore, never()).recordSuccess("session-2");
     }
 
     @Test

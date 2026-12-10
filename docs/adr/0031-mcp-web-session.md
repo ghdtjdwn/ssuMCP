@@ -79,3 +79,9 @@
 health와 availability는 한 `McpProviderCredentialStatus` snapshot에서 계산한다. 같은 응답을 만들면서 health를 두 번 읽으면 동시 tool call 사이에 `providerHealth=ERROR`와 available 포함이 함께 나오는 모순이 재발할 수 있기 때문이다.
 
 이 결정은 웹 로그인, MCP grant, provider availability, 마지막 health를 별도 상태로 유지한다. 회귀 검증은 `McpProviderCredentialServiceTests`, `McpWebSessionControllerTests`와 ssuAI의 부분 연결·degraded·stale 상태 테스트가 소유한다.
+
+## 후속 결정 (2026-12-10) - LIBRARY도 호출 결과로 health를 기록한다
+
+- 기존에는 LIBRARY credential이 health를 저장하지 않아, 로그인된 도서관은 호출이 성공해도 항상 `UNKNOWN`이었다. `library_sessions`에 SAINT/LMS와 같은 health 컬럼을 두고(V19), 인증이 필요한 Pyxis 호출(대출 조회, 내 좌석, 예약·반납·자리 변경)이 성공하면 `VALID`, upstream이 토큰을 거절하면 `EXPIRED`로 기록한다. 다시 로그인하면 새 토큰이므로 `UNKNOWN`에서 시작한다.
+- web-session 복사는 SAINT/LMS와 같이 원본의 health를 보존한다.
+- LIBRARY는 `ERROR`를 기록하지 않는다. `ERROR`는 에이전트가 fail-closed하는 상태인데, 도서관은 좌석 선점·시간 외 거절처럼 credential과 무관한 실패가 잦아 일시 장애 한 번으로 도서관 기능 전체가 막히는 것을 피한다. health 기록은 별도 트랜잭션의 부가 정보이며, 기록 실패가 예약·반납 결과를 바꾸지 않는다.

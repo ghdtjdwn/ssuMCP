@@ -238,8 +238,9 @@ public class LibraryReservationWebController {
         String sessionKey = requireLibrarySession(httpRequest);
         String token = librarySessionStore.token(sessionKey)
                 .orElseThrow(LibraryAuthRequiredException::new);
-        return ApiResponse.success(reservationConnector.getCurrentCharge(token)
-                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND)));
+        Optional<LibraryReservationResult> current = reservationConnector.getCurrentCharge(token);
+        librarySessionStore.recordSuccess(sessionKey);
+        return ApiResponse.success(current.orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND)));
     }
 
     private LibraryReservationConfirmResponse executeReservationViaIntent(
@@ -299,6 +300,7 @@ public class LibraryReservationWebController {
         LibraryCancelRequest request = actionService.payload(claimed, LibraryCancelRequest.class);
         try {
             reservationConnector.discharge(token, request.chargeId());
+            librarySessionStore.recordSuccess(claimed.getStudentId());  // the action's owner is the session key
             actionService.completeAction(claimed, ActionService.OUTCOME_SUCCESS,
                     "Reservation cancelled: " + request.chargeId());
             seatEventPublisher.cancel(request.roomId(), request.seatId());
@@ -333,6 +335,7 @@ public class LibraryReservationWebController {
         LibrarySwapRequest request = actionService.payload(claimed, LibrarySwapRequest.class);
         try {
             reservationConnector.discharge(token, request.oldChargeId());
+            librarySessionStore.recordSuccess(claimed.getStudentId());
             seatEventPublisher.swapDischarge(request.oldRoomId(), request.oldSeatId());
         } catch (LibraryAuthRequiredException exception) {
             actionService.completeAction(claimed, ActionService.OUTCOME_FAILURE_AUTH, "Library session expired.");
