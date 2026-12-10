@@ -105,12 +105,12 @@ public class McpAuthMcpTools {
                     + "2) loginUrl 원문을 사용자에게 그대로 보여주세요. PlayMCP connector 페이지 URL이나 loginUrl과 다른 마크다운 링크로 대체하지 마세요. "
                     + "3) 사용자가 로그인 완료를 확인할 때까지 기다립니다. "
                     + "4) mcp_session_id=[mcpSessionId]를 넣어 원래 인증 도구 호출을 다시 시도합니다. "
-                    + "mcp_session_id가 전달되지 않으면 새 MCP 세션을 생성합니다."
+                    + "mcp_session_id가 전달되지 않으면 현재 연결에 바인딩된 MCP 세션을 재사용하고, 없을 때만 새 세션을 생성합니다."
     )
     public McpAuthStartResponse startAuth(
             @ToolParam(description = "인증할 provider. SAINT: 시간표·성적·채플·졸업·장학금. LMS: 과제·퀴즈. LIBRARY: 좌석 추천·예약·내 좌석·대출.")
             String provider,
-            @ToolParam(description = "재사용할 기존 MCP session ID. 없으면 새 세션이 생성됨.", required = false)
+            @ToolParam(description = "재사용할 기존 MCP session ID. 없으면 현재 연결에 바인딩된 세션을 쓰고, 그것도 없으면 새 세션이 생성됨.", required = false)
             String mcp_session_id) {
         McpProviderType providerType = parseProvider(provider);
         if (providerType == null) {
@@ -121,7 +121,13 @@ public class McpAuthMcpTools {
 
         McpAuthSession session;
         if (mcp_session_id == null || mcp_session_id.isBlank()) {
-            session = mcpAuthService.createSession();
+            // The session this transport is already bound to is reused (ADR 0098, rule 3): a new
+            // one could not take the binding and would be left behind unused.
+            Resolution bound = mcpAuthHelper.resolveDetailed(null);
+            if (bound.code() == Code.SESSION_MISMATCH) {
+                return sessionMismatch(providerType);
+            }
+            session = bound.resolved() ? bound.session() : mcpAuthService.createSession();
         } else {
             Resolution resolution = mcpAuthHelper.resolveForAuthentication(mcp_session_id);
             if (!resolution.resolved()) {
@@ -132,9 +138,7 @@ public class McpAuthMcpTools {
             session = resolution.session();
         }
         if (!mcpAuthHelper.bindCurrentTransportId(session.id())) {
-            return new McpAuthStartResponse(
-                    Code.SESSION_MISMATCH.name(), providerType.name(), null, null, null,
-                    "The current authenticated client does not own the requested MCP session.");
+            return sessionMismatch(providerType);
         }
 
         McpAuthStateEntry state = mcpAuthService.generateState(session.id(), providerType);
@@ -151,6 +155,12 @@ public class McpAuthMcpTools {
                         + " Do not substitute a PlayMCP or connector page URL. "
                         + "After login is complete, call private tools with mcp_session_id."
                         + smartIdNote(providerType));
+    }
+
+    private static McpAuthStartResponse sessionMismatch(McpProviderType providerType) {
+        return new McpAuthStartResponse(
+                Code.SESSION_MISMATCH.name(), providerType.name(), null, null, null,
+                "The current authenticated client does not own the requested MCP session.");
     }
 
     // SmartID keeps one return URL per browser session, so two SAINT/LMS logins opened together both

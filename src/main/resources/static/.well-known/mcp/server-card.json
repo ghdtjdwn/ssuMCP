@@ -235,7 +235,7 @@
           },
           "mcp_session_id": {
             "type": "string",
-            "description": "기존 세션 ID (선택). 없으면 새 세션 발급"
+            "description": "기존 세션 ID (선택). 없으면 현재 연결에 바인딩된 세션을 재사용하고, 그것도 없으면 새 세션 발급"
           }
         },
         "required": ["provider"]
