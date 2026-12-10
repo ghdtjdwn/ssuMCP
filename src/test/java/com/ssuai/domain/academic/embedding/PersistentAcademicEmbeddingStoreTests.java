@@ -70,6 +70,19 @@ class PersistentAcademicEmbeddingStoreTests {
     }
 
     @Test
+    void cachedOnlyNeverCallsApiWhenChunksAreMissing() {
+        AcademicEmbeddingProperties properties = properties();
+        RecordingClient client = new RecordingClient(properties);
+        AcademicEmbeddingRepository repository = mock(AcademicEmbeddingRepository.class);
+        when(repository.findByModelAndChunkHashIn(anyString(), any())).thenReturn(List.of());
+        PersistentAcademicEmbeddingStore store =
+                new PersistentAcademicEmbeddingStore(client, repository, properties);
+
+        assertThat(store.embedCachedOnly(List.of("alpha", "beta"))).isEmpty();
+        assertThat(client.calls).isEmpty();
+    }
+
+    @Test
     void servesCachedChunksWithoutCallingApi() {
         AcademicEmbeddingProperties properties = properties();
         RecordingClient client = new RecordingClient(properties);

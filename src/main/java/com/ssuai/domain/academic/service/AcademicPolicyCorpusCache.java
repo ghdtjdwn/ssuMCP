@@ -101,33 +101,41 @@ public class AcademicPolicyCorpusCache {
      */
     public CorpusAccess access(boolean forceOfficialRefresh) {
         if (forceOfficialRefresh) {
-            return refreshAccess();
+            // A caller is waiting: fetch the official text now, but never wait for paced
+            // embedding of new chunks (minutes under the free-tier quota; a newly added
+            // source timed out every live search, prod 2026-12-10). Missing vectors mean
+            // lexical ranking for this request while the background refresh warms them.
+            CorpusAccess access = refreshAccess(false);
+            if (embeddingStore.isUsable() && !access.corpus().embeddingActive()) {
+                refreshInBackground();
+            }
+            return access;
         }
         EmbeddedCorpus corpus = current.get();
         if (corpus != null) {
             return CorpusAccess.cached(corpus, false);
         }
-        EmbeddedCorpus loaded = enrich(connector.loadCorpus(false));
+        EmbeddedCorpus loaded = enrich(connector.loadCorpus(false), false);
         current.compareAndSet(null, loaded);
         return CorpusAccess.loaded(loaded, false, false);
     }
 
     public EmbeddedCorpus refreshFromOfficialSources() {
-        return refreshAccess().corpus();
+        return refreshAccess(true).corpus();
     }
 
-    private CorpusAccess refreshAccess() {
+    private CorpusAccess refreshAccess(boolean embedMissing) {
         EmbeddedCorpus existing = current.get();
         if (!refreshEnabled) {
             if (existing != null) {
                 return CorpusAccess.cached(existing, true);
             }
-            EmbeddedCorpus loaded = enrich(connector.loadCorpus(false));
+            EmbeddedCorpus loaded = enrich(connector.loadCorpus(false), embedMissing);
             current.set(loaded);
             return CorpusAccess.loaded(loaded, true, false);
         }
         try {
-            EmbeddedCorpus refreshed = enrich(connector.loadCorpus(true));
+            EmbeddedCorpus refreshed = enrich(connector.loadCorpus(true), embedMissing);
             current.set(refreshed);
             log.info(
                     "academic-policy corpus refreshed sources={} documents={} fallbackUsed={} embeddingActive={} chunks={}",
@@ -142,7 +150,7 @@ public class AcademicPolicyCorpusCache {
             if (existing != null) {
                 return CorpusAccess.failedRefresh(existing);
             }
-            EmbeddedCorpus fallback = enrich(connector.loadCorpus(false));
+            EmbeddedCorpus fallback = enrich(connector.loadCorpus(false), embedMissing);
             current.set(fallback);
             return CorpusAccess.failedRefresh(fallback, false);
         }
@@ -152,7 +160,7 @@ public class AcademicPolicyCorpusCache {
      * Chunks each document and embeds the chunks. On any embedding failure (disabled,
      * no key, upstream error) returns a lexical-only corpus so search still works.
      */
-    private EmbeddedCorpus enrich(AcademicPolicyCorpusSnapshot snapshot) {
+    private EmbeddedCorpus enrich(AcademicPolicyCorpusSnapshot snapshot, boolean embedMissing) {
         if (!embeddingStore.isUsable()) {
             return EmbeddedCorpus.lexicalOnly(snapshot);
         }
@@ -173,7 +181,9 @@ public class AcademicPolicyCorpusCache {
             if (chunkTexts.isEmpty()) {
                 return EmbeddedCorpus.lexicalOnly(snapshot);
             }
-            List<float[]> vectors = embeddingStore.embed(chunkTexts);
+            List<float[]> vectors = embedMissing
+                    ? embeddingStore.embed(chunkTexts)
+                    : embeddingStore.embedCachedOnly(chunkTexts);
             if (vectors.size() != chunkTexts.size()) {
                 log.warn("academic-policy embedding incomplete ({}/{}); using lexical-only",
                         vectors.size(), chunkTexts.size());

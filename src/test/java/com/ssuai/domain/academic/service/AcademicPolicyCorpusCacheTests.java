@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -73,6 +76,34 @@ class AcademicPolicyCorpusCacheTests {
 
         assertThatCode(cache::refreshFromOfficialSources).doesNotThrowAnyException();
         assertThat(cache.embeddedCorpus(false).embeddingActive()).isFalse();
+    }
+
+    @Test
+    void liveRequestNeverWaitsForEmbeddingOfNewChunks() throws InterruptedException {
+        List<String> embedThreads = new CopyOnWriteArrayList<>();
+        CountDownLatch backgroundEmbed = new CountDownLatch(1);
+        AcademicEmbeddingStore coldStore = new AcademicEmbeddingStore() {
+            @Override
+            public boolean isUsable() {
+                return true;
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                embedThreads.add(Thread.currentThread().getName());
+                backgroundEmbed.countDown();
+                return List.of();
+            }
+        };
+        AcademicPolicyCorpusCache cache = new AcademicPolicyCorpusCache(connector(), coldStore, true);
+        cache.loadFastFallbackCorpus();
+
+        var access = cache.access(true);
+
+        assertThat(access.corpus().embeddingActive()).isFalse();
+        // The paced embedding runs only on the background refresh the request kicked off.
+        assertThat(backgroundEmbed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(embedThreads).containsOnly("academic-corpus-refresh");
     }
 
     @Test

@@ -50,6 +50,15 @@ public class PersistentAcademicEmbeddingStore implements AcademicEmbeddingStore 
 
     @Override
     public List<float[]> embed(List<String> chunkTexts) {
+        return embed(chunkTexts, true);
+    }
+
+    @Override
+    public List<float[]> embedCachedOnly(List<String> chunkTexts) {
+        return embed(chunkTexts, false);
+    }
+
+    private List<float[]> embed(List<String> chunkTexts, boolean embedMissing) {
         if (!client.isUsable() || chunkTexts == null || chunkTexts.isEmpty()) {
             return List.of();
         }
@@ -83,6 +92,9 @@ public class PersistentAcademicEmbeddingStore implements AcademicEmbeddingStore 
             }
         }
 
+        if (!missTextByHash.isEmpty() && !embedMissing) {
+            return List.of();
+        }
         if (!missTextByHash.isEmpty()) {
             List<String> missHashes = new ArrayList<>(missTextByHash.keySet());
             List<String> missTexts = new ArrayList<>(missTextByHash.values());
