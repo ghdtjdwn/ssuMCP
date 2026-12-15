@@ -97,6 +97,7 @@ public class SaintSessionStore {
     private final Map<String, SaintSessionEntry> entries;
     private final Map<String, ReentrantLock> sessionLocks = new ConcurrentHashMap<>();
     private final Semaphore callPlaces;
+    private final Semaphore pendingCalls;
 
     @Autowired
     public SaintSessionStore(
@@ -133,6 +134,7 @@ public class SaintSessionStore {
         this.secureRandom = secureRandom;
         this.aesKey = buildAesKey(properties.getEncryptionKey(), secureRandom);
         this.callPlaces = new Semaphore(Math.max(1, properties.getMaxConcurrentCalls()));
+        this.pendingCalls = new Semaphore(Math.max(1, properties.getMaxPendingCalls()));
         int cap = Math.max(1, properties.getMaxSessions());
         this.entries = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
@@ -349,17 +351,25 @@ public class SaintSessionStore {
         if (lock.getQueueLength() >= MAX_WAITING_PER_SESSION) {
             throw new ConnectorRateLimitedException(properties.getCallWait(), null);
         }
-        lock.lock();
+        // Every call from here on holds a request thread until it ends; see SaintSessionProperties.
+        if (!pendingCalls.tryAcquire()) {
+            throw new ConnectorRateLimitedException(properties.getCallWait(), null);
+        }
         try {
-            // Taken after the session's turn: a call that only waits its turn does not hold a place.
-            takeCallPlace();
+            lock.lock();
             try {
-                return withSessionLocked(sessionKey, operation);
+                // Taken after the session's turn: a call that only waits its turn does not hold a place.
+                takeCallPlace();
+                try {
+                    return withSessionLocked(sessionKey, operation);
+                } finally {
+                    callPlaces.release();
+                }
             } finally {
-                callPlaces.release();
+                lock.unlock();
             }
         } finally {
-            lock.unlock();
+            pendingCalls.release();
         }
     }
 

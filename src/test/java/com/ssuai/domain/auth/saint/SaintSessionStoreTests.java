@@ -377,6 +377,45 @@ class SaintSessionStoreTests {
     }
 
     @Test
+    void callsPastThePendingBoundAreRefusedAtOnce() throws Exception {
+        SaintSessionProperties props = properties(Duration.ofMinutes(30), "");
+        props.setMaxPendingCalls(1);
+        props.setCallWait(Duration.ofSeconds(30));
+        SaintSessionStore store = new SaintSessionStore(props, Clock.fixed(T0, ZoneOffset.UTC), new SecureRandom());
+        store.put("20231234", new PortalCookies("state-a"));
+        store.put("20231235", new PortalCookies("state-b"));
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> slow = executor.submit(() -> store.withSession("20231234", session -> {
+                inside.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+                return "done";
+            }));
+            inside.await();
+
+            long start = System.nanoTime();
+            assertThatThrownBy(() -> store.withSession("20231235", session -> "never"))
+                    .isInstanceOf(com.ssuai.global.exception.ConnectorRateLimitedException.class);
+            // Refused without waiting out the 30 second call wait.
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+
+            release.countDown();
+            assertThat(slow.get()).isEqualTo("done");
+            String afterRelease = store.withSession("20231235", session -> "now");
+            assertThat(afterRelease).isEqualTo("now");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void fingerprintForBlankIsNone() {
         assertThat(SaintSessionStore.fingerprint(null)).isEqualTo("none");
         assertThat(SaintSessionStore.fingerprint("")).isEqualTo("none");

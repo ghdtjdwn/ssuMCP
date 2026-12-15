@@ -40,6 +40,13 @@ public class SaintSessionProperties {
     private int maxConcurrentCalls = 24;
     /** Longest a call waits for a place before it is refused as rate-limited. */
     private Duration callWait = Duration.ofSeconds(10);
+    /**
+     * u-SAINT calls in flight or waiting, all users together. Each one holds a request thread: the
+     * signed-in first page sends five, and they wait for each other. Without this bound forty
+     * students loading at once take all 200 threads and the public pages stop answering. Past it
+     * a call is refused at once as rate-limited.
+     */
+    private int maxPendingCalls = 100;
 
     public Duration getTtl() {
         return ttl;
@@ -63,6 +70,14 @@ public class SaintSessionProperties {
 
     public void setMaxConcurrentCalls(int maxConcurrentCalls) {
         this.maxConcurrentCalls = maxConcurrentCalls;
+    }
+
+    public int getMaxPendingCalls() {
+        return maxPendingCalls;
+    }
+
+    public void setMaxPendingCalls(int maxPendingCalls) {
+        this.maxPendingCalls = maxPendingCalls;
     }
 
     public Duration getCallWait() {

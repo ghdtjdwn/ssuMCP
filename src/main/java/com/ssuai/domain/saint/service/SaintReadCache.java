@@ -29,7 +29,12 @@ import com.ssuai.global.exception.SaintSessionExpiredException;
 @Component
 public class SaintReadCache {
 
-    static final int CAPACITY = 400;
+    /**
+     * One student uses about five entries (four reads and the chapel count), so this holds about 400
+     * students inside one TTL. At 400 entries a local run with 200 students evicted 188 of 200 results
+     * before their second read. Entries are a few KB each.
+     */
+    static final int CAPACITY = 2000;
 
     private final SaintSessionStore sessionStore;
     private final SingleFlightCache<Key, Optional<Object>> cache;

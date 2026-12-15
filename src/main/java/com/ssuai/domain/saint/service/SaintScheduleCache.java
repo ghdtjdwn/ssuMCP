@@ -31,7 +31,8 @@ import com.ssuai.global.exception.SaintSessionExpiredException;
 @Component
 public class SaintScheduleCache {
 
-    static final int DEFAULT_CAPACITY = 100;
+    /** One entry per student and term; 100 was passed by the 101st student of the hour, who then paid a full u-SAINT read. */
+    static final int DEFAULT_CAPACITY = 1000;
 
     private final SaintScheduleConnector connector;
     private final SaintSessionStore sessionStore;
