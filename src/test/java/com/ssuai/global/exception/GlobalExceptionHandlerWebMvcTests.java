@@ -2,6 +2,7 @@ package com.ssuai.global.exception;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -17,6 +18,9 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 
 @ActiveProfiles("test")
 @WebMvcTest(GlobalExceptionHandlerWebMvcTests.ProbeController.class)
@@ -38,6 +42,11 @@ class GlobalExceptionHandlerWebMvcTests {
         @GetMapping("/probe/disconnected")
         String disconnected() throws Exception {
             throw new AsyncRequestNotUsableException("ServletOutputStream failed to write");
+        }
+
+        @GetMapping("/probe/pyxis-rate-limited")
+        String pyxisRateLimited() {
+            throw RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl"));
         }
     }
 
@@ -68,5 +77,13 @@ class GlobalExceptionHandlerWebMvcTests {
         mockMvc.perform(get("/probe/disconnected").accept(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(content().string(""));
+    }
+
+    @Test
+    void localPyxisRateLimiterRefusalIs429NotInternalError() throws Exception {
+        mockMvc.perform(get("/probe/pyxis-rate-limited"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.error.code").value("UPSTREAM_RATE_LIMITED"));
     }
 }

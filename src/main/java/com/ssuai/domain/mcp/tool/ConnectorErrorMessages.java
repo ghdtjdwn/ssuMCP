@@ -17,8 +17,13 @@ final class ConnectorErrorMessages {
                     + " 정보를 제공하지 못하고 있습니다. 일시적인 장애가 아니므로 다시 시도하지 말고, 해당 사이트에서 직접 확인하도록 안내해 주세요.";
             case CONNECTOR_PARSE_ERROR -> "외부 사이트의 응답 구조가 변경되어 " + resourceLabel
                     + " 정보를 분석하지 못했습니다.";
+            case UPSTREAM_RATE_LIMITED -> busy(resourceLabel);
             default -> "외부 사이트 호출 중 알 수 없는 오류로 " + resourceLabel
                     + " 정보를 가져오지 못했습니다.";
         };
+    }
+
+    static String busy(String resourceLabel) {
+        return "요청이 몰려 " + resourceLabel + " 정보를 지금 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.";
     }
 }

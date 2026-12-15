@@ -2,10 +2,13 @@ package com.ssuai.domain.mcp.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.Test;
 
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorParseException;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
 
@@ -36,6 +39,16 @@ class ConnectorErrorMessagesTests {
         assertThat(message)
                 .contains("기숙사 식단")
                 .contains("응답 구조");
+    }
+
+    @Test
+    void rateLimitedMessageAsksToRetryLater() {
+        String message = ConnectorErrorMessages.forResource(
+                "도서관 좌석", new ConnectorRateLimitedException(Duration.ofSeconds(1), null));
+
+        assertThat(message)
+                .contains("도서관 좌석")
+                .contains("잠시 후 다시 시도");
     }
 
     @Test

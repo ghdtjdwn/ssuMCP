@@ -28,6 +28,7 @@ import com.ssuai.domain.library.dto.PyxisSeatInfo;
 import com.ssuai.domain.library.redis.LibraryRedisMetrics;
 import com.ssuai.domain.library.redis.LibraryRoomSeatL2Cache;
 import com.ssuai.global.exception.ConnectorTimeoutException;
+import com.ssuai.global.exception.LibraryAuthRequiredException;
 
 class LibraryRoomSeatCacheTests {
 
@@ -214,6 +215,70 @@ class LibraryRoomSeatCacheTests {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void waiterRetriesWithOwnTokenWhenSharedLoadFailsOnAnotherUsersToken() throws Exception {
+        CountDownLatch badTokenEntered = new CountDownLatch(1);
+        CountDownLatch releaseBadToken = new CountDownLatch(1);
+        AtomicInteger goodTokenCalls = new AtomicInteger();
+        LibrarySeatConnector connector = new LibrarySeatConnector() {
+            @Override
+            public LibrarySeatStatusResponse fetchSeatStatus(LibraryFloor floor, String token) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public List<PyxisSeatInfo> fetchRoomSeats(int roomId, String token) {
+                if ("good-token".equals(token)) {
+                    goodTokenCalls.incrementAndGet();
+                    return stubSeats(roomId);
+                }
+                badTokenEntered.countDown();
+                try {
+                    releaseBadToken.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new LibraryAuthRequiredException();
+            }
+        };
+        LibraryRoomSeatCache cache = new LibraryRoomSeatCache(
+                connector,
+                Duration.ofSeconds(5),
+                Clock.fixed(Instant.parse("2026-06-12T00:00:00Z"), ZoneOffset.UTC));
+
+        CompletableFuture<List<PyxisSeatInfo>> badCaller = new CompletableFuture<>();
+        Thread badThread = new Thread(() -> {
+            try {
+                badCaller.complete(cache.get(57, "bad-token"));
+            } catch (RuntimeException exception) {
+                badCaller.completeExceptionally(exception);
+            }
+        });
+        badThread.start();
+        assertThat(badTokenEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+        CompletableFuture<List<PyxisSeatInfo>> goodCaller = new CompletableFuture<>();
+        Thread goodThread = new Thread(() -> {
+            try {
+                goodCaller.complete(cache.get(57, "good-token"));
+            } catch (RuntimeException exception) {
+                goodCaller.completeExceptionally(exception);
+            }
+        });
+        goodThread.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (goodThread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertThat(goodThread.getState()).isEqualTo(Thread.State.WAITING);
+        releaseBadToken.countDown();
+
+        assertThat(goodCaller.get(5, TimeUnit.SECONDS)).isEqualTo(stubSeats(57));
+        assertThat(goodTokenCalls).hasValue(1);
+        assertThatThrownBy(() -> badCaller.get(5, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(LibraryAuthRequiredException.class);
     }
 
     @Test

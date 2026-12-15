@@ -16,6 +16,7 @@ import com.ssuai.domain.library.dto.PyxisSeatInfo;
 import com.ssuai.domain.library.redis.LibraryRedisMetrics;
 import com.ssuai.domain.library.redis.LibraryRoomSeatL2Cache;
 import com.ssuai.global.cache.SingleFlightCache;
+import com.ssuai.global.exception.LibraryAuthRequiredException;
 
 /**
  * Per-room live seat cache with single-flight semantics and a Redis L2 tier.
@@ -70,15 +71,25 @@ public class LibraryRoomSeatCache {
 
     public List<PyxisSeatInfo> get(int roomId, String token) {
         Key key = Key.of(roomId, token);
-        return cache.getWithEntry(key, k -> {
-            SingleFlightCache.Entry<List<PyxisSeatInfo>> l2 = readL2(k);
-            if (l2 != null) {
-                return l2;
+        boolean[] loadedWithOwnToken = {false};
+        try {
+            return cache.getWithEntry(key, k -> {
+                loadedWithOwnToken[0] = true;
+                SingleFlightCache.Entry<List<PyxisSeatInfo>> l2 = readL2(k);
+                if (l2 != null) {
+                    return l2;
+                }
+                List<PyxisSeatInfo> seats = copyOf(connector.fetchRoomSeats(roomId, token));
+                writeL2(k, seats);
+                return cache.newEntry(seats);
+            });
+        } catch (LibraryAuthRequiredException exception) {
+            if (loadedWithOwnToken[0] || !key.authenticated()) {
+                throw exception;
             }
-            List<PyxisSeatInfo> seats = copyOf(connector.fetchRoomSeats(roomId, token));
-            writeL2(k, seats);
-            return cache.newEntry(seats);
-        });
+            // The shared load ran with another user's token; Pyxis rejecting theirs says nothing about ours.
+            return copyOf(connector.fetchRoomSeats(roomId, token));
+        }
     }
 
     /** L2 hit → an L1 entry at half TTL; miss or failure → null (fall through). */

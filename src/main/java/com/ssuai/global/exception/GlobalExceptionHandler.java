@@ -1,5 +1,6 @@
 package com.ssuai.global.exception;
 
+import java.time.Duration;
 import java.util.Optional;
 
 import jakarta.validation.ConstraintViolation;
@@ -30,8 +31,10 @@ import com.ssuai.global.resilience.PyxisResilience;
 import com.ssuai.global.response.ApiResponse;
 import com.ssuai.global.response.ErrorResponse;
 
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -176,16 +179,30 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<ErrorResponse>> handleConnectorRateLimitedException(
             ConnectorRateLimitedException exception
     ) {
+        // Expected in bursts under load; a stack trace per 429 would flood the synchronous console appender.
         log.warn("Connector exception: code={} type={}",
-                ErrorCode.UPSTREAM_RATE_LIMITED.name(), exception.getClass().getSimpleName(), exception);
+                ErrorCode.UPSTREAM_RATE_LIMITED.name(), exception.getClass().getSimpleName());
 
+        return rateLimited(exception.getRetryAfter());
+    }
+
+    @ExceptionHandler({RequestNotPermitted.class, BulkheadFullException.class})
+    public ResponseEntity<ApiResponse<ErrorResponse>> handleLocalPyxisRefusal(RuntimeException exception) {
+        log.warn("Connector exception: code={} type={}",
+                ErrorCode.UPSTREAM_RATE_LIMITED.name(), exception.getClass().getSimpleName());
+
+        // Our own limiter refreshes every second, so one second is the earliest useful retry.
+        return rateLimited(Duration.ofSeconds(1));
+    }
+
+    private ResponseEntity<ApiResponse<ErrorResponse>> rateLimited(Duration retryAfter) {
         ErrorResponse errorResponse = new ErrorResponse(
                 ErrorCode.UPSTREAM_RATE_LIMITED.name(),
                 ErrorCode.UPSTREAM_RATE_LIMITED.getDefaultMessage());
         ResponseEntity.BodyBuilder response = ResponseEntity.status(ErrorCode.UPSTREAM_RATE_LIMITED.getStatus())
                 .contentType(MediaType.APPLICATION_JSON);
-        if (exception.getRetryAfter() != null) {
-            response.header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds(exception.getRetryAfter())));
+        if (retryAfter != null) {
+            response.header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds(retryAfter)));
         }
         return response.body(ApiResponse.error(errorResponse));
     }

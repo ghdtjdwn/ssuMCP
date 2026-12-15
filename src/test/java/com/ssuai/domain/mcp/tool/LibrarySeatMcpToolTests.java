@@ -22,6 +22,11 @@ import com.ssuai.global.exception.ConnectorParseException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
 
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
+
 class LibrarySeatMcpToolTests {
 
     private LibrarySeatService service;
@@ -79,6 +84,21 @@ class LibrarySeatMcpToolTests {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("도서관 좌석")
                 .hasMessageContaining("응답이 지연");
+    }
+
+    @Test
+    void localPyxisRefusalsMapToKoreanRetryLaterMessage() {
+        when(service.getPublicSeatStatus(LibraryFloor.F2))
+                .thenThrow(RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl")))
+                .thenThrow(BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis")));
+
+        for (int call = 0; call < 2; call++) {
+            assertThatThrownBy(() -> tool.getLibrarySeatStatus(2, null))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("도서관 좌석")
+                    .hasMessageContaining("잠시 후 다시 시도")
+                    .hasMessageNotContaining("pyxis");
+        }
     }
 
     @Test

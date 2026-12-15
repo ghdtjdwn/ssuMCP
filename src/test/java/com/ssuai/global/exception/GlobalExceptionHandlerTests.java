@@ -5,8 +5,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.List;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -15,8 +21,12 @@ import com.ssuai.global.resilience.PyxisResilience;
 import com.ssuai.global.response.ApiResponse;
 import com.ssuai.global.response.ErrorResponse;
 
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 
 class GlobalExceptionHandlerTests {
 
@@ -60,6 +70,49 @@ class GlobalExceptionHandlerTests {
         assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("2");
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().error().code()).isEqualTo(ErrorCode.UPSTREAM_RATE_LIMITED.name());
+    }
+
+    @Test
+    void localPyxisRefusalsReturn429WithRetryAfterAndLogWithoutStackTrace() {
+        Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        // application-test.yml turns this logger OFF once a Spring test context has started in this JVM.
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.WARN);
+        try {
+            List<ResponseEntity<ApiResponse<ErrorResponse>>> responses = List.of(
+                    handler.handleLocalPyxisRefusal(
+                            RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl"))),
+                    handler.handleLocalPyxisRefusal(
+                            BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis"))),
+                    handler.handleConnectorRateLimitedException(
+                            new ConnectorRateLimitedException(Duration.ofSeconds(2), new RuntimeException("429"))));
+
+            assertThat(responses).allSatisfy(response -> {
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+                assertThat(response.getBody()).isNotNull();
+                assertThat(response.getBody().error().code()).isEqualTo(ErrorCode.UPSTREAM_RATE_LIMITED.name());
+            });
+        } finally {
+            logger.setLevel(previousLevel);
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list).hasSize(3).allSatisfy(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getThrowableProxy()).isNull();
+        });
+    }
+
+    @Test
+    void localPyxisRefusalAsksToRetryAfterOneSecond() {
+        ResponseEntity<ApiResponse<ErrorResponse>> response = handler.handleLocalPyxisRefusal(
+                BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis")));
+
+        assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
     }
 
     @Test

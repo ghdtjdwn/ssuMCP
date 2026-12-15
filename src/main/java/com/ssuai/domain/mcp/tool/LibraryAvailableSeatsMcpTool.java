@@ -6,6 +6,9 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
+
 import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
 import com.ssuai.domain.library.dto.LibraryAllAvailableSeatsResponse;
@@ -65,6 +68,8 @@ public class LibraryAvailableSeatsMcpTool {
                     } catch (ConnectorException exception) {
                         throw new IllegalStateException(
                                 ConnectorErrorMessages.forResource("도서관 좌석", exception), exception);
+                    } catch (RequestNotPermitted | BulkheadFullException exception) {
+                        throw new IllegalStateException(ConnectorErrorMessages.busy("도서관 좌석"), exception);
                     }
                 })
                 .orElseGet(() -> {
