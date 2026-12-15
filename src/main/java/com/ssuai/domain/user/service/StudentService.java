@@ -45,6 +45,35 @@ public class StudentService {
         return repository.save(new Student(studentId, name, major, enrollmentStatus, now));
     }
 
+    /**
+     * Records a login from any SmartID-verified path (MCP u-SAINT, LMS web or MCP). A blank name or
+     * major keeps the stored value; a first-time student without a name is not stored, since the
+     * row needs one.
+     */
+    @Transactional
+    public Optional<Student> recordLogin(String studentId, String name, String major) {
+        Instant now = clock.instant();
+        String boundedName = bound(name, 64);
+        String boundedMajor = bound(major, 128);
+        Optional<Student> existing = repository.findById(studentId);
+        if (existing.isPresent()) {
+            existing.get().recordLogin(boundedName, boundedMajor, now);
+            return existing;
+        }
+        if (boundedName == null) {
+            return Optional.empty();
+        }
+        return Optional.of(repository.save(new Student(studentId, boundedName, boundedMajor, null, now)));
+    }
+
+    private static String bound(String value, int max) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.strip();
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
+    }
+
     @Transactional(readOnly = true)
     public Optional<Student> findById(String studentId) {
         return repository.findById(studentId);

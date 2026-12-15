@@ -66,12 +66,12 @@ public class LmsSsoService {
         this.meters = meters;
     }
 
-    public void authenticate(String sToken, String sIdno) {
-        authenticateForSession(sToken, sIdno, null);
+    public LmsCookies authenticate(String sToken, String sIdno) {
+        return authenticateForSession(sToken, sIdno, null);
     }
 
-    /** Stores the canonical cookie jar under an exact MCP owner when supplied. */
-    public void authenticateForSession(String sToken, String sIdno, String ownerSessionKey) {
+    /** Stores the canonical cookie jar under an exact MCP owner when supplied, and returns it. */
+    public LmsCookies authenticateForSession(String sToken, String sIdno, String ownerSessionKey) {
         if (sToken == null || sToken.isBlank()) {
             throw new LmsAuthFailedException("sToken is required");
         }
@@ -123,8 +123,9 @@ public class LmsSsoService {
         String credentialKey = ownerSessionKey == null || ownerSessionKey.isBlank()
                 ? sIdno.trim()
                 : ownerSessionKey;
-        sessionStore.putForSession(credentialKey, sIdno.trim(),
-                new LmsCookies(allCookiesHeader, null, 0L, jar.serialize()));
+        LmsCookies cookies = new LmsCookies(allCookiesHeader, null, 0L, jar.serialize());
+        sessionStore.putForSession(credentialKey, sIdno.trim(), cookies);
+        return cookies;
     }
 
     private void recordCanvasOutcome(Outcome outcome) {

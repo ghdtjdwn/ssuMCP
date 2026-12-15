@@ -60,6 +60,17 @@ public class Student {
         this.lastLoginAt = Objects.requireNonNull(now, "now");
     }
 
+    /** A login that confirmed this student; a blank field keeps what is stored, so an LMS login keeps the major. */
+    public void recordLogin(String name, String major, Instant now) {
+        if (name != null && !name.isBlank()) {
+            this.name = name;
+        }
+        if (major != null && !major.isBlank()) {
+            this.major = major;
+        }
+        this.lastLoginAt = Objects.requireNonNull(now, "now");
+    }
+
     public String getStudentId() {
         return studentId;
     }

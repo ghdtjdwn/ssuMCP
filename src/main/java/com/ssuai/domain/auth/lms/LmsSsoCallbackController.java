@@ -40,12 +40,14 @@ public class LmsSsoCallbackController {
     private final LmsSsoService lmsSsoService;
     private final AuthProperties authProperties;
     private final AuthMetrics authMetrics;
+    private final LmsLoginProfile loginProfile;
     private final String frontendOrigin;
 
     public LmsSsoCallbackController(
             LmsSsoService lmsSsoService,
             AuthProperties authProperties,
             AuthMetrics authMetrics,
+            LmsLoginProfile loginProfile,
             @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
@@ -54,6 +56,7 @@ public class LmsSsoCallbackController {
         this.lmsSsoService = lmsSsoService;
         this.authProperties = authProperties;
         this.authMetrics = authMetrics;
+        this.loginProfile = loginProfile;
         this.frontendOrigin = frontendOrigin;
     }
 
@@ -71,8 +74,9 @@ public class LmsSsoCallbackController {
             @RequestParam(required = false) String sToken,
             @RequestParam(required = false) String sIdno) {
         try {
-            lmsSsoService.authenticate(sToken, sIdno);
-            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, true, sIdno, null);
+            LmsCookies cookies = lmsSsoService.authenticate(sToken, sIdno);
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, true, sIdno, null,
+                    loginProfile.of(cookies));
             return redirect(frontendReturn("lms_ok", "1"));
         } catch (LmsAuthFailedException exception) {
             log.info("lms sso-callback auth failed: {}", exception.getMessage());

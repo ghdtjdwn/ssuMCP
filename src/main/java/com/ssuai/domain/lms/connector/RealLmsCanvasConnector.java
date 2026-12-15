@@ -105,6 +105,13 @@ public class RealLmsCanvasConnector implements LmsCanvasConnector {
         }
     }
 
+    @Override
+    public String selfName(LmsCookies cookies) {
+        String url = api("/users/self");
+        String name = http(cookies, url).getCanvasJson(url, MAX_RESPONSE_BYTES).body().path("name").asText("");
+        return name.isBlank() ? null : name;
+    }
+
     private List<JsonNode> pages(LmsCookies cookies, String firstUrl) {
         List<JsonNode> items = new ArrayList<>();
         LmsHttpSession http = http(cookies, firstUrl);

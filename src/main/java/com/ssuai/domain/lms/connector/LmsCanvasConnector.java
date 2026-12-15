@@ -52,4 +52,19 @@ public interface LmsCanvasConnector {
      * answer is kept.
      */
     boolean sessionAccepted(LmsCookies cookies);
+
+    /** The account's display name ({@code /users/self} {@code name}), or null when Canvas gives none. */
+    String selfName(LmsCookies cookies);
+
+    /** {@link #selfName} for the login path: any failure is null, since the login already succeeded. */
+    default String selfNameOrNull(LmsCookies cookies) {
+        if (cookies == null) {
+            return null;
+        }
+        try {
+            return selfName(cookies);
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
 }

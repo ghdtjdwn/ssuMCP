@@ -14,7 +14,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.lms.LmsCookies;
+import com.ssuai.domain.auth.lms.LmsLoginProfile;
 import com.ssuai.domain.auth.lms.LmsSsoService;
+import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.exception.LmsAuthFailedException;
 import com.ssuai.global.observability.AuthMetrics;
 
@@ -38,6 +41,7 @@ public class McpLmsAuthController {
     private final AuthProperties authProperties;
     private final McpProviderCredentialService credentialService;
     private final AuthMetrics authMetrics;
+    private final LmsLoginProfile loginProfile;
 
     public McpLmsAuthController(
             LmsSsoService lmsSsoService,
@@ -45,13 +49,15 @@ public class McpLmsAuthController {
             McpAuthUrlFactory urlFactory,
             AuthProperties authProperties,
             McpProviderCredentialService credentialService,
-            AuthMetrics authMetrics) {
+            AuthMetrics authMetrics,
+            LmsLoginProfile loginProfile) {
         this.lmsSsoService = lmsSsoService;
         this.mcpAuthService = mcpAuthService;
         this.urlFactory = urlFactory;
         this.authProperties = authProperties;
         this.credentialService = credentialService;
         this.authMetrics = authMetrics;
+        this.loginProfile = loginProfile;
     }
 
     @GetMapping("/start")
@@ -135,8 +141,9 @@ public class McpLmsAuthController {
         McpProviderLink previousLink = mcpAuthService.find(entry.mcpSessionId().value())
                 .flatMap(session -> session.provider(McpProviderType.LMS))
                 .orElse(null);
+        LmsCookies cookies;
         try {
-            lmsSsoService.authenticateForSession(
+            cookies = lmsSsoService.authenticateForSession(
                     sToken, sIdno, credentialKey);
         } catch (LmsAuthFailedException e) {
             log.info("mcp lms callback: auth failed session={}", entry.mcpSessionId().fingerprint());
@@ -158,17 +165,18 @@ public class McpLmsAuthController {
         log.debug("mcp lms callback: linked session={}", entry.mcpSessionId().fingerprint());
         mcpAuthService.finishCallback(entry.state(), true);
         return completionPage(true, "LMS 로그인 완료. MCP 클라이언트로 돌아가 다시 요청하세요.",
-                sIdno, entry.mcpSessionId().value());
+                sIdno, entry.mcpSessionId().value(), loginProfile.of(cookies));
     }
 
     // Every callback exit goes through here, so it is the one place to count the result.
     private ResponseEntity<String> completionPage(boolean success, String message) {
-        return completionPage(success, message, null, null);
+        return completionPage(success, message, null, null, null);
     }
 
     private ResponseEntity<String> completionPage(boolean success, String message, String studentId,
-            String mcpSessionId) {
-        authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, success, studentId, mcpSessionId);
+            String mcpSessionId, AccessLog.Profile profile) {
+        authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, success, studentId, mcpSessionId,
+                profile);
         return McpCallbackPages.completion(success, message);
     }
 }

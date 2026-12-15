@@ -69,10 +69,18 @@
     MCP 로그아웃 도구는 그 세션의 캐시도 바로 비운다. 로그아웃 사건 자체는 그 사람으로 남는다.
   - 이 열은 `mcp_sessions` 행과 함께 세션 만료 때 사라진다.
 - 이름과 학과는 요청 경로에서 찾지 않는다. DB 기록기가 묶음마다 다음 순서로 채운다.
-  1. 같은 묶음의 로그인 사건이 가져온 프로필(MCP u-SAINT 로그인 결과)
-  2. `students` 테이블(웹 u-SAINT 로그인 때 갱신)
+  1. 같은 묶음의 로그인 사건이 가져온 프로필(MCP u-SAINT 로그인 결과, LMS 로그인의 Canvas 이름)
+  2. `students` 테이블(SmartID로 확인된 모든 로그인 때 갱신)
   3. 그 학번의 가장 최근 기록
-  - 셋 다 없으면(예: LMS로만 로그인한 MCP 사용자) 이름과 학과는 비어 있고 학번만 있다.
+  - 셋 다 없으면 이름과 학과는 비어 있고 학번만 있다.
+- 2026-12-15 보완: 운영 기록에서 LMS로만 로그인한 MCP 사용자 2명의 이름이 비어 있었다.
+  - 원인: `students`는 웹 u-SAINT 로그인만 갱신했다. MCP u-SAINT 로그인은 프로필을 사건에만 실었고,
+    LMS 로그인(웹·MCP)은 학번만 넘겼다.
+  - 변경: 확인된 로그인이 프로필을 가져오면 `AuthMetrics`가 `students` 행을 갱신한다(`StudentService.recordLogin`).
+    비어 있는 값은 저장된 값을 지우지 않는다. LMS 로그인은 로그인 직후 Canvas `/users/self`의 `name`을 한 번 읽는다.
+  - Canvas는 학과를 주지 않는다. LMS로만 로그인한 사람의 학과는 u-SAINT로 한 번 로그인할 때까지 비어 있다.
+  - 이름 조회나 저장이 실패해도 로그인은 그대로 성공한다. 이름 없는 첫 로그인은 `students` 행을 만들지 않는다(이름 열이 필수).
+  - 도서관 로그인 id는 사용자가 입력한 값이라 이 경로를 타지 않는다.
 - 가명 `user_ref` = `u:` + HMAC-SHA256(키, `"usage-ref:v1:" + 학번`)의 앞 16 hex.
   - ssuAgent 사용량 원장의 ref와 바이트 단위로 같다. 키는 ssuAgent `USAGE_HMAC_KEY`와 같은 값을
     `SSUAI_USAGE_HMAC_KEY` 또는 `SSUAI_USAGE_HMAC_KEY_FILE`로 받는다. 테스트가 ssuAgent 코드로 계산한 값을 고정한다.

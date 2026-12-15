@@ -27,7 +27,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.lms.LmsCookies;
+import com.ssuai.domain.auth.lms.LmsLoginProfile;
 import com.ssuai.domain.auth.lms.LmsSsoService;
+
+import com.ssuai.global.access.AccessLog;
 import com.ssuai.global.exception.LmsAuthFailedException;
 import com.ssuai.global.observability.AuthMetrics;
 
@@ -54,6 +58,9 @@ class McpLmsAuthControllerTests {
 
     @MockitoBean
     private McpProviderCredentialService credentialService;
+
+    @MockitoBean
+    private LmsLoginProfile loginProfile;
 
     private static final McpAuthSessionId SESSION_ID = new McpAuthSessionId("test-session-lms");
     private static final Instant EXPIRES = Instant.parse("2026-05-18T11:00:00Z");
@@ -131,6 +138,22 @@ class McpLmsAuthControllerTests {
                 .andExpect(status().isOk());
 
         verify(mcpAuthService).finishCallback("fresh", true);
+    }
+
+    @Test
+    void successfulLoginPassesTheCanvasNameToTheLoginRecord() throws Exception {
+        McpAuthStateEntry entry = new McpAuthStateEntry("named", SESSION_ID, McpProviderType.LMS, EXPIRES, 1L);
+        when(mcpAuthService.consumeState("named")).thenReturn(Optional.of(entry));
+        LmsCookies cookies = new LmsCookies("xn_api_token=x");
+        when(lmsSsoService.authenticateForSession(eq("tok"), eq("20231234"), anyString())).thenReturn(cookies);
+        when(loginProfile.of(cookies)).thenReturn(new AccessLog.Profile("김숭실", null));
+
+        mockMvc.perform(get("/api/mcp/auth/lms/callback")
+                        .param("sToken", "tok").param("sIdno", "20231234").param("state", "named"))
+                .andExpect(status().isOk());
+
+        verify(authMetrics).result(McpProviderType.LMS, AuthMetrics.Channel.MCP, true, "20231234",
+                SESSION_ID.value(), new AccessLog.Profile("김숭실", null));
     }
 
     @Test

@@ -59,6 +59,11 @@ public class MockLmsCanvasConnector implements LmsCanvasConnector {
         return true;
     }
 
+    @Override
+    public String selfName(LmsCookies cookies) {
+        return null;
+    }
+
     private static CanvasAnnouncement announcement() {
         return new CanvasAnnouncement(21L, 1L, "중간고사 범위 안내", "2026-12-01T01:00:00Z",
                 "<p>중간고사 범위는 <a href=\"https://canvas.ssu.ac.kr/courses/1/pages/range\">이 페이지</a>를 보세요.</p>",
