@@ -3,6 +3,13 @@ package com.ssuai.domain.auth.saint;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +63,8 @@ public class SaintSsoCallbackController {
     private final AuthProperties authProperties;
     private final AuthMetrics authMetrics;
     private final String frontendOrigin;
+    private final Duration lmsSsoWait;
+    private final ExecutorService lmsSsoThreads = Executors.newVirtualThreadPerTaskExecutor();
 
     public SaintSsoCallbackController(
             SaintSsoService saintSsoService,
@@ -64,7 +73,8 @@ public class SaintSsoCallbackController {
             AuthExchangeCodeStore authExchangeCodeStore,
             AuthProperties authProperties,
             AuthMetrics authMetrics,
-            @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
+            @Value("${ssuai.frontend.origin:}") String frontendOrigin,
+            @Value("${ssuai.auth.lms-sso-wait:15s}") Duration lmsSsoWait) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
                     "ssuai.frontend.origin (env: SSUAI_FRONTEND_ORIGIN) must be set; "
@@ -85,6 +95,7 @@ public class SaintSsoCallbackController {
         this.authProperties = authProperties;
         this.authMetrics = authMetrics;
         this.frontendOrigin = frontendOrigin;
+        this.lmsSsoWait = lmsSsoWait;
     }
 
     @GetMapping("/sso-init")
@@ -113,11 +124,7 @@ public class SaintSsoCallbackController {
             // LMS uses an identical sToken/sIdno flow (lms.ssu.ac.kr/xn-sso/gw-cb.php).
             // A failure here must never block the ssuAI login — the user still gets
             // a valid exchange code; only LMS-specific cards degrade.
-            try {
-                lmsSsoService.authenticate(sToken, sIdno);
-            } catch (Exception lmsEx) {
-                log.info("saint sso-callback: LMS auth skipped ({})", lmsEx.getMessage());
-            }
+            lmsSignOn(sToken, sIdno);
 
             String code = authExchangeCodeStore.issue(student.getStudentId());
             authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, true, identity.studentId(), null);
@@ -136,6 +143,31 @@ public class SaintSsoCallbackController {
             log.warn("saint sso-callback unknown failure", exception);
             authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);
             return htmlRedirect(frontendReturn("error", "unknown"));
+        }
+    }
+
+    /**
+     * The LMS login is several upstream requests, each with its own 10 s limit. A slow LMS held
+     * the user on a blank page for tens of seconds, and a reload then failed because the SmartID
+     * token is one-shot. Past the wait the sign-in completes; the LMS login carries on in its own
+     * thread and stores the LMS session when it finishes.
+     */
+    private void lmsSignOn(String sToken, String sIdno) {
+        Future<?> lms = lmsSsoThreads.submit(() -> {
+            try {
+                lmsSsoService.authenticate(sToken, sIdno);
+            } catch (Exception lmsEx) {
+                log.info("saint sso-callback: LMS auth skipped ({})", lmsEx.getMessage());
+            }
+        });
+        try {
+            lms.get(lmsSsoWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException slow) {
+            log.info("saint sso-callback: LMS auth still running after {}; sign-in continues", lmsSsoWait);
+        } catch (ExecutionException unexpected) {
+            log.info("saint sso-callback: LMS auth skipped ({})", unexpected.getCause().getMessage());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
