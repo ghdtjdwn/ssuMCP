@@ -163,6 +163,11 @@ class LmsExportBuildWorkerTests {
             limiter.acquire(STUDENT_ID);
             return Optional.of(new ContentDownloadInfo("c1", "a", "https://url/1"));
         });
+        // The download runs on its own thread; it must still count as background traffic.
+        org.mockito.Mockito.doAnswer(invocation -> {
+            limiter.acquire(STUDENT_ID);
+            return null;
+        }).when(connector).download(eq(COOKIES), eq("https://url/1"), any(OutputStream.class));
 
         worker.poll();
 
@@ -483,6 +488,40 @@ class LmsExportBuildWorkerTests {
                 .isEqualTo("complete");
         verify(connector, times(2)).download(
                 eq(COOKIES), eq("https://url/retry"), any(OutputStream.class));
+    }
+
+    @Test
+    void stalledDownloadBodyFailsTheJobInsteadOfHoldingTheSchedulerThread() throws Exception {
+        properties.setDownloadIdleTimeout(Duration.ofMillis(200));
+        SelectionPayload payload = new SelectionPayload(List.of(
+                new LmsExportSelectionItem("stall", 1L, "Network", "lab.zip"),
+                new LmsExportSelectionItem("later", 1L, "Network", "later.pdf")
+        ), 0L);
+        LmsExportJob job = queuedBuildingJob(payload);
+        when(claimer.claimNextJob()).thenReturn(Optional.of(job));
+        when(connector.resolveDownload(COOKIES, "stall")).thenReturn(Optional.of(
+                new ContentDownloadInfo("stall", "Lab", "https://url/stall")));
+        java.util.concurrent.CountDownLatch interrupted = new java.util.concurrent.CountDownLatch(1);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            OutputStream output = invocation.getArgument(2);
+            output.write("first bytes".getBytes(StandardCharsets.UTF_8));
+            try {
+                Thread.sleep(Duration.ofMinutes(5));  // the body stops arriving mid-transfer
+            } catch (InterruptedException expected) {
+                interrupted.countDown();
+            }
+            throw new ConnectorUnavailableException();
+        }).when(connector).download(eq(COOKIES), eq("https://url/stall"), any(OutputStream.class));
+
+        long started = System.nanoTime();
+        worker.poll();
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10));
+        assertThat(job.getStatus()).isEqualTo(LmsExportStatus.FAILED);
+        assertThat(job.getFailureReason()).contains("LMS 자료 서버 연결이 불안정합니다");
+        assertThat(interrupted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        verify(connector, times(1)).download(eq(COOKIES), eq("https://url/stall"), any(OutputStream.class));
+        verify(connector, never()).resolveDownload(COOKIES, "later");
     }
 
     @Test

@@ -17,6 +17,7 @@ public class LmsExportProperties {
     private Duration pollInterval = Duration.ofSeconds(5);
     private Duration leaseDuration = Duration.ofMinutes(5);
     private String publicBaseUrl = "";
+    private Duration downloadIdleTimeout = Duration.ofSeconds(20); // same as ssuai.lms.read.download-idle-timeout
 
     public int getMaxFilesPerExport() {
         return maxFilesPerExport;
@@ -83,5 +84,13 @@ public class LmsExportProperties {
 
     public void setPublicBaseUrl(String publicBaseUrl) {
         this.publicBaseUrl = publicBaseUrl;
+    }
+
+    public Duration getDownloadIdleTimeout() {
+        return downloadIdleTimeout;
+    }
+
+    public void setDownloadIdleTimeout(Duration downloadIdleTimeout) {
+        this.downloadIdleTimeout = downloadIdleTimeout;
     }
 }

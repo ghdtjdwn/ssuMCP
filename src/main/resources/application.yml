@@ -16,6 +16,14 @@ spring:
     url: ${SSUAI_DB_URL:jdbc:h2:mem:ssuai;DB_CLOSE_DELAY=-1;MODE=PostgreSQL}
     username: ${SSUAI_DB_USERNAME:sa}
     password: ${SSUAI_DB_PASSWORD:}
+    hikari:
+      # The reservation-intent LISTEN connection holds one pooled connection for good.
+      maximum-pool-size: 12
+  task:
+    scheduling:
+      pool:
+        # One thread let a stalled job (an LMS export download) stop every other @Scheduled job.
+        size: 4
   data:
     redis:
       host: ${SSUAI_REDIS_HOST:localhost}

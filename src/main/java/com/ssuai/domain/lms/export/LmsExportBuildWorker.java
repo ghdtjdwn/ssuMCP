@@ -3,7 +3,9 @@ package com.ssuai.domain.lms.export;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,7 +19,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -366,7 +373,7 @@ public class LmsExportBuildWorker {
             try (FileOutputStream fileOut = new FileOutputStream(target);
                  BoundedOutputStream boundedOut = new BoundedOutputStream(
                          fileOut, maxBytes, ExportLimitExceededException::new)) {
-                connector.download(cookies, downloadUrl, boundedOut);
+                downloadUntilIdle(cookies, downloadUrl, boundedOut);
                 return;
             } catch (ConnectorUnavailableException unavailable) {
                 if (attempt == 2) {
@@ -377,6 +384,56 @@ public class LmsExportBuildWorker {
                     throw protocol;
                 }
             }
+        }
+    }
+
+    /**
+     * The HTTP timeout covers only the response headers, and this runs on a scheduler thread, so a
+     * body that stalls would hold every other scheduled job. As on the read path, the transfer runs
+     * on its own thread and is interrupted once no bytes arrive for the idle timeout; a stall is
+     * not retried and fails the job as upstream unavailable.
+     */
+    private void downloadUntilIdle(LmsCookies cookies, String downloadUrl, OutputStream output) {
+        AtomicLong lastProgress = new AtomicLong(System.nanoTime());
+        OutputStream progress = new FilterOutputStream(output) {
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws IOException {
+                out.write(bytes, offset, length);
+                lastProgress.set(System.nanoTime());
+            }
+        };
+        FutureTask<Void> transfer = new FutureTask<>(() -> LmsUpstreamLimiter.background(() -> {
+            connector.download(cookies, downloadUrl, progress);
+            return null;
+        }));
+        Thread.ofVirtual().name("lms-export-download").start(transfer);
+        long idle = properties.getDownloadIdleTimeout().toNanos();
+        try {
+            while (true) {
+                long remaining = lastProgress.get() + idle - System.nanoTime();
+                if (remaining <= 0) {
+                    transfer.cancel(true);
+                    throw new ConnectorTimeoutException();
+                }
+                try {
+                    transfer.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(250)), TimeUnit.NANOSECONDS);
+                    return;
+                } catch (TimeoutException stillTransferring) {
+                    // re-evaluate the idle deadline
+                }
+            }
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            if (failed.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw new ConnectorUnavailableException(failed.getCause());
+        } catch (InterruptedException interrupted) {
+            transfer.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new ConnectorUnavailableException(interrupted);
         }
     }
 
