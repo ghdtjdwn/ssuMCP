@@ -10,6 +10,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -30,7 +32,13 @@ class SaintGradesServiceTests {
 
     private final SaintGradesConnector connector = mock(SaintGradesConnector.class);
     private final SaintSessionStore sessionStore = mock(SaintSessionStore.class);
-    private final SaintGradesService service = new SaintGradesService(connector, sessionStore);
+    private final SaintReadCache cache =
+            new SaintReadCache(sessionStore, Duration.ofMinutes(10), Clock.systemUTC());
+    private final SaintGradesService service = new SaintGradesService(connector, cache);
+
+    {
+        when(sessionStore.has(any())).thenReturn(true);
+    }
 
     @Test
     void happyPathReadsCookiesAndDelegatesToConnector() {

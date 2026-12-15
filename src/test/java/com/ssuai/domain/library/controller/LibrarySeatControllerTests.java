@@ -30,6 +30,9 @@ import com.ssuai.domain.library.service.LibrarySeatService;
 import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
+import com.ssuai.global.exception.ErrorCode;
+import com.ssuai.global.exception.ApiException;
+import org.springframework.http.MediaType;
 
 @ActiveProfiles("test")
 @WebMvcTest(LibrarySeatController.class)
@@ -152,6 +155,16 @@ class LibrarySeatControllerTests {
 
         mockMvc.perform(get("/api/library/seats/events").param("floor", "2"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void streamSeatEventsAnswers503ToAnEventSourceWhenStreamsAreFull() throws Exception {
+        when(sseRegistry.createEmitter(2)).thenThrow(
+                new ApiException(ErrorCode.CONNECTOR_UNAVAILABLE, "full"));
+
+        mockMvc.perform(get("/api/library/seats/events").param("floor", "2")
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isServiceUnavailable());
     }
 
     @Test

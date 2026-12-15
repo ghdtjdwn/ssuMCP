@@ -20,6 +20,7 @@ import com.ssuai.domain.saint.service.SaintGradesService;
 import com.ssuai.domain.saint.service.SaintScheduleService;
 import com.ssuai.domain.saint.service.SaintScholarshipService;
 import com.ssuai.global.exception.ChatUnavailableException;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
 import com.ssuai.global.exception.LmsSessionExpiredException;
 import com.ssuai.global.exception.SaintSessionExpiredException;
@@ -219,6 +220,10 @@ public class ChatPrivateToolDispatcher {
         } catch (SaintSessionExpiredException exception) {
             log.info("chat private tool expired: tool={} studentFp={}", toolName, studentFp);
             return toolError.apply(SAINT_SESSION_EXPIRED_GUIDANCE);
+        } catch (ConnectorRateLimitedException exception) {
+            // Busy, not broken: the model can say so instead of the whole turn failing.
+            log.info("chat private tool busy: tool={} studentFp={}", toolName, studentFp);
+            return toolError.apply("u-SAINT 요청이 많습니다. 잠시 후 다시 시도해주세요.");
         } catch (JsonProcessingException exception) {
             throw new ChatUnavailableException(exception);
         }

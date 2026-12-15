@@ -13,6 +13,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import com.ssuai.global.exception.ErrorCode;
+import com.ssuai.global.exception.ApiException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LibrarySeatSseRegistryTests {
 
@@ -33,6 +36,21 @@ class LibrarySeatSseRegistryTests {
         assertThat(emitter).isNotNull();
         assertThat(emitter.getTimeout()).isEqualTo(55_000L);
         assertThat(registry.getFloorEmitters().get(2)).contains(emitter);
+    }
+
+    @Test
+    void streamsPastTheCapAreRefusedAndAClosedOneFreesItsPlace() {
+        LibrarySeatSseRegistry capped = new LibrarySeatSseRegistry(eventBus, 2);
+        capped.createEmitter(2);
+        capped.createEmitter(5);
+
+        assertThatThrownBy(() -> capped.createEmitter(6))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getErrorCode())
+                .isEqualTo(ErrorCode.CONNECTOR_UNAVAILABLE);
+
+        capped.getFloorEmitters().get(2).clear();
+        assertThat(capped.createEmitter(6)).isNotNull();
     }
 
     @Test

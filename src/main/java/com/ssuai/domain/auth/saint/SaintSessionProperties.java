@@ -31,6 +31,15 @@ public class SaintSessionProperties {
     private Duration ttl = Duration.ofMinutes(30);
     private int maxSessions = 1000;
     private String encryptionKey = "";
+    /**
+     * u-SAINT calls in flight, all users together. One call takes 10 to 50 seconds and holds a request
+     * thread, so without a bound a burst of sign-ins takes all 200 threads and the public pages stop
+     * answering too. Until 2026-12 the ten-connection DB pool bounded this by accident (ADR 0110);
+     * 24 is a deliberate, modest step up for one vCPU and one outbound address. Not load-tested.
+     */
+    private int maxConcurrentCalls = 24;
+    /** Longest a call waits for a place before it is refused as rate-limited. */
+    private Duration callWait = Duration.ofSeconds(10);
 
     public Duration getTtl() {
         return ttl;
@@ -46,6 +55,22 @@ public class SaintSessionProperties {
 
     public void setMaxSessions(int maxSessions) {
         this.maxSessions = maxSessions;
+    }
+
+    public int getMaxConcurrentCalls() {
+        return maxConcurrentCalls;
+    }
+
+    public void setMaxConcurrentCalls(int maxConcurrentCalls) {
+        this.maxConcurrentCalls = maxConcurrentCalls;
+    }
+
+    public Duration getCallWait() {
+        return callWait;
+    }
+
+    public void setCallWait(Duration callWait) {
+        this.callWait = callWait;
     }
 
     public String getEncryptionKey() {

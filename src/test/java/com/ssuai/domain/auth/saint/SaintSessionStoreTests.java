@@ -255,6 +255,86 @@ class SaintSessionStoreTests {
     }
 
     @Test
+    void callsPastTheConcurrencyBoundAreRefusedAsRateLimitedAndThePlaceIsReturned() throws Exception {
+        SaintSessionProperties props = properties(Duration.ofMinutes(30), "");
+        props.setMaxConcurrentCalls(1);
+        props.setCallWait(Duration.ofMillis(50));
+        SaintSessionStore store = new SaintSessionStore(props, Clock.fixed(T0, ZoneOffset.UTC), new SecureRandom());
+        store.put("20210001", new PortalCookies("state-a"));
+        store.put("20210002", new PortalCookies("state-b"));
+
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<String> slow = executor.submit(() -> store.withSession("20210001", session -> {
+                inside.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+                return "done";
+            }));
+            inside.await();
+
+            assertThatThrownBy(() -> store.withSession("20210002", session -> "never"))
+                    .isInstanceOf(com.ssuai.global.exception.ConnectorRateLimitedException.class);
+
+            release.countDown();
+            assertThat(slow.get()).isEqualTo("done");
+            String afterRelease = store.withSession("20210002", session -> "now");
+            assertThat(afterRelease).isEqualTo("now");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void oneSessionCannotQueueMoreCallsThanItsWaitingLimit() throws Exception {
+        SaintSessionStore store = ephemeralStore(T0, Duration.ofMinutes(30));
+        store.put("20210001", new PortalCookies("state-a"));
+        store.put("20210002", new PortalCookies("state-b"));
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        Thread holder = new Thread(() -> store.withSession("20210001", session -> {
+            inside.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            return "held";
+        }));
+        threads.add(holder);
+        holder.start();
+        inside.await();
+        try {
+            for (int i = 0; i < SaintSessionStore.MAX_WAITING_PER_SESSION; i++) {
+                Thread waiter = new Thread(() -> store.withSession("20210001", session -> "queued"));
+                threads.add(waiter);
+                waiter.start();
+                while (waiter.getState() != Thread.State.WAITING) {
+                    Thread.onSpinWait();
+                }
+            }
+
+            assertThatThrownBy(() -> store.withSession("20210001", session -> "one too many"))
+                    .isInstanceOf(com.ssuai.global.exception.ConnectorRateLimitedException.class);
+            // Another student's call is not behind that queue.
+            String other = store.withSession("20210002", session -> "other");
+            assertThat(other).isEqualTo("other");
+        } finally {
+            release.countDown();
+            for (Thread thread : threads) {
+                thread.join(5_000);
+            }
+        }
+    }
+
+    @Test
     void fingerprintForBlankIsNone() {
         assertThat(SaintSessionStore.fingerprint(null)).isEqualTo("none");
         assertThat(SaintSessionStore.fingerprint("")).isEqualTo("none");

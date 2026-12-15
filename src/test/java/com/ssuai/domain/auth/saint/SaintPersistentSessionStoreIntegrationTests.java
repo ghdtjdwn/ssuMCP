@@ -1,6 +1,7 @@
 package com.ssuai.domain.auth.saint;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.util.Base64;
@@ -81,6 +82,41 @@ class SaintPersistentSessionStoreIntegrationTests {
         assertThat(target.getExpiresAt()).isEqualTo(source.getExpiresAt());
         assertThat(target.getHealth()).isEqualTo(source.getHealth());
         assertThat(target.getHealth()).isEqualTo(McpProviderHealth.VALID.name());
+    }
+
+    @Test
+    void upstreamCallRunsWithoutADatabaseTransaction() {
+        persistentStore.putForSession(
+                "web-owner", "upstream-user", new PortalCookies("rusaint-state-json"));
+
+        // A u-SAINT call takes 10 to 50 seconds; a transaction here would pin a pooled connection for all of it.
+        Boolean inTransaction = persistentStore.withSession("web-owner", session -> {
+            session.cookies().refreshSessionJson("rusaint-state-v2");
+            return org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive();
+        });
+
+        assertThat(inTransaction).isFalse();
+        assertThat(persistentStore.cookies("web-owner").orElseThrow().sessionJson())
+                .isEqualTo("rusaint-state-v2");
+        assertThat(persistentStore.health("web-owner").orElseThrow().health())
+                .isEqualTo(McpProviderHealth.VALID);
+    }
+
+    @Test
+    void failedUpstreamCallKeepsTheStoredCredentialAndHealth() {
+        persistentStore.putForSession(
+                "web-owner", "upstream-user", new PortalCookies("rusaint-state-json"));
+        persistentStore.withSession("web-owner", session -> null);
+
+        assertThatThrownBy(() -> persistentStore.withSession("web-owner", session -> {
+            throw new IllegalStateException("u-SAINT down");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(persistentStore.cookies("web-owner").orElseThrow().sessionJson())
+                .isEqualTo("rusaint-state-json");
+        assertThat(persistentStore.health("web-owner").orElseThrow().health())
+                .isEqualTo(McpProviderHealth.VALID);
     }
 
     @Test

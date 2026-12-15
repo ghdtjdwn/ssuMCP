@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -13,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
@@ -31,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.ssuai.domain.auth.mcp.McpProviderHealth;
 import com.ssuai.domain.auth.mcp.McpProviderHealthSnapshot;
 import com.ssuai.global.exception.ConnectorException;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.SaintSessionExpiredException;
 
 /**
@@ -70,6 +74,8 @@ public class SaintSessionStore {
     private static final String CIPHER_TRANSFORM = "AES/GCM/NoPadding";
     private static final int AES_KEY_BYTES = 32;
     private static final int GCM_IV_BYTES = 12;
+    /** The signed-in first page sends five reads at once; the chat tools add a few more. */
+    static final int MAX_WAITING_PER_SESSION = 12;
     private static final int GCM_TAG_BITS = 128;
 
     private final SaintSessionProperties properties;
@@ -77,35 +83,46 @@ public class SaintSessionStore {
     private final SecretKey aesKey;
     private final SecureRandom secureRandom;
     private final SaintSessionRepository repository;
+    private final SaintSessionTransactions transactionRunner;
     private final Map<String, SaintSessionEntry> entries;
     private final Map<String, ReentrantLock> sessionLocks = new ConcurrentHashMap<>();
+    private final Semaphore callPlaces;
 
     @Autowired
     public SaintSessionStore(
             SaintSessionProperties properties,
-            SaintSessionRepository repository) {
-        this(properties, repository, Clock.systemUTC(), new SecureRandom());
+            SaintSessionRepository repository,
+            SaintSessionTransactions transactionRunner) {
+        this(properties, repository, transactionRunner, Clock.systemUTC(), new SecureRandom());
+    }
+
+    /** Compatibility constructor used by persistence integration tests, which bring their own transaction. */
+    SaintSessionStore(SaintSessionProperties properties, SaintSessionRepository repository) {
+        this(properties, repository, null, Clock.systemUTC(), new SecureRandom());
     }
 
     /** Standalone/test constructor; production uses the persistent repository constructor. */
     public SaintSessionStore(SaintSessionProperties properties) {
-        this(properties, null, Clock.systemUTC(), new SecureRandom());
+        this(properties, null, null, Clock.systemUTC(), new SecureRandom());
     }
 
     SaintSessionStore(SaintSessionProperties properties, Clock clock, SecureRandom secureRandom) {
-        this(properties, null, clock, secureRandom);
+        this(properties, null, null, clock, secureRandom);
     }
 
     private SaintSessionStore(
             SaintSessionProperties properties,
             SaintSessionRepository repository,
+            SaintSessionTransactions transactionRunner,
             Clock clock,
             SecureRandom secureRandom) {
         this.properties = properties;
         this.repository = repository;
+        this.transactionRunner = transactionRunner;
         this.clock = clock;
         this.secureRandom = secureRandom;
         this.aesKey = buildAesKey(properties.getEncryptionKey(), secureRandom);
+        this.callPlaces = new Semaphore(Math.max(1, properties.getMaxConcurrentCalls()));
         int cap = Math.max(1, properties.getMaxSessions());
         this.entries = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
@@ -304,45 +321,101 @@ public class SaintSessionStore {
     }
 
     /**
-     * Serializes mixed SAINT calls for one provider session and updates health atomically.
-     * rusaint reconstructs native state from one canonical serialized session, so concurrent
-     * endpoint-specific state machines must not race on that session.
+     * Serializes mixed SAINT calls for one provider session. rusaint reconstructs native state from
+     * one canonical serialized session, so concurrent endpoint-specific state machines must not race
+     * on that session.
+     *
+     * <p>No transaction spans the u-SAINT call. It used to: the method was {@code @Transactional}
+     * and read the row {@code FOR UPDATE}, so every call, and every call waiting for this session's
+     * lock, held a pooled DB connection for the 10 to 50 seconds u-SAINT takes. One signed-in page
+     * load makes five such calls, so two or three students exhausted the ten-connection pool for
+     * everyone. The credential is now read before the call and written back after it in a short
+     * transaction of its own; the in-process lock is the serialization (single instance, ADR 0101),
+     * and a refreshed session is still written only onto the credential version it was read from.
      */
-    @Transactional
     public <T> T withSession(String sessionKey, Function<SaintProviderSession, T> operation) {
         ReentrantLock lock = sessionLocks.computeIfAbsent(sessionKey, ignored -> new ReentrantLock());
+        // One session's calls run one at a time, so a long queue is one client asking for too much at once.
+        if (lock.getQueueLength() >= MAX_WAITING_PER_SESSION) {
+            throw new ConnectorRateLimitedException(properties.getCallWait(), null);
+        }
         lock.lock();
         try {
-            SaintProviderSession providerSession;
-            if (repository != null) {
-                SaintSessionEntity entity = repository.findForUpdate(sessionKey)
-                        .orElseThrow(SaintSessionExpiredException::new);
-                if (entity.getExpiresAt().isBefore(clock.instant())) {
-                    repository.delete(entity);
-                    throw new SaintSessionExpiredException();
-                }
-                providerSession = toProviderSession(entity);
-            } else {
-                providerSession = session(sessionKey)
-                        .orElseThrow(SaintSessionExpiredException::new);
-            }
+            // Taken after the session's turn: a call that only waits its turn does not hold a place.
+            takeCallPlace();
             try {
-                T result = operation.apply(providerSession);
-                persistRefreshedState(sessionKey, providerSession);
-                markSuccess(sessionKey);
-                return result;
-            } catch (SaintSessionExpiredException exception) {
-                markFailure(sessionKey, McpProviderHealth.EXPIRED, "UPSTREAM_SESSION_EXPIRED");
-                throw exception;
-            } catch (ConnectorException exception) {
-                markFailure(sessionKey, McpProviderHealth.ERROR, exception.getErrorCode().name());
-                throw exception;
-            } catch (RuntimeException exception) {
-                markFailure(sessionKey, McpProviderHealth.ERROR, "INTERNAL_ERROR");
-                throw exception;
+                return withSessionLocked(sessionKey, operation);
+            } finally {
+                callPlaces.release();
             }
         } finally {
             lock.unlock();
+        }
+    }
+
+    /** Bounds the request threads u-SAINT calls can hold; see {@link SaintSessionProperties}. */
+    private void takeCallPlace() {
+        Duration wait = properties.getCallWait();
+        try {
+            if (!callPlaces.tryAcquire(wait.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new ConnectorRateLimitedException(wait, null);
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new ConnectorRateLimitedException(wait, exception);
+        }
+    }
+
+    private <T> T withSessionLocked(String sessionKey, Function<SaintProviderSession, T> operation) {
+        SaintProviderSession providerSession = session(sessionKey)
+                .orElseThrow(SaintSessionExpiredException::new);
+        T result;
+        try {
+            result = operation.apply(providerSession);
+        } catch (SaintSessionExpiredException exception) {
+            recordFailure(sessionKey, McpProviderHealth.EXPIRED, "UPSTREAM_SESSION_EXPIRED");
+            throw exception;
+        } catch (ConnectorException exception) {
+            recordFailure(sessionKey, McpProviderHealth.ERROR, exception.getErrorCode().name());
+            throw exception;
+        } catch (RuntimeException exception) {
+            recordFailure(sessionKey, McpProviderHealth.ERROR, "INTERNAL_ERROR");
+            throw exception;
+        }
+        try {
+            inShortTransaction(() -> {
+                persistRefreshedState(sessionKey, providerSession);
+                markSuccess(sessionKey);
+            });
+        } catch (RuntimeException exception) {
+            // The answer took u-SAINT 10 to 50 seconds; a failed bookkeeping write must not discard it.
+            // The next call refreshes the session state again.
+            log.warn("saint session state not stored after a successful call: sessionFp={} error={}",
+                    fingerprint(sessionKey), exception.getClass().getSimpleName());
+        }
+        return result;
+    }
+
+    private void inShortTransaction(Runnable writes) {
+        if (repository != null && transactionRunner != null) {
+            transactionRunner.inNewTransaction(() -> {
+                writes.run();
+                return null;
+            });
+            return;
+        }
+        writes.run();
+    }
+
+    /**
+     * Only the in-memory store records a failed call. On the persistent store this write always ran
+     * in the caller's transaction and was rolled back with the exception it accompanied, so stored
+     * health never left VALID, and the web app and the agent read that health to decide whether
+     * u-SAINT is usable. That observable behaviour is kept; persisting failures is its own decision.
+     */
+    private void recordFailure(String sessionKey, McpProviderHealth health, String failureCode) {
+        if (repository == null) {
+            markFailure(sessionKey, health, failureCode);
         }
     }
 

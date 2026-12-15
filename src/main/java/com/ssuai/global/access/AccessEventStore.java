@@ -144,8 +144,11 @@ public class AccessEventStore {
         }
     }
 
-    /** Drains the queue in batches. Package-private so tests can flush without waiting. */
-    void flushEvents() {
+    /**
+     * Drains the queue in batches. Package-private so tests can flush without waiting.
+     * Synchronized so a caller returns only after a batch the writer thread already took is stored.
+     */
+    synchronized void flushEvents() {
         List<AccessEvent> batch = new ArrayList<>(BATCH);
         while (queue.drainTo(batch, BATCH) > 0) {
             try {

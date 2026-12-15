@@ -1,10 +1,10 @@
 package com.ssuai.domain.saint.service;
 
+import java.util.Arrays;
 import java.util.Locale;
 
 import org.springframework.stereotype.Service;
 
-import com.ssuai.domain.auth.saint.SaintSessionStore;
 import com.ssuai.domain.saint.connector.SaintChapelConnector;
 import com.ssuai.domain.saint.dto.ChapelInfo;
 import com.ssuai.global.exception.UnauthorizedException;
@@ -13,11 +13,11 @@ import com.ssuai.global.exception.UnauthorizedException;
 public class SaintChapelService {
 
     private final SaintChapelConnector connector;
-    private final SaintSessionStore sessionStore;
+    private final SaintReadCache cache;
 
-    public SaintChapelService(SaintChapelConnector connector, SaintSessionStore sessionStore) {
+    public SaintChapelService(SaintChapelConnector connector, SaintReadCache cache) {
         this.connector = connector;
-        this.sessionStore = sessionStore;
+        this.cache = cache;
     }
 
     public ChapelInfo fetchChapelInfo(String studentId, Integer year, String semester) {
@@ -26,7 +26,7 @@ public class SaintChapelService {
             throw new IllegalArgumentException("year must be positive");
         }
         String normalizedSemester = normalizeSemester(semester);
-        return sessionStore.withSession(studentId,
+        return cache.read("chapel", studentId, Arrays.asList(year, normalizedSemester),
                 session -> connector.fetchChapelInfo(
                         session.studentId(), session.cookies(), year, normalizedSemester));
     }

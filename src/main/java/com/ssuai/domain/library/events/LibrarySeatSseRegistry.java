@@ -1,6 +1,8 @@
 package com.ssuai.domain.library.events;
 
 import com.ssuai.domain.library.dto.LibraryFloor;
+import com.ssuai.global.exception.ApiException;
+import com.ssuai.global.exception.ErrorCode;
 
 import java.io.IOException;
 import java.util.List;
@@ -11,6 +13,8 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -21,13 +25,27 @@ public class LibrarySeatSseRegistry {
     private static final Logger log = LoggerFactory.getLogger(LibrarySeatSseRegistry.class);
     private static final long TIMEOUT_MS = 55_000L; // 55s — stays under Vercel rewrite 120s hard cut
     private static final String HEARTBEAT_COMMENT = "heartbeat";
+    /**
+     * Open streams one process holds at most. The home page opens one per floor for every visitor, so
+     * a launch-day crowd is thousands of long-lived connections on a 600 MB heap. Past the cap a new
+     * stream is refused; the page still shows seats and refreshes them on its own timer.
+     */
+    static final int DEFAULT_MAX_STREAMS = 2000;
 
     private final LibrarySeatEventBus eventBus;
     private final Map<Integer, List<SseEmitter>> floorEmitters = new ConcurrentHashMap<>();
+    private final int maxStreams;
     private LibrarySeatEventBus.Subscription subscription;
 
     public LibrarySeatSseRegistry(LibrarySeatEventBus eventBus) {
+        this(eventBus, DEFAULT_MAX_STREAMS);
+    }
+
+    @Autowired
+    public LibrarySeatSseRegistry(LibrarySeatEventBus eventBus,
+            @Value("${ssuai.library.seat-events.max-streams:" + DEFAULT_MAX_STREAMS + "}") int maxStreams) {
         this.eventBus = eventBus;
+        this.maxStreams = maxStreams;
     }
 
     @PostConstruct
@@ -53,6 +71,10 @@ public class LibrarySeatSseRegistry {
     }
 
     public SseEmitter createEmitter(int floorCode) {
+        // A count a few over the cap under a race is fine; the cap only keeps memory bounded.
+        if (floorEmitters.values().stream().mapToInt(List::size).sum() >= maxStreams) {
+            throw new ApiException(ErrorCode.CONNECTOR_UNAVAILABLE, "실시간 좌석 알림 연결이 가득 찼습니다. 좌석 현황은 계속 볼 수 있습니다.");
+        }
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
         List<SseEmitter> emitters = floorEmitters.computeIfAbsent(floorCode, k -> new CopyOnWriteArrayList<>());
         emitters.add(emitter);

@@ -8,6 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
 
@@ -23,7 +25,13 @@ class SaintScholarshipServiceTests {
 
     private final SaintScholarshipConnector connector = mock(SaintScholarshipConnector.class);
     private final SaintSessionStore sessionStore = mock(SaintSessionStore.class);
-    private final SaintScholarshipService service = new SaintScholarshipService(connector, sessionStore);
+    private final SaintReadCache cache =
+            new SaintReadCache(sessionStore, Duration.ofMinutes(10), Clock.systemUTC());
+    private final SaintScholarshipService service = new SaintScholarshipService(connector, cache);
+
+    {
+        when(sessionStore.has(any())).thenReturn(true);
+    }
 
     @Test
     void filtersEntriesByRequestedYear() {

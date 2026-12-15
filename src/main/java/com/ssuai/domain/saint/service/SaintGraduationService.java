@@ -23,7 +23,7 @@ public class SaintGraduationService {
 
     private final SaintGraduationConnector connector;
     private final SaintChapelConnector chapelConnector;
-    private final SaintSessionStore sessionStore;
+    private final SaintReadCache cache;
     // SSU requires 6 chapel semesters for students entering as freshmen, but the
     // number differs for transfer students and can change by regulation, and
     // rusaint does not populate it in the graduation requirements API response —
@@ -33,11 +33,11 @@ public class SaintGraduationService {
     public SaintGraduationService(
             SaintGraduationConnector connector,
             SaintChapelConnector chapelConnector,
-            SaintSessionStore sessionStore,
+            SaintReadCache cache,
             @Value("${ssuai.saint.chapel.required-semesters:6.0}") float chapelRequiredSemesters) {
         this.connector = connector;
         this.chapelConnector = chapelConnector;
-        this.sessionStore = sessionStore;
+        this.cache = cache;
         this.chapelRequiredSemesters = chapelRequiredSemesters;
     }
 
@@ -45,14 +45,12 @@ public class SaintGraduationService {
         if (studentId == null || studentId.isBlank()) {
             throw new UnauthorizedException();
         }
-        return sessionStore.withSession(studentId, session -> {
-            GraduationStatus raw = connector.fetchGraduationRequirements(
-                    session.studentId(), session.cookies());
-            return mergeChapelHistory(raw, session.studentId(), session.cookies());
-        });
+        GraduationStatus raw = cache.read("graduation", studentId, null,
+                session -> connector.fetchGraduationRequirements(session.studentId(), session.cookies()));
+        return mergeChapelHistory(raw, studentId);
     }
 
-    private GraduationStatus mergeChapelHistory(GraduationStatus status, String studentId, PortalCookies cookies) {
+    private GraduationStatus mergeChapelHistory(GraduationStatus status, String sessionKey) {
         List<GraduationRequirementItem> requirements = status.requirements();
         int chapelIndex = findChapelIndex(requirements);
         if (chapelIndex == -1) {
@@ -65,10 +63,13 @@ public class SaintGraduationService {
 
         int completedSemesters;
         try {
-            completedSemesters = countCompletedChapelSemesters(studentId, cookies, status.grade());
+            // Cached on its own: a failed count is not kept, so the next request tries it again.
+            completedSemesters = cache.read("graduation-chapel", sessionKey, status.grade(),
+                    session -> countCompletedChapelSemesters(
+                            session.studentId(), session.cookies(), status.grade()));
         } catch (Exception exception) {
             log.warn("chapel semester count failed for graduation merge: studentId={}",
-                    SaintSessionStore.fingerprint(studentId), exception);
+                    SaintSessionStore.fingerprint(sessionKey), exception);
             return status; // connector threw — leave 0/0 unchanged
         }
         // completedSemesters is authoritative: 0 means genuinely zero passed, not a fetch failure

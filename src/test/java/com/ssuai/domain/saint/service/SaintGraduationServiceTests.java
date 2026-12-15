@@ -11,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
 
@@ -34,8 +36,14 @@ class SaintGraduationServiceTests {
     private final SaintGraduationConnector connector = mock(SaintGraduationConnector.class);
     private final SaintChapelConnector chapelConnector = mock(SaintChapelConnector.class);
     private final SaintSessionStore sessionStore = mock(SaintSessionStore.class);
+    private final SaintReadCache cache =
+            new SaintReadCache(sessionStore, Duration.ofMinutes(10), Clock.systemUTC());
     private final SaintGraduationService service =
-            new SaintGraduationService(connector, chapelConnector, sessionStore, 6.0f);
+            new SaintGraduationService(connector, chapelConnector, cache, 6.0f);
+
+    {
+        when(sessionStore.has(any())).thenReturn(true);
+    }
 
     @BeforeEach
     void setUp() {
@@ -164,6 +172,23 @@ class SaintGraduationServiceTests {
                 .filter(r -> r.name().contains("채플"))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    @Test
+    void failedChapelCountIsNotKeptSoTheNextRequestCountsAgain() {
+        when(connector.fetchGraduationRequirements(STUDENT_ID, COOKIES))
+                .thenReturn(statusWithChapel(0f, 0f));
+        when(chapelConnector.countChapelPassedSemesters(eq(STUDENT_ID), eq(COOKIES), anyInt()))
+                .thenThrow(new IllegalStateException("u-SAINT down"))
+                .thenReturn(4);
+
+        assertThat(chapelItem(service.fetchGraduationRequirements(STUDENT_ID)).required()).isNull();
+        GraduationRequirementItem chapel = chapelItem(service.fetchGraduationRequirements(STUDENT_ID));
+
+        assertThat(chapel.required()).isEqualTo(6.0f);
+        assertThat(chapel.completed()).isEqualTo(4.0f);
+        // The requirements themselves were answered once and kept.
+        verify(connector).fetchGraduationRequirements(STUDENT_ID, COOKIES);
     }
 
     private void stubSession() {

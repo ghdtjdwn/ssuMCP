@@ -8,6 +8,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
@@ -22,7 +24,13 @@ class SaintChapelServiceTests {
 
     private final SaintChapelConnector connector = mock(SaintChapelConnector.class);
     private final SaintSessionStore sessionStore = mock(SaintSessionStore.class);
-    private final SaintChapelService service = new SaintChapelService(connector, sessionStore);
+    private final SaintReadCache cache =
+            new SaintReadCache(sessionStore, Duration.ofMinutes(10), Clock.systemUTC());
+    private final SaintChapelService service = new SaintChapelService(connector, cache);
+
+    {
+        when(sessionStore.has(any())).thenReturn(true);
+    }
 
     @Test
     void normalizesSemesterBeforeDelegating() {
