@@ -106,6 +106,11 @@ public class LmsSsoService {
         if (canvasLoginStarted) {
             canvasOutcome = canvasLogin.finish(sessionClient, jar, location, canvasDeadline);
         }
+        // The Canvas login keeps the interrupt flag and returns: a cancelled sign-on stops here, so it
+        // neither counts as a Canvas failure nor takes a database connection while interrupted.
+        if (Thread.currentThread().isInterrupted()) {
+            throw new LmsAuthFailedException("lms sign-on interrupted");
+        }
         recordCanvasOutcome(canvasOutcome);
         // The Canvas login already obtained xn_api_token on success and on most deviations; when it
         // did not, the result from gw-cb completes the LearningX login exactly as before.

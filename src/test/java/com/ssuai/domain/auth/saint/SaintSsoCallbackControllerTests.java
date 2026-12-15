@@ -16,6 +16,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
@@ -44,7 +46,8 @@ import com.ssuai.global.observability.AuthMetrics;
 @TestPropertySource(properties = {
         "ssuai.frontend.origin=https://ssuai.vercel.app",
         "ssuai.auth.api-base-url=https://api.ssuai.test",
-        "ssuai.auth.smartid-sso-url=https://smartid.example/sso"
+        "ssuai.auth.smartid-sso-url=https://smartid.example/sso",
+        "ssuai.auth.lms-sso-wait=300ms"
 })
 class SaintSsoCallbackControllerTests {
 
@@ -107,6 +110,34 @@ class SaintSsoCallbackControllerTests {
                 .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
 
         verify(authExchangeCodeStore).issue("20231234");
+    }
+
+    @Test
+    void stalledLmsSignOnIsStoppedAndDoesNotHoldTheWebSignIn() throws Exception {
+        Student student = new Student(
+                "20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
+        when(saintSsoService.authenticate("st-one-shot", "20231234"))
+                .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
+        when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
+                .thenReturn(student);
+        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        CountDownLatch lmsStopped = new CountDownLatch(1);
+        when(lmsSsoService.authenticate("st-one-shot", "20231234")).thenAnswer(invocation -> {
+            try {
+                new CountDownLatch(1).await();  // the LMS never answers
+            } catch (InterruptedException stopped) {
+                lmsStopped.countDown();
+            }
+            return null;
+        });
+
+        long started = System.nanoTime();
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
+        assertThat(elapsedMs).isLessThan(5_000);
+        assertThat(lmsStopped.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test

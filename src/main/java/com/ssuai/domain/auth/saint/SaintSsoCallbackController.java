@@ -3,9 +3,16 @@ package com.ssuai.domain.auth.saint;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -56,6 +63,7 @@ public class SaintSsoCallbackController {
     private final AuthProperties authProperties;
     private final AuthMetrics authMetrics;
     private final String frontendOrigin;
+    private final Duration lmsSsoWait;
 
     public SaintSsoCallbackController(
             SaintSsoService saintSsoService,
@@ -64,7 +72,8 @@ public class SaintSsoCallbackController {
             AuthExchangeCodeStore authExchangeCodeStore,
             AuthProperties authProperties,
             AuthMetrics authMetrics,
-            @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
+            @Value("${ssuai.frontend.origin:}") String frontendOrigin,
+            @Value("${ssuai.auth.lms-sso-wait:30s}") Duration lmsSsoWait) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
                     "ssuai.frontend.origin (env: SSUAI_FRONTEND_ORIGIN) must be set; "
@@ -85,6 +94,7 @@ public class SaintSsoCallbackController {
         this.authProperties = authProperties;
         this.authMetrics = authMetrics;
         this.frontendOrigin = frontendOrigin;
+        this.lmsSsoWait = lmsSsoWait;
     }
 
     @GetMapping("/sso-init")
@@ -113,11 +123,7 @@ public class SaintSsoCallbackController {
             // LMS uses an identical sToken/sIdno flow (lms.ssu.ac.kr/xn-sso/gw-cb.php).
             // A failure here must never block the ssuAI login — the user still gets
             // a valid exchange code; only LMS-specific cards degrade.
-            try {
-                lmsSsoService.authenticate(sToken, sIdno);
-            } catch (Exception lmsEx) {
-                log.info("saint sso-callback: LMS auth skipped ({})", lmsEx.getMessage());
-            }
+            lmsSignOn(sToken, sIdno);
 
             String code = authExchangeCodeStore.issue(student.getStudentId());
             authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, true, identity.studentId(), null);
@@ -136,6 +142,39 @@ public class SaintSsoCallbackController {
             log.warn("saint sso-callback unknown failure", exception);
             authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);
             return htmlRedirect(frontendReturn("error", "unknown"));
+        }
+    }
+
+    /**
+     * The LMS login is several upstream requests, each with its own limit, so a stalled LMS held
+     * the user on a blank page for tens of seconds. Past the wait it is stopped and skipped like
+     * any other LMS failure: a login that finished after this response would not reach the web
+     * session the browser creates next.
+     */
+    private void lmsSignOn(String sToken, String sIdno) {
+        Map<String, String> logContext = MDC.getCopyOfContextMap();
+        FutureTask<Void> lms = new FutureTask<>(() -> {
+            if (logContext != null) {
+                MDC.setContextMap(logContext);
+            }
+            lmsSsoService.authenticate(sToken, sIdno);
+            return null;
+        });
+        Thread.ofVirtual().name("lms-sso").start(lms);
+        try {
+            lms.get(lmsSsoWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException slow) {
+            lms.cancel(true);
+            log.info("saint sso-callback: LMS auth skipped (no result within {})", lmsSsoWait);
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof Error error) {
+                log.warn("saint sso-callback: LMS auth skipped after an error", error);
+            } else {
+                log.info("saint sso-callback: LMS auth skipped ({})", failed.getCause().getMessage());
+            }
+        } catch (InterruptedException interrupted) {
+            lms.cancel(true);
+            Thread.currentThread().interrupt();
         }
     }
 
