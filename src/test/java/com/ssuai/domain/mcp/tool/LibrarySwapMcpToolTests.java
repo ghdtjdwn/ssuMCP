@@ -15,6 +15,11 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
+
 import com.ssuai.domain.action.ActionAudit;
 import com.ssuai.domain.action.ActionService;
 import com.ssuai.domain.auth.mcp.McpProviderType;
@@ -53,6 +58,24 @@ class LibrarySwapMcpToolTests {
         tool = new LibrarySwapMcpTool(
                 actionService, sessionStore, reservationConnector, new LibrarySeatCatalogService(),
                 availableSeatsService, authHelper);
+    }
+
+    @Test
+    void localPyxisRefusalsMapToKoreanRetryLaterMessage() {
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+        when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
+        when(reservationConnector.getCurrentCharge(TOKEN))
+                .thenThrow(RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl")))
+                .thenThrow(BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis")));
+
+        for (int call = 0; call < 2; call++) {
+            assertThatThrownBy(() -> tool.prepareSwapLibrarySeat(SESSION_ID, "3200"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("도서관 좌석")
+                    .hasMessageContaining("잠시 후 다시 시도")
+                    .hasMessageNotContaining("pyxis");
+        }
     }
 
     @Test

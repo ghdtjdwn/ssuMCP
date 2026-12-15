@@ -1,6 +1,7 @@
 package com.ssuai.domain.mcp.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -10,6 +11,11 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 
 import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.auth.mcp.dto.McpPrivateToolResponse;
@@ -35,6 +41,24 @@ class LibraryCurrentSeatMcpToolTests {
         reservationConnector = mock(LibraryReservationConnector.class);
         authHelper = mock(McpAuthHelper.class);
         tool = new LibraryCurrentSeatMcpTool(sessionStore, reservationConnector, authHelper);
+    }
+
+    @Test
+    void localPyxisRefusalsMapToKoreanRetryLaterMessage() {
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
+        when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
+        when(reservationConnector.getCurrentCharge(TOKEN))
+                .thenThrow(RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl")))
+                .thenThrow(BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis")));
+
+        for (int call = 0; call < 2; call++) {
+            assertThatThrownBy(() -> tool.getMyLibrarySeat(SESSION_ID))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("도서관 좌석")
+                    .hasMessageContaining("잠시 후 다시 시도")
+                    .hasMessageNotContaining("pyxis");
+        }
     }
 
     @Test

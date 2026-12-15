@@ -1,5 +1,10 @@
 package com.ssuai.domain.mcp.tool;
 
+import java.util.function.Supplier;
+
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
+
 import com.ssuai.global.exception.ConnectorException;
 
 final class ConnectorErrorMessages {
@@ -25,5 +30,14 @@ final class ConnectorErrorMessages {
 
     static String busy(String resourceLabel) {
         return "요청이 몰려 " + resourceLabel + " 정보를 지금 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+    }
+
+    // Our own Pyxis limiter refusals carry English internal text; the tool error must stay Korean.
+    static <T> T busyAsKorean(String resourceLabel, Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (RequestNotPermitted | BulkheadFullException exception) {
+            throw new IllegalStateException(busy(resourceLabel), exception);
+        }
     }
 }
