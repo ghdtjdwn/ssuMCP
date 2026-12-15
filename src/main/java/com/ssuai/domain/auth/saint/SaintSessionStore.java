@@ -35,6 +35,7 @@ import com.ssuai.domain.auth.mcp.McpProviderHealth;
 import com.ssuai.domain.auth.mcp.McpProviderHealthSnapshot;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorRateLimitedException;
+import com.ssuai.global.exception.ErrorCode;
 import com.ssuai.global.exception.SaintSessionExpiredException;
 
 /**
@@ -76,6 +77,15 @@ public class SaintSessionStore {
     private static final int GCM_IV_BYTES = 12;
     /** The signed-in first page sends five reads at once; the chat tools add a few more. */
     static final int MAX_WAITING_PER_SESSION = 12;
+    /**
+     * The store keeps a session for days, but u-SAINT drops an unused one within about two hours:
+     * of 146 production reads (2026-12-02..15) every success came within 1.8 hours of sign-in, and
+     * 24 of 31 "unreadable answer" failures came more than 12 hours after it. A session idle this
+     * long that gets an unreadable answer is reported as expired, so the user is asked to sign in
+     * again instead of seeing an upstream error. A fresh session keeps the parse error.
+     * shortcut: a fixed idle guess, not u-SAINT's real timeout; revisit if fresh sessions get signed out.
+     */
+    static final Duration STALE_AFTER = Duration.ofMinutes(30);
     private static final int GCM_TAG_BITS = 128;
 
     private final SaintSessionProperties properties;
@@ -376,6 +386,13 @@ public class SaintSessionStore {
             recordFailure(sessionKey, McpProviderHealth.EXPIRED, "UPSTREAM_SESSION_EXPIRED");
             throw exception;
         } catch (ConnectorException exception) {
+            if (exception.getErrorCode() == ErrorCode.CONNECTOR_PARSE_ERROR && idleTooLong(sessionKey)) {
+                // u-SAINT answers a dead session with a page rusaint cannot parse, not with an auth error.
+                log.info("saint session treated as expired after an unreadable answer: sessionFp={}",
+                        fingerprint(sessionKey));
+                recordFailure(sessionKey, McpProviderHealth.EXPIRED, "UPSTREAM_SESSION_EXPIRED");
+                throw new SaintSessionExpiredException("u-SAINT session idle too long");
+            }
             recordFailure(sessionKey, McpProviderHealth.ERROR, exception.getErrorCode().name());
             throw exception;
         } catch (RuntimeException exception) {
@@ -394,6 +411,25 @@ public class SaintSessionStore {
                     fingerprint(sessionKey), exception.getClass().getSimpleName());
         }
         return result;
+    }
+
+    /** True when the session's last successful call (or its capture, if it never made one) is older than {@link #STALE_AFTER}. */
+    private boolean idleTooLong(String sessionKey) {
+        Instant lastGood;
+        if (repository != null) {
+            lastGood = repository.findById(sessionKey)
+                    .map(entity -> entity.getLastSuccessfulCallAt() != null
+                            ? entity.getLastSuccessfulCallAt() : entity.getCapturedAt())
+                    .orElse(null);
+        } else {
+            synchronized (entries) {
+                SaintSessionEntry entry = entries.get(sessionKey);
+                lastGood = entry == null ? null
+                        : entry.health().lastSuccessfulCallAt() != null
+                                ? entry.health().lastSuccessfulCallAt() : entry.capturedAt();
+            }
+        }
+        return lastGood != null && lastGood.plus(STALE_AFTER).isBefore(clock.instant());
     }
 
     private void inShortTransaction(Runnable writes) {

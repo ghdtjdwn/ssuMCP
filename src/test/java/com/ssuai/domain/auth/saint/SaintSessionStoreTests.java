@@ -335,6 +335,48 @@ class SaintSessionStoreTests {
     }
 
     @Test
+    void unreadableAnswerOnALongIdleSessionIsReportedAsExpired() {
+        MutableClock clock = new MutableClock(T0);
+        SaintSessionStore store = new SaintSessionStore(
+                properties(Duration.ofDays(7), ""), clock, new SecureRandom());
+        store.put("20231234", new PortalCookies(COOKIE));
+
+        clock.advance(SaintSessionStore.STALE_AFTER.plusMinutes(1));
+
+        assertThatThrownBy(() -> store.withSession("20231234", session -> {
+            throw new com.ssuai.global.exception.ConnectorParseException();
+        })).isInstanceOf(com.ssuai.global.exception.SaintSessionExpiredException.class);
+    }
+
+    @Test
+    void unreadableAnswerOnARecentlyUsedSessionStaysAParseError() {
+        MutableClock clock = new MutableClock(T0);
+        SaintSessionStore store = new SaintSessionStore(
+                properties(Duration.ofDays(7), ""), clock, new SecureRandom());
+        store.put("20231234", new PortalCookies(COOKIE));
+
+        // Fresh session: a real parser problem must not sign the user out.
+        assertThatThrownBy(() -> store.withSession("20231234", session -> {
+            throw new com.ssuai.global.exception.ConnectorParseException();
+        })).isInstanceOf(com.ssuai.global.exception.ConnectorParseException.class);
+
+        // Idle time counts from the last successful call, not from sign-in.
+        clock.advance(Duration.ofMinutes(25));
+        String used = store.withSession("20231234", session -> "ok");
+        assertThat(used).isEqualTo("ok");
+        clock.advance(Duration.ofMinutes(25));
+        assertThatThrownBy(() -> store.withSession("20231234", session -> {
+            throw new com.ssuai.global.exception.ConnectorParseException();
+        })).isInstanceOf(com.ssuai.global.exception.ConnectorParseException.class);
+
+        // Other failures on an idle session are not expiry either.
+        clock.advance(Duration.ofHours(3));
+        assertThatThrownBy(() -> store.withSession("20231234", session -> {
+            throw new com.ssuai.global.exception.ConnectorUnavailableException(new java.io.IOException("down"));
+        })).isInstanceOf(com.ssuai.global.exception.ConnectorUnavailableException.class);
+    }
+
+    @Test
     void fingerprintForBlankIsNone() {
         assertThat(SaintSessionStore.fingerprint(null)).isEqualTo("none");
         assertThat(SaintSessionStore.fingerprint("")).isEqualTo("none");

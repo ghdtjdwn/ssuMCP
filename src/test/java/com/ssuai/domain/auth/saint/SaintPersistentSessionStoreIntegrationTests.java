@@ -120,6 +120,30 @@ class SaintPersistentSessionStoreIntegrationTests {
     }
 
     @Test
+    void unreadableAnswerOnAStoredSessionIdleForDaysIsReportedAsExpired() {
+        persistentStore.putForSession(
+                "web-owner", "upstream-user", new PortalCookies("rusaint-state-json"));
+        SaintSessionEntity stored = repository.findById("web-owner").orElseThrow();
+        java.time.Instant fiveDaysAgo = java.time.Instant.now().minus(Duration.ofDays(5));
+        stored.updateCredential(
+                stored.getCookieIvB64(),
+                stored.getCookieCipherB64(),
+                fiveDaysAgo,
+                stored.getExpiresAt(),
+                stored.getCredentialVersion(),
+                McpProviderHealth.VALID.name(),
+                fiveDaysAgo,
+                fiveDaysAgo,
+                null,
+                null);
+        repository.save(stored);
+
+        assertThatThrownBy(() -> persistentStore.withSession("web-owner", session -> {
+            throw new com.ssuai.global.exception.ConnectorParseException();
+        })).isInstanceOf(com.ssuai.global.exception.SaintSessionExpiredException.class);
+    }
+
+    @Test
     void expiredProviderHealthIsNotCopiedIntoNewWebSession() {
         persistentStore.putForSession(
                 "web-owner", "upstream-user", new PortalCookies("rusaint-state-json"));
