@@ -1,5 +1,7 @@
 package com.ssuai.domain.academic.service;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -20,13 +22,19 @@ import com.ssuai.domain.academic.embedding.AcademicEmbeddingStore;
 import com.ssuai.domain.academic.embedding.AcademicTextChunker;
 import com.ssuai.domain.academic.embedding.EmbeddedChunk;
 import com.ssuai.domain.academic.embedding.EmbeddedCorpus;
+import com.ssuai.global.cache.SingleFlightCache;
 
 @Service
 public class AcademicPolicyCorpusCache {
 
     private static final Logger log = LoggerFactory.getLogger(AcademicPolicyCorpusCache.class);
+    static final Duration LIVE_REUSE_TTL = Duration.ofMinutes(30);
+    static final Duration LIVE_FAILURE_TTL = Duration.ofMinutes(2);
 
     private final AcademicPolicyConnector connector;
+    // A live refresh fetches every official source in turn on the caller's thread, so callers share one.
+    private final SingleFlightCache<Boolean, CorpusAccess> liveRefreshes =
+            SingleFlightCache.unbounded("academic-policy live refresh", LIVE_REUSE_TTL, Clock.systemUTC());
     private final AcademicEmbeddingStore embeddingStore;
     private final AtomicReference<EmbeddedCorpus> current = new AtomicReference<>();
     private final AtomicBoolean backgroundRefreshRunning = new AtomicBoolean(false);
@@ -105,7 +113,16 @@ public class AcademicPolicyCorpusCache {
             // embedding of new chunks (minutes under the free-tier quota; a newly added
             // source timed out every live search, prod 2026-12-10). Missing vectors mean
             // lexical ranking for this request while the background refresh warms them.
-            CorpusAccess access = refreshAccess(false);
+            boolean[] fetchedHere = {false};
+            CorpusAccess live = liveRefreshes.getWithEntry(Boolean.TRUE, key -> {
+                fetchedHere[0] = true;
+                CorpusAccess fetched = refreshAccess(false);
+                // A fetch that got no live document is retried sooner, but not by every caller: with the
+                // sources down each attempt holds its request thread for up to 10 s per source.
+                return liveRefreshes.newEntry(
+                        fetched, fetched.liveFetchSucceeded() ? LIVE_REUSE_TTL : LIVE_FAILURE_TTL);
+            });
+            CorpusAccess access = fetchedHere[0] ? live : CorpusAccess.cached(current.get(), true);
             if (embeddingStore.isUsable() && !access.corpus().embeddingActive()) {
                 refreshInBackground();
             }

@@ -84,6 +84,21 @@ class AcademicEmbeddingClientTests {
     }
 
     @Test
+    void queryEmbeddingDoesNotWaitOutARateLimit() {
+        AtomicInteger calls = new AtomicInteger();
+        AcademicEmbeddingClient client = new AcademicEmbeddingClient(retryProps()) {
+            @Override
+            EmbeddingResponse callEmbeddings(List<String> batch) {
+                calls.incrementAndGet();
+                throw tooManyRequests();
+            }
+        };
+
+        assertThat(client.embedQuery("졸업 요건")).isEmpty();
+        assertThat(calls.get()).isEqualTo(1); // no retry: the caller falls back to lexical search
+    }
+
+    @Test
     void givesUpWhenRateLimitOutlastsRetryBudget() {
         AcademicEmbeddingProperties props = retryProps();
         props.setRetryMaxAttempts(1);

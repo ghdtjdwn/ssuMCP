@@ -62,7 +62,9 @@ public class AcademicEmbeddingClient {
 
     /** Embeds one query. Empty optional-like {@code float[0]} on failure. */
     public float[] embedQuery(String text) {
-        List<float[]> result = embed(List.of(text == null ? "" : text));
+        // A user is waiting: one attempt, then lexical search. The 429 backoff (30 s, doubling) is
+        // for the background corpus refresh and held a request thread for minutes here.
+        List<float[]> result = embed(List.of(text == null ? "" : text), 0);
         return result.isEmpty() ? new float[0] : result.getFirst();
     }
 
@@ -78,6 +80,10 @@ public class AcademicEmbeddingClient {
      * throwing them away and re-embedding from scratch next time (prod 2026-06-29).
      */
     public List<float[]> embed(List<String> texts) {
+        return embed(texts, properties.getRetryMaxAttempts());
+    }
+
+    private List<float[]> embed(List<String> texts, int rateLimitRetries) {
         if (!properties.isUsable() || texts == null || texts.isEmpty()) {
             return List.of();
         }
@@ -104,7 +110,7 @@ public class AcademicEmbeddingClient {
                 return vectors;
             }
             List<String> batch = texts.subList(start, Math.min(texts.size(), start + batchSize));
-            EmbeddingResponse response = embedBatchWithRetry(batch);
+            EmbeddingResponse response = embedBatchWithRetry(batch, rateLimitRetries);
             if (response == null || response.data() == null || response.data().size() != batch.size()) {
                 log.warn("academic-embedding: batch failed at offset {}/{}; returning {} embedded so far",
                         start, texts.size(), vectors.size());
@@ -122,7 +128,7 @@ public class AcademicEmbeddingClient {
     }
 
     /** Retries 429s with exponential backoff; any other failure gives up at once. */
-    private EmbeddingResponse embedBatchWithRetry(List<String> batch) {
+    private EmbeddingResponse embedBatchWithRetry(List<String> batch, int rateLimitRetries) {
         long backoffMs = Math.max(1, properties.getRetryBackoffMs());
         for (int attempt = 0; ; attempt++) {
             try {
@@ -132,13 +138,13 @@ public class AcademicEmbeddingClient {
                 // credential with a stray newline) surface as IllegalArgumentException
                 // from the HTTP client and must degrade, not propagate. Log only the
                 // exception class — messages can echo header contents (the secret).
-                if (!isRateLimited(exception) || attempt >= properties.getRetryMaxAttempts()) {
+                if (!isRateLimited(exception) || attempt >= rateLimitRetries) {
                     log.warn("academic-embedding: request failed ({}); falling back to lexical. {}",
                             exception.getClass().getSimpleName(), diagnostic(exception));
                     return null;
                 }
                 log.info("academic-embedding: rate limited; retrying in {}ms (attempt {}/{})",
-                        backoffMs, attempt + 1, properties.getRetryMaxAttempts());
+                        backoffMs, attempt + 1, rateLimitRetries);
                 if (!sleep(backoffMs)) {
                     return null;
                 }

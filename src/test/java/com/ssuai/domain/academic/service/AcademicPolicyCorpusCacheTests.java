@@ -150,4 +150,97 @@ class AcademicPolicyCorpusCacheTests {
         assertThat(refreshed.sourceOrigin()).isEqualTo("LIVE");
         assertThat(liveCalls).hasValue(1);
     }
+
+    @Test
+    void recentLiveRefreshIsReusedAndReportedAsCached() {
+        AtomicInteger liveCalls = new AtomicInteger();
+        AcademicPolicyCorpusCache cache = new AcademicPolicyCorpusCache(
+                liveCountingConnector(liveCalls, null), disabledStore(), true);
+        cache.loadFastFallbackCorpus();
+
+        var first = cache.access(true);
+        var second = cache.access(true);
+
+        assertThat(liveCalls).hasValue(1);
+        assertThat(first.liveFetchAttempted()).isTrue();
+        assertThat(first.servedFromCache()).isFalse();
+        assertThat(second.liveFetchRequested()).isTrue();
+        assertThat(second.liveFetchAttempted()).isFalse();
+        assertThat(second.servedFromCache()).isTrue();
+        assertThat(second.sourceOrigin()).isEqualTo("LIVE");
+    }
+
+    @Test
+    void concurrentLiveRequestsShareOneRefresh() throws Exception {
+        AtomicInteger liveCalls = new AtomicInteger();
+        CountDownLatch release = new CountDownLatch(1);
+        AcademicPolicyCorpusCache cache = new AcademicPolicyCorpusCache(
+                liveCountingConnector(liveCalls, release), disabledStore(), true);
+        cache.loadFastFallbackCorpus();
+        var callers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = callers.submit(() -> cache.access(true));
+            var second = callers.submit(() -> cache.access(true));
+            Thread.sleep(100);  // let both callers reach the shared in-flight refresh
+            release.countDown();
+
+            assertThat(first.get(5, TimeUnit.SECONDS).sourceOrigin()).isEqualTo("LIVE");
+            assertThat(second.get(5, TimeUnit.SECONDS).sourceOrigin()).isEqualTo("LIVE");
+            assertThat(liveCalls).hasValue(1);
+        } finally {
+            release.countDown();
+            callers.shutdownNow();
+        }
+    }
+
+    @Test
+    void liveRefreshThatFellBackToSeedIsNotRetriedByTheNextCaller() {
+        AtomicInteger liveCalls = new AtomicInteger();
+        AcademicPolicyConnector seedOnly = live -> {
+            if (live) {
+                liveCalls.incrementAndGet();
+            }
+            return snapshot();  // every source fell back: no live document
+        };
+        AcademicPolicyCorpusCache cache = new AcademicPolicyCorpusCache(seedOnly, disabledStore(), true);
+        cache.loadFastFallbackCorpus();
+
+        cache.access(true);
+        var next = cache.access(true);
+
+        assertThat(liveCalls).hasValue(1);
+        assertThat(next.liveFetchAttempted()).isFalse();
+    }
+
+    private static AcademicPolicyConnector liveCountingConnector(AtomicInteger liveCalls, CountDownLatch release) {
+        return live -> {
+            if (live) {
+                liveCalls.incrementAndGet();
+                if (release != null) {
+                    try {
+                        release.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            AcademicPolicyDocument document = new AcademicPolicyDocument(
+                    SOURCE, "졸업 학점은 공식 근거를 확인한다.", live, false, Instant.now(), "hash");
+            return new AcademicPolicyCorpusSnapshot(List.of(SOURCE), List.of(document), live, false, Instant.now());
+        };
+    }
+
+    private static AcademicEmbeddingStore disabledStore() {
+        return new AcademicEmbeddingStore() {
+            @Override
+            public boolean isUsable() {
+                return false;
+            }
+
+            @Override
+            public List<float[]> embed(List<String> texts) {
+                return List.of();
+            }
+        };
+    }
 }
