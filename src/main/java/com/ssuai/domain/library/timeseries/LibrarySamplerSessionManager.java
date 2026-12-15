@@ -1,7 +1,10 @@
 package com.ssuai.domain.library.timeseries;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,7 +25,13 @@ public class LibrarySamplerSessionManager {
 
     private static final Logger log = LoggerFactory.getLogger(LibrarySamplerSessionManager.class);
 
+    // Repeated refused logins could lock the service account, and each attempt can block for 20 s.
+    private static final Duration LOGIN_RETRY_COOLDOWN = Duration.ofMinutes(2);
+
     private final AtomicBoolean credentialsWarningLogged = new AtomicBoolean();
+    private final ReentrantLock loginLock = new ReentrantLock();
+    private final AtomicLong finishedLogins = new AtomicLong();
+    private Long failedAtNanos;
     private final LibrarySessionStore sessionStore;
     private final LibraryCredentialLoginService credentialLoginService;
     private final LibraryPasswordEncryptor passwordEncryptor;
@@ -61,6 +70,27 @@ public class LibrarySamplerSessionManager {
             }
             return Optional.empty();
         }
+        long seenLogins = finishedLogins.get();
+        loginLock.lock();
+        try {
+            if (finishedLogins.get() != seenLogins) {
+                // Another caller logged in while this one waited; reuse its result instead of logging in again.
+                return currentToken();
+            }
+            if (failedAtNanos != null && System.nanoTime() - failedAtNanos < LOGIN_RETRY_COOLDOWN.toNanos()) {
+                log.debug("library seat sampler login skipped: cooling down after a failed login");
+                return Optional.empty();
+            }
+            Optional<String> token = login();
+            failedAtNanos = token.isPresent() ? null : System.nanoTime();
+            finishedLogins.incrementAndGet();
+            return token;
+        } finally {
+            loginLock.unlock();
+        }
+    }
+
+    private Optional<String> login() {
         try {
             String encryptedPassword = passwordEncryptor.encrypt(properties.getPassword());
             credentialLoginService.login(INTERNAL_SESSION_KEY, properties.getLoginId(), encryptedPassword);
