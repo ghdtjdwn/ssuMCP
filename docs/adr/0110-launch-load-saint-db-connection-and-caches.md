@@ -307,3 +307,13 @@ rusaint 호출에는 시간 제한이 없었다. 응답이 오지 않으면 요�
   호출(`addSuppressed`, `initCause`)은 코드에 세 곳이고 이 경로에는 없다. 매번 새 예외를 만들면 429의
   `Retry-After` 같은 예외 종류별 처리를 잃는다.
 
+## 2026-12-15 보완 8: 형식이 잘못된 요청이 500으로 나가던 것
+
+- 보완 7 배포 뒤 점검에서 찾았다. 숫자 자리에 글자를 넣은 요청(`/api/library/seats?floor=zz`,
+  `/api/notices?page=abc`), 읽을 수 없는 JSON 본문, 본문 없는 POST, 지원하지 않는 Content-Type이 모두
+  `500 INTERNAL_ERROR`로 나가고 ERROR 로그와 스택을 남겼다. 처리기가 없어 마지막 처리기로 떨어졌기 때문이다.
+  잘못 보낸 쪽의 오류가 서버 오류로 집계되고, 누구나 ERROR 로그를 만들 수 있었다.
+- 결정: 값 형식 오류와 읽을 수 없는 본문은 `400 VALIDATION_FAILED`로 답한다. Spring이 스스로 4xx 상태를 정한
+  요청 오류(지원하지 않는 Content-Type 415, 필수 헤더·쿠키 누락 400 등)는 마지막 처리기에서 그 상태로 답한다.
+- 검증: `GlobalExceptionHandlerWebMvcTests.malformedRequestsAreClientErrorsNotInternalErrors`.
+

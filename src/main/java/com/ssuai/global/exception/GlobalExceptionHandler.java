@@ -12,9 +12,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -100,6 +102,18 @@ public class GlobalExceptionHandler {
             MissingServletRequestParameterException exception
     ) {
         return validationFailed(exception.getParameterName() + ": required request parameter is missing");
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<ErrorResponse>> handleMethodArgumentTypeMismatchException(
+            MethodArgumentTypeMismatchException exception
+    ) {
+        return validationFailed(exception.getName() + ": 값의 형식이 올바르지 않습니다.");
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<ErrorResponse>> handleHttpMessageNotReadableException() {
+        return validationFailed("요청 본문을 읽을 수 없습니다.");
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
@@ -311,6 +325,17 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<ErrorResponse>> handleException(Exception exception) {
+        // Spring's own request errors (unsupported media type, missing header or cookie) carry their
+        // 4xx status; without this they were answered and counted as server errors.
+        if (exception instanceof org.springframework.web.ErrorResponse rejected
+                && rejected.getStatusCode().is4xxClientError()) {
+            HttpStatus status = HttpStatus.valueOf(rejected.getStatusCode().value());
+            String code = status == HttpStatus.BAD_REQUEST ? ErrorCode.VALIDATION_FAILED.name() : status.name();
+            return ResponseEntity
+                    .status(status)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(ApiResponse.error(new ErrorResponse(code, rejected.getBody().getDetail())));
+        }
         log.error("Unhandled exception occurred: exceptionType={}", exception.getClass().getName(), exception);
 
         ErrorCode errorCode = ErrorCode.INTERNAL_ERROR;

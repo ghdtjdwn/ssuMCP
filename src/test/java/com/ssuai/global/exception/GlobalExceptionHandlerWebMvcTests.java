@@ -1,10 +1,13 @@
 package com.ssuai.global.exception;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +18,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -42,6 +48,16 @@ class GlobalExceptionHandlerWebMvcTests {
         @GetMapping("/probe/disconnected")
         String disconnected() throws Exception {
             throw new AsyncRequestNotUsableException("ServletOutputStream failed to write");
+        }
+
+        @GetMapping("/probe/number")
+        String number(@RequestParam int floor) {
+            return "ok";
+        }
+
+        @PostMapping(value = "/probe/body", consumes = MediaType.APPLICATION_JSON_VALUE)
+        String body(@RequestBody Map<String, String> body) {
+            return "ok";
         }
 
         @GetMapping("/probe/pyxis-rate-limited")
@@ -77,6 +93,24 @@ class GlobalExceptionHandlerWebMvcTests {
         mockMvc.perform(get("/probe/disconnected").accept(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(content().string(""));
+    }
+
+    @Test
+    void malformedRequestsAreClientErrorsNotInternalErrors() throws Exception {
+        mockMvc.perform(get("/probe/number").param("floor", "zz"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.error.message").value("floor: 값의 형식이 올바르지 않습니다."));
+        mockMvc.perform(get("/probe/number").param("floor", ""))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/probe/body").contentType(MediaType.APPLICATION_JSON).content("{bad"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value("요청 본문을 읽을 수 없습니다."));
+        mockMvc.perform(post("/probe/body").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/probe/body").contentType(MediaType.TEXT_PLAIN).content("x"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
     }
 
     @Test
