@@ -62,12 +62,13 @@ public class LibrarySwapMcpTool {
             String new_seat_id
     ) {
         long newSeatId = parseSeatId(new_seat_id);
-        return authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LIBRARY)
+        return ConnectorErrorMessages.busyAsKorean("도서관 좌석 예약", () ->
+                authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LIBRARY)
                 .map(principal -> prepareForSession(principal.sessionId(), principal.providerSessionKey(), newSeatId))
                 .orElseGet(() -> {
                     log.debug("prepare_swap_library_seat: LIBRARY not linked, returning AUTH_REQUIRED");
                     return authHelper.<LibraryPrepareResult>buildAuthRequired(mcp_session_id, McpProviderType.LIBRARY);
-                });
+                }));
     }
 
     private McpPrivateToolResponse<LibraryPrepareResult> prepareForSession(
