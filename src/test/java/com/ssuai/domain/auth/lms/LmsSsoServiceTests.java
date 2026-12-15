@@ -176,4 +176,49 @@ class LmsSsoServiceTests {
                 .hasMessageContaining("xn_api_token");
         assertThat(sessionStore.cookies("20231234")).isEmpty();
     }
+
+    @Test
+    void cancelledSignOnStopsBeforeStoringTheSession() throws Exception {
+        LmsSsoProperties properties = new LmsSsoProperties();
+        properties.setGwCallbackUrl(lmsServer.url("/xn-sso/gw-cb.php").toString());
+        properties.setGwStartUrl(lmsServer.url("/xn-sso/gw.php").toString());
+        String canvasBaseUrl = canvasServer.url("/").toString();
+        properties.setCanvasBaseUrl(canvasBaseUrl.substring(0, canvasBaseUrl.length() - 1));
+        properties.setTimeout(Duration.ofSeconds(5));
+        properties.setCanvasSessionEnabled(true);
+        io.micrometer.core.instrument.simple.SimpleMeterRegistry meters =
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        LmsSsoService canvasService = new LmsSsoService(properties, sessionStore, meters);
+        Thread caller = Thread.currentThread();
+        lmsServer.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getPath();
+                if (path.startsWith("/xn-sso/gw.php")) {
+                    return new MockResponse().setResponseCode(302)
+                            .addHeader("Set-Cookie", LmsCanvasWebLogin.START_COOKIE + "=u1; Path=/");
+                }
+                if (path.startsWith("/xn-sso/gw-cb.php")) {
+                    // the token is already in the jar, so nothing but the cancellation stops the store
+                    return new MockResponse().setResponseCode(302)
+                            .addHeader("Location", "/login/callback?result=R1")
+                            .addHeader("Set-Cookie", "xn_api_token=token-one; Path=/; HttpOnly");
+                }
+                caller.interrupt(); // the sign-on is cancelled while the Canvas part waits for a page
+                return new MockResponse().setResponseCode(200).setHeadersDelay(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        });
+
+        try {
+            org.assertj.core.api.Assertions
+                    .assertThatThrownBy(() -> canvasService.authenticate("sso-token", "20231234"))
+                    .isInstanceOf(com.ssuai.global.exception.LmsAuthFailedException.class)
+                    .hasMessageContaining("interrupted");
+        } finally {
+            Thread.interrupted(); // leave the test thread clean
+        }
+
+        assertThat(sessionStore.cookies("20231234")).isEmpty();
+        assertThat(meters.find("lms.canvas.session").counters()).isEmpty();
+    }
 }

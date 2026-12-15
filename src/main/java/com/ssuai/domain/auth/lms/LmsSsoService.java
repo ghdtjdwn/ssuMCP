@@ -106,11 +106,9 @@ public class LmsSsoService {
         if (canvasLoginStarted) {
             canvasOutcome = canvasLogin.finish(sessionClient, jar, location, canvasDeadline);
         }
-        // The Canvas login keeps the interrupt flag and returns: a cancelled sign-on stops here, so it
-        // neither counts as a Canvas failure nor takes a database connection while interrupted.
-        if (Thread.currentThread().isInterrupted()) {
-            throw new LmsAuthFailedException("lms sign-on interrupted");
-        }
+        // The Canvas login keeps the interrupt flag and returns: a cancelled sign-on stops here and
+        // is not counted as a Canvas failure.
+        stopIfCancelled();
         recordCanvasOutcome(canvasOutcome);
         // The Canvas login already obtained xn_api_token on success and on most deviations; when it
         // did not, the result from gw-cb completes the LearningX login exactly as before.
@@ -129,8 +127,17 @@ public class LmsSsoService {
                 ? sIdno.trim()
                 : ownerSessionKey;
         LmsCookies cookies = new LmsCookies(allCookiesHeader, null, 0L, jar.serialize());
+        stopIfCancelled();
         sessionStore.putForSession(credentialKey, sIdno.trim(), cookies);
         return cookies;
+    }
+
+    // An interrupted thread that goes on to the session store stores nothing and makes the pool
+    // replace about eight idle database connections (measured, ADR 0110).
+    private static void stopIfCancelled() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new LmsAuthFailedException("lms sign-on interrupted");
+        }
     }
 
     private void recordCanvasOutcome(Outcome outcome) {

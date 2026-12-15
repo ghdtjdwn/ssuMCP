@@ -141,6 +141,23 @@ class SaintSsoCallbackControllerTests {
     }
 
     @Test
+    void errorInsideLmsSignOnDoesNotFailTheWebSignIn() {
+        Student student = new Student(
+                "20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
+        when(saintSsoService.authenticate("st-one-shot", "20231234"))
+                .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
+        when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
+                .thenReturn(student);
+        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        when(lmsSsoService.authenticate("st-one-shot", "20231234"))
+                .thenThrow(new NoClassDefFoundError("broken LMS dependency"));
+
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+
+        assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
+    }
+
+    @Test
     void ssoCallbackSuccessResponseEntityCarriesNoSetCookie() {
         Student student = new Student(
                 "20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
