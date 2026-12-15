@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -76,6 +77,8 @@ public class LmsExportBuildWorker {
     private final McpAuthService mcpAuthService;
     private final LmsExportMetrics metrics;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    // LmsUpstreamLimiter's background token wait (2 min) plus redirect hops.
+    private static final Duration FIRST_BYTE_LIMIT = Duration.ofMinutes(3);
 
     @Autowired
     public LmsExportBuildWorker(LmsExportJobRepository repository, LmsMaterialsConnector connector,
@@ -376,7 +379,8 @@ public class LmsExportBuildWorker {
                 downloadUntilIdle(cookies, downloadUrl, boundedOut);
                 return;
             } catch (ConnectorUnavailableException unavailable) {
-                if (attempt == 2) {
+                // An interrupted worker (shutdown) must not start a second download.
+                if (attempt == 2 || Thread.currentThread().isInterrupted()) {
                     throw unavailable;
                 }
             } catch (LmsApiException protocol) {
@@ -391,10 +395,13 @@ public class LmsExportBuildWorker {
      * The HTTP timeout covers only the response headers, and this runs on a scheduler thread, so a
      * body that stalls would hold every other scheduled job. As on the read path, the transfer runs
      * on its own thread and is interrupted once no bytes arrive for the idle timeout; a stall is
-     * not retried and fails the job as upstream unavailable.
+     * not retried and fails the job as upstream unavailable. Before the first byte the download
+     * may be waiting for a background request token (up to 2 minutes) or following redirects, so
+     * the idle clock starts late by {@link #FIRST_BYTE_LIMIT}.
      */
     private void downloadUntilIdle(LmsCookies cookies, String downloadUrl, OutputStream output) {
-        AtomicLong lastProgress = new AtomicLong(System.nanoTime());
+        long idle = properties.getDownloadIdleTimeout().toNanos();
+        AtomicLong lastProgress = new AtomicLong(System.nanoTime() + FIRST_BYTE_LIMIT.toNanos() - idle);
         OutputStream progress = new FilterOutputStream(output) {
             @Override
             public void write(byte[] bytes, int offset, int length) throws IOException {
@@ -407,7 +414,6 @@ public class LmsExportBuildWorker {
             return null;
         }));
         Thread.ofVirtual().name("lms-export-download").start(transfer);
-        long idle = properties.getDownloadIdleTimeout().toNanos();
         try {
             while (true) {
                 long remaining = lastProgress.get() + idle - System.nanoTime();

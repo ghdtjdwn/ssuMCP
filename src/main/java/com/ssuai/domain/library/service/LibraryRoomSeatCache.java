@@ -71,24 +71,30 @@ public class LibraryRoomSeatCache {
 
     public List<PyxisSeatInfo> get(int roomId, String token) {
         Key key = Key.of(roomId, token);
-        boolean[] loadedWithOwnToken = {false};
-        try {
-            return cache.getWithEntry(key, k -> {
-                loadedWithOwnToken[0] = true;
-                SingleFlightCache.Entry<List<PyxisSeatInfo>> l2 = readL2(k);
-                if (l2 != null) {
-                    return l2;
+        for (int attempt = 0; ; attempt++) {
+            boolean[] loadedWithOwnToken = {false};
+            try {
+                return cache.getWithEntry(key, k -> {
+                    loadedWithOwnToken[0] = true;
+                    SingleFlightCache.Entry<List<PyxisSeatInfo>> l2 = readL2(k);
+                    if (l2 != null) {
+                        return l2;
+                    }
+                    List<PyxisSeatInfo> seats = copyOf(connector.fetchRoomSeats(roomId, token));
+                    writeL2(k, seats);
+                    return cache.newEntry(seats);
+                });
+            } catch (LibraryAuthRequiredException exception) {
+                if (loadedWithOwnToken[0] || !key.authenticated()) {
+                    throw exception;
                 }
-                List<PyxisSeatInfo> seats = copyOf(connector.fetchRoomSeats(roomId, token));
-                writeL2(k, seats);
-                return cache.newEntry(seats);
-            });
-        } catch (LibraryAuthRequiredException exception) {
-            if (loadedWithOwnToken[0] || !key.authenticated()) {
-                throw exception;
+                // The shared load ran with another user's token; Pyxis rejecting theirs says nothing
+                // about ours. Go through the shared load once more so the waiters make one call
+                // between them, then fetch directly rather than depend on a third stranger's token.
+                if (attempt == 1) {
+                    return copyOf(connector.fetchRoomSeats(roomId, token));
+                }
             }
-            // The shared load ran with another user's token; Pyxis rejecting theirs says nothing about ours.
-            return copyOf(connector.fetchRoomSeats(roomId, token));
         }
     }
 

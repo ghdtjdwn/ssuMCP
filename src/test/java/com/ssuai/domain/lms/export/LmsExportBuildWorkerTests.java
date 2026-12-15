@@ -525,6 +525,31 @@ class LmsExportBuildWorkerTests {
     }
 
     @Test
+    void downloadThatStartsSlowlyIsNotCutByTheIdleLimit() throws Exception {
+        properties.setDownloadIdleTimeout(Duration.ofMillis(200));
+        SelectionPayload payload = new SelectionPayload(List.of(
+                new LmsExportSelectionItem("slow-start", 1L, "Network", "lab.zip"),
+                new LmsExportSelectionItem("later", 1L, "Network", "later.pdf")
+        ), 0L);
+        LmsExportJob job = queuedBuildingJob(payload);
+        when(claimer.claimNextJob()).thenReturn(Optional.of(job));
+        when(connector.resolveDownload(COOKIES, "slow-start")).thenReturn(Optional.of(
+                new ContentDownloadInfo("slow-start", "Lab", "https://url/slow-start")));
+        when(connector.resolveDownload(COOKIES, "later")).thenReturn(Optional.empty());
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Thread.sleep(600);  // waiting for a request token or a redirect: no bytes yet
+            OutputStream output = invocation.getArgument(2);
+            output.write("body".getBytes(StandardCharsets.UTF_8));
+            return null;
+        }).when(connector).download(eq(COOKIES), eq("https://url/slow-start"), any(OutputStream.class));
+
+        worker.poll();
+
+        verify(connector, times(1)).download(eq(COOKIES), eq("https://url/slow-start"), any(OutputStream.class));
+        verify(connector).resolveDownload(COOKIES, "later");
+    }
+
+    @Test
     void authenticationLossFailsWholeJobAndStopsFollowingItems() throws Exception {
         SelectionPayload payload = new SelectionPayload(List.of(
                 new LmsExportSelectionItem("expired", 1L, "Network", "lab.zip"),
