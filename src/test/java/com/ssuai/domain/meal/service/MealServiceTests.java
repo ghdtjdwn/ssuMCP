@@ -9,8 +9,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -179,7 +183,99 @@ class MealServiceTests {
                 .isSameAs(lastFailure);
     }
 
+    @Test
+    void failedRestaurantFetchIsRememberedBrieflyThenRetried() {
+        MovingClock clock = new MovingClock(Instant.parse("2026-05-06T03:00:00Z"));
+        MealService service = new MealService(mealConnector, Runnable::run, null, clock);
+        when(mealConnector.fetchMeal(eq(DATE), any(MealRestaurant.class)))
+                .thenAnswer(invocation -> emptyResponse(DATE));
+        when(mealConnector.fetchMeal(DATE, MealRestaurant.DODAM))
+                .thenThrow(new ConnectorParseException());
+
+        service.getMeal(DATE);
+        clock.advance(MealService.FAILURE_TTL.minusSeconds(1));
+        MealResponse second = service.getMeal(DATE);
+        assertThatThrownBy(() -> service.getMealForRestaurant(DATE, MealRestaurant.DODAM))
+                .isInstanceOf(ConnectorParseException.class);
+
+        assertThat(second.closures())
+                .extracting(MealClosure::restaurant)
+                .contains("숭실도담식당");
+        verify(mealConnector, times(1)).fetchMeal(DATE, MealRestaurant.DODAM);
+        // Successes are not held here (WeeklyMealCache keeps them), so the others were fetched again.
+        verify(mealConnector, times(2)).fetchMeal(DATE, MealRestaurant.STUDENT);
+
+        clock.advance(Duration.ofSeconds(2));
+        service.getMeal(DATE);
+        verify(mealConnector, times(2)).fetchMeal(DATE, MealRestaurant.DODAM);
+    }
+
+    @Test
+    void concurrentRequestsForTheSameRestaurantShareOneFetch() throws Exception {
+        CountDownLatch fetchStarted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        MealResponse menu = new MealResponse(
+                DATE, List.of(new MealItem("학생식당", MealType.LUNCH, "중식", List.of("밥"))));
+        MealConnector slowConnector = (date, restaurant) -> {
+            calls.incrementAndGet();
+            fetchStarted.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            return menu;
+        };
+        MealService service = new MealService(slowConnector, Runnable::run, null);
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            Future<MealResponse> first = callers.submit(
+                    () -> service.getMealForRestaurant(DATE, MealRestaurant.STUDENT));
+            assertThat(fetchStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<MealResponse> second = callers.submit(
+                    () -> service.getMealForRestaurant(DATE, MealRestaurant.STUDENT));
+            Thread.sleep(100);  // let the second caller reach the shared in-flight fetch
+            release.countDown();
+
+            assertThat(first.get(5, TimeUnit.SECONDS)).isSameAs(menu);
+            assertThat(second.get(5, TimeUnit.SECONDS)).isSameAs(menu);
+            assertThat(calls).hasValue(1);
+        } finally {
+            release.countDown();
+            callers.shutdownNow();
+        }
+    }
+
     private static MealResponse emptyResponse(LocalDate date) {
         return new MealResponse(date, List.of());
+    }
+
+    private static final class MovingClock extends Clock {
+
+        private Instant now;
+
+        MovingClock(Instant now) {
+            this.now = now;
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return Clock.fixed(now, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 }

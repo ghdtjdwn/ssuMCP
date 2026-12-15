@@ -1,5 +1,7 @@
 package com.ssuai.domain.meal.service;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -11,6 +13,7 @@ import java.util.concurrent.Executor;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +22,7 @@ import com.ssuai.domain.meal.dto.MealClosure;
 import com.ssuai.domain.meal.dto.MealItem;
 import com.ssuai.domain.meal.dto.MealResponse;
 import com.ssuai.domain.meal.dto.MealRestaurant;
+import com.ssuai.global.cache.SingleFlightCache;
 import com.ssuai.global.exception.ConnectorException;
 
 @Service
@@ -26,19 +30,27 @@ public class MealService {
 
     private static final Logger log = LoggerFactory.getLogger(MealService.class);
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
+    static final Duration FAILURE_TTL = Duration.ofMinutes(2);
 
     private final MealConnector mealConnector;
     private final Executor mealFanOutExecutor;
     private final WeeklyMealCache cache;
+    private final SingleFlightCache<FetchKey, FetchOutcome> fetches;
 
+    @Autowired
     public MealService(
             MealConnector mealConnector,
             @Qualifier("mealFanOutExecutor") Executor mealFanOutExecutor,
             WeeklyMealCache cache
     ) {
+        this(mealConnector, mealFanOutExecutor, cache, Clock.systemUTC());
+    }
+
+    MealService(MealConnector mealConnector, Executor mealFanOutExecutor, WeeklyMealCache cache, Clock clock) {
         this.mealConnector = mealConnector;
         this.mealFanOutExecutor = mealFanOutExecutor;
         this.cache = cache;
+        this.fetches = SingleFlightCache.lruBounded("meal fetch", FAILURE_TTL, clock, 256);
     }
 
     public MealResponse getTodayMeal() {
@@ -82,20 +94,18 @@ public class MealService {
     }
 
     public MealResponse getMealForRestaurant(LocalDate date, MealRestaurant restaurant) {
-        Optional<MealResponse> cached = cache == null
-                ? Optional.empty()
-                : cache.find(date, restaurant);
-        if (cached.isPresent()) {
-            log.debug("meal cache hit: date={} restaurant={}", date, restaurant.displayName());
-            return cached.get();
+        FetchOutcome outcome = fetchMeal(date, restaurant);
+        if (outcome.failure() != null) {
+            throw outcome.failure();
         }
-        MealResponse fresh = mealConnector.fetchMeal(date, restaurant);
-        if (cache != null) {
-            cache.put(date, restaurant, fresh);
-        }
-        return fresh;
+        return outcome.partial();
     }
 
+    /**
+     * Concurrent requests for the same (date, restaurant) share one upstream fetch, and a failure is
+     * kept for {@link #FAILURE_TTL}: the connector spaces calls per restaurant under a lock, so a slow
+     * or unparsable page refetched by every request queued request threads behind each other.
+     */
     private FetchOutcome fetchMeal(LocalDate date, MealRestaurant restaurant) {
         Optional<MealResponse> cached = cache == null
                 ? Optional.empty()
@@ -103,17 +113,23 @@ public class MealService {
         if (cached.isPresent()) {
             return new FetchOutcome(restaurant, cached.get(), null);
         }
-        try {
-            MealResponse fresh = mealConnector.fetchMeal(date, restaurant);
-            if (cache != null) {
-                cache.put(date, restaurant, fresh);
+        return fetches.getWithEntry(new FetchKey(date, restaurant), key -> {
+            try {
+                MealResponse fresh = mealConnector.fetchMeal(date, restaurant);
+                if (cache != null) {
+                    cache.put(date, restaurant, fresh);
+                }
+                // A success is kept by WeeklyMealCache (refreshed daily), not here.
+                return fetches.newEntry(new FetchOutcome(restaurant, fresh, null), Duration.ZERO);
+            } catch (ConnectorException exception) {
+                log.warn("meal fan-out failure: restaurant={} date={} code={}",
+                        restaurant.displayName(), date, exception.getErrorCode().name());
+                return fetches.newEntry(new FetchOutcome(restaurant, null, exception));
             }
-            return new FetchOutcome(restaurant, fresh, null);
-        } catch (ConnectorException exception) {
-            log.warn("meal fan-out failure: restaurant={} date={} code={}",
-                    restaurant.displayName(), date, exception.getErrorCode().name());
-            return new FetchOutcome(restaurant, null, exception);
-        }
+        });
+    }
+
+    private record FetchKey(LocalDate date, MealRestaurant restaurant) {
     }
 
     private record FetchOutcome(
