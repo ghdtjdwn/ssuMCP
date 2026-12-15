@@ -317,3 +317,27 @@ rusaint 호출에는 시간 제한이 없었다. 응답이 오지 않으면 요�
   요청 오류(지원하지 않는 Content-Type 415, 필수 헤더·쿠키 누락 400 등)는 마지막 처리기에서 그 상태로 답한다.
 - 검증: `GlobalExceptionHandlerWebMvcTests.malformedRequestsAreClientErrorsNotInternalErrors`.
 
+## 2026-12-15 보완 9: 보완 7의 측정과 검증
+
+- 실제 계정 웹 로그인 1건(운영, 보완 7 배포 뒤): u-SAINT 로그인 성공, LMS 로그인이 `lms-sso` 스레드에서 끝나고
+  Canvas 단계 `ESTABLISHED`, 세션 저장, 로그인 뒤 LMS 과제 조회 200.
+- 30초 상한의 근거: 그 로그인의 콜백 전체 시간(u-SAINT 인증 + LMS 로그인)이 2.83초였다
+  (`http_server_requests_seconds{uri="/api/auth/saint/sso-callback"}`). 표본은 1건이다. 프록시 접근 기록은 이
+  호스트의 정상 요청을 남기지 않아 과거 분포는 얻지 못했다. 앞으로는 위 지표의 최댓값과 "LMS auth skipped (no result
+  within …)" 로그 수로 본다.
+- 중단된 로그인이 세션 저장에 들어가면 어떻게 되는지 Postgres 컨테이너로 재 보았다(가상 스레드, 풀 12개, 실험 코드는
+  커밋하지 않았다).
+
+  | 경우 | 횟수 | 저장된 행 | 깨진 행 | 새로 만든 DB 연결 | 뒤의 풀 상태 |
+  |---|---|---|---|---|---|
+  | 인터럽트 표시를 단 채 저장 시작 | 20 | 0 | 0 | 154 (1회에 약 8개) | active 0 |
+  | 저장 도중 임의 시점에 인터럽트 | 300 | 41 | 0 | 274 (1회에 약 1개) | active 0, 대기 0, 이후 저장 정상 |
+
+  - 읽을 수 없는 행과 반납되지 않은 연결은 없었다. 저장된 41건 중 26건은 호출 쪽에 실패로 보고됐다(커밋은 끝났는데
+    응답을 읽다 끊긴 경우). 이 경우 세션은 저장돼 있어 LMS는 동작하고 로그만 건너뜀으로 남는다.
+  - 결정: `LmsSsoService`는 Canvas 단계 뒤와 세션 저장 직전에 중단 여부를 확인한다. 표의 첫 줄 경우가 없어진다.
+    둘째 줄 경우는 30초 상한이 저장 중인 수 밀리초와 겹칠 때만 생기고 연결 하나를 다시 만드는 것으로 끝나 두었다.
+- 검증: `LmsSsoServiceTests.cancelledSignOnStopsBeforeStoringTheSession`(Canvas 단계에서 중단되면 토큰이 이미 있어도
+  저장하지 않고 Canvas 실패로 세지 않는다. 확인 코드를 빼면 실패한다),
+  `SaintSsoCallbackControllerTests.errorInsideLmsSignOnDoesNotFailTheWebSignIn`.
+
