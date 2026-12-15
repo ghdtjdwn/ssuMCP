@@ -63,6 +63,30 @@ class AcademicPolicyServiceTests {
     }
 
     @Test
+    void searchOverManyMatchingChunksDoesNotCompareEveryPair() {
+        AcademicPolicySource source = source("graduation", "졸업 규정");
+        java.util.Random random = new java.util.Random(7);
+        StringBuilder text = new StringBuilder();
+        for (int chunk = 0; chunk < 400; chunk++) {
+            text.append("졸업 요건 학점 ");
+            for (int index = 0; index < 680; index++) {
+                text.append((char) ('가' + random.nextInt(2000)));
+            }
+            text.append(". ");
+        }
+        when(corpusCache.embeddedCorpus(false))
+                .thenReturn(EmbeddedCorpus.lexicalOnly(snapshot(source, text.toString())));
+
+        long started = System.nanoTime();
+        var response = service.search("졸업 요건 학점", "graduation", 5, false);
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(response.evidence()).hasSize(5);
+        // Near-duplicate removal used to compare every pair of matching chunks (tens of seconds here).
+        assertThat(elapsedMs).isLessThan(5_000);
+    }
+
+    @Test
     void searchSignalsEmptyWhenNoEvidenceMatches() {
         AcademicPolicySource source = source("graduation", "졸업 규정 안내");
         AcademicPolicyCorpusSnapshot snapshot = snapshot(source, "졸업요건은 전공 학점과 교양 학점을 확인한다.");

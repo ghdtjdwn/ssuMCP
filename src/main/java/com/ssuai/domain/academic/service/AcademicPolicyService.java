@@ -108,8 +108,7 @@ public class AcademicPolicyService {
                 : lexicalRanked;
 
         Map<String, AcademicPolicyDocument> documentsBySourceId = documentsBySourceId(snapshot);
-        List<AcademicPolicyEvidence> evidence = deduplicateNearDuplicates(ranked).stream()
-                .limit(safeLimit)
+        List<AcademicPolicyEvidence> evidence = deduplicateNearDuplicates(ranked, safeLimit).stream()
                 .map(candidate -> toEvidence(candidate, documentsBySourceId))
                 .toList();
         Instant searchExecutedAt = Instant.now();
@@ -484,9 +483,14 @@ public class AcademicPolicyService {
         return article.replaceAll("\\s+", " ").trim();
     }
 
-    private static List<Candidate> deduplicateNearDuplicates(List<Candidate> ranked) {
+    // Stops at the limit: comparing every pair of several hundred matching chunks took over ten
+    // seconds of CPU per search in production.
+    private static List<Candidate> deduplicateNearDuplicates(List<Candidate> ranked, int limit) {
         List<Candidate> unique = new ArrayList<>();
         for (Candidate candidate : ranked) {
+            if (unique.size() >= limit) {
+                break;
+            }
             boolean duplicate = unique.stream().anyMatch(existing -> nearDuplicate(
                     existing.chunkText(), candidate.chunkText()));
             if (!duplicate) {
