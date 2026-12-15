@@ -38,6 +38,7 @@ import dev.eatsteak.rusaint.model.SemesterType
 import dev.eatsteak.rusaint.model.Scholarship
 import dev.eatsteak.rusaint.model.Weekday
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 @Component
@@ -68,7 +69,7 @@ class RusaintUniFfiClient : RusaintClient {
             require(studentId.isNotBlank()) { "studentId is required" }
             require(ssoToken.isNotBlank()) { "ssoToken is required" }
 
-            runBlocking {
+            blocking(CALL_TIMEOUT_MS) {
                 USaintSessionBuilder().useAuto { builder ->
                     builder.withToken(studentId.trim(), ssoToken).useAuto { session ->
                         // Reaching here means withToken() exchanged the one-shot SmartID token.
@@ -306,7 +307,7 @@ class RusaintUniFfiClient : RusaintClient {
     private fun <T> withSessionState(
         sessionJson: String,
         operation: suspend (USaintSession) -> T,
-    ): RusaintSessionResult<T> = runBlocking {
+    ): RusaintSessionResult<T> = blocking(CALL_TIMEOUT_MS) {
         sessionFromJson(sessionJson).useAuto { session ->
             val value = operation(session)
             RusaintSessionResult(value, session.toJson())
@@ -594,6 +595,17 @@ class RusaintUniFfiClient : RusaintClient {
         // SSU chapel course code (학수번호). Stable across naming changes:
         // "CHAPEL" (2022 cohort) → "비전채플" (2025 cohort) — verified via get_my_grades 2026-06-20.
         internal const val CHAPEL_COURSE_CODE = "21501015"
+
+        /**
+         * Longest one u-SAINT operation may take. rusaint sets no limit of its own, so a hung call
+         * would hold a request thread and a call place until the process restarts. The slowest
+         * successful production read so far took 59 s (115 reads, 2026-12-15).
+         */
+        internal const val CALL_TIMEOUT_MS = 90_000L
+
+        /** Ends with TimeoutCancellationException, which the failure classifier reports as unavailable. */
+        internal fun <T> blocking(timeoutMs: Long, block: suspend () -> T): T =
+            runBlocking { withTimeout(timeoutMs) { block() } }
 
         /**
          * rusaint ChapelApplication.information() answers a semester without a chapel record for the
