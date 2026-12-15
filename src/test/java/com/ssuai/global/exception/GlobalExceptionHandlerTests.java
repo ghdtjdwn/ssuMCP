@@ -149,6 +149,18 @@ class GlobalExceptionHandlerTests {
                 handler.handleIllegalArgumentException(new IllegalArgumentException("bad input"));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().error().message()).isEqualTo("bad input");
+    }
+
+    @Test
+    void illegalArgumentFromOutsideOurCodeDoesNotSendItsMessage() {
+        IllegalArgumentException fromJdk = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> java.time.DayOfWeek.valueOf("NOPE"));
+
+        ResponseEntity<ApiResponse<ErrorResponse>> response = handler.handleIllegalArgumentException(fromJdk);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().error().message()).isEqualTo("요청 값이 올바르지 않습니다.");
     }
 
     @Test

@@ -270,7 +270,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<ErrorResponse>> handleIllegalArgumentException(
             IllegalArgumentException exception
     ) {
-        return validationFailed(exception.getMessage());
+        // Only a message our own code wrote goes to the client: one from the JDK or a library can
+        // name internal classes, and may be a bug here rather than bad input.
+        StackTraceElement[] stack = exception.getStackTrace();
+        if (stack.length > 0 && stack[0].getClassName().startsWith("com.ssuai.")) {
+            return validationFailed(exception.getMessage());
+        }
+        log.warn("IllegalArgumentException from outside our code answered as 400: {} at {}",
+                exception, stack.length > 0 ? stack[0] : "unknown");
+        return validationFailed("요청 값이 올바르지 않습니다.");
     }
 
     @ExceptionHandler(AsyncRequestTimeoutException.class)
