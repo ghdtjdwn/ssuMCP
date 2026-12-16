@@ -19,12 +19,14 @@ import com.ssuai.domain.library.redis.LibrarySchedulerLeadership;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentRepository;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentStatus;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationOutboxRepository;
+import com.ssuai.domain.lms.export.LmsExportJobRepository;
+import com.ssuai.domain.lms.export.LmsExportStatus;
 import com.ssuai.global.access.AccessEventStore;
 
 /**
  * Daily DB retention sweep (ADR 0072, security follow-up #3). Deletes ONLY terminal rows past
- * their configured window — for {@code action_audit} and {@code library_reservation_intents}
- * terminality is the status enum; for {@code library_reservation_outbox} it is
+ * their configured window — for {@code action_audit}, {@code library_reservation_intents} and
+ * {@code lms_export_jobs} terminality is the status enum; for {@code library_reservation_outbox} it is
  * {@code published_at IS NOT NULL}. Active rows (PENDING/EXECUTING actions, unpublished outbox
  * events, REQUESTED/WAITING_FOR_SEAT/RESERVING intents) are never deleted regardless of age.
  *
@@ -54,9 +56,18 @@ public class DataRetentionJob {
             LibraryReservationIntentStatus.CANCELLED,
             LibraryReservationIntentStatus.EXPIRED);
 
+    /**
+     * Finished export jobs. The export worker marks every job past its download TTL EXPIRED, so
+     * QUEUED/BUILDING/READY/DOWNLOADED rows never stay around for the retention window.
+     */
+    static final Set<LmsExportStatus> LMS_EXPORT_TERMINAL_STATUSES = Set.of(
+            LmsExportStatus.FAILED,
+            LmsExportStatus.EXPIRED);
+
     private final ActionAuditRepository actionAuditRepository;
     private final LibraryReservationOutboxRepository outboxRepository;
     private final LibraryReservationIntentRepository intentRepository;
+    private final LmsExportJobRepository lmsExportJobRepository;
     private final AccessEventStore accessEventStore;
     private final DataRetentionProperties properties;
     private final LibrarySchedulerLeadership schedulerLeadership;
@@ -67,6 +78,7 @@ public class DataRetentionJob {
             ActionAuditRepository actionAuditRepository,
             LibraryReservationOutboxRepository outboxRepository,
             LibraryReservationIntentRepository intentRepository,
+            LmsExportJobRepository lmsExportJobRepository,
             AccessEventStore accessEventStore,
             DataRetentionProperties properties,
             LibrarySchedulerLeadership schedulerLeadership,
@@ -75,6 +87,7 @@ public class DataRetentionJob {
         this.actionAuditRepository = actionAuditRepository;
         this.outboxRepository = outboxRepository;
         this.intentRepository = intentRepository;
+        this.lmsExportJobRepository = lmsExportJobRepository;
         this.accessEventStore = accessEventStore;
         this.properties = properties;
         this.schedulerLeadership = schedulerLeadership;
@@ -102,6 +115,8 @@ public class DataRetentionJob {
                 outboxRepository.deletePublishedCreatedBefore(cutoff));
         sweep("library_reservation_intents", cutoff(now, properties.getReservationIntentDays()), cutoff ->
                 intentRepository.deleteByStatusInAndCreatedAtBefore(INTENT_TERMINAL_STATUSES, cutoff));
+        sweep("lms_export_jobs", cutoff(now, properties.getLmsExportJobDays()), cutoff ->
+                lmsExportJobRepository.deleteByStatusInAndCreatedAtBefore(LMS_EXPORT_TERMINAL_STATUSES, cutoff));
         // Every access event is terminal; age alone decides (ADR 0107).
         sweep("access_events", cutoff(now, properties.getAccessEventDays()), accessEventStore::deleteBefore);
     }

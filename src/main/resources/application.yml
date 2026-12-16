@@ -294,6 +294,8 @@ ssuai:
     action-audit-days: ${SSUAI_RETENTION_ACTION_AUDIT_DAYS:180}
     reservation-outbox-days: ${SSUAI_RETENTION_RESERVATION_OUTBOX_DAYS:30}
     reservation-intent-days: ${SSUAI_RETENTION_RESERVATION_INTENT_DAYS:30}
+    # lms_export_jobs: FAILED/EXPIRED export rows (payload is the selection list) are operational-only.
+    lms-export-job-days: ${SSUAI_RETENTION_LMS_EXPORT_JOB_DAYS:30}
     # access_events + access_anon_daily: who/when/where/what, identifiable, private to this DB (ADR 0107).
     access-event-days: ${SSUAI_RETENTION_ACCESS_EVENT_DAYS:365}
   academic-policy:

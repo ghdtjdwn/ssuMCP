@@ -517,7 +517,7 @@ public class LmsExportBuildWorker {
 
     private void sweepExpiredJobs() {
         Instant now = Instant.now();
-        List<LmsExportJob> expired = repository.findAllByExpiresAtBefore(now);
+        List<LmsExportJob> expired = repository.findAllByExpiresAtBeforeAndStatusNot(now, LmsExportStatus.EXPIRED);
         for (LmsExportJob job : expired) {
             if (isActiveBuild(job, now)) {
                 continue;
@@ -525,11 +525,9 @@ public class LmsExportBuildWorker {
             if (job.getFilePath() != null) {
                 deleteExportFile(Path.of(job.getFilePath()), job.getId(), "expired ZIP");
             }
-            if (job.getStatus() != LmsExportStatus.EXPIRED) {
-                job.markExpired(now);
-                repository.save(job);
-                log.info("Expired LMS material export job: jobId={}", job.getId());
-            }
+            job.markExpired(now);
+            repository.save(job);
+            log.info("Expired LMS material export job: jobId={}", job.getId());
         }
         sweepOrphanZipFiles(now);
     }

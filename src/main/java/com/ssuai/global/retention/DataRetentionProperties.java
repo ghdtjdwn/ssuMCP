@@ -27,6 +27,9 @@ public class DataRetentionProperties {
     /** library_reservation_intents keeps 30 days: terminal intents are operational-only. */
     private int reservationIntentDays = 30;
 
+    /** lms_export_jobs keeps 30 days: finished export rows are operational-only. */
+    private int lmsExportJobDays = 30;
+
     /** access_events and access_anon_daily keep 365 days (ADR 0107): who used the service, when and where. */
     private int accessEventDays = 365;
 
@@ -60,6 +63,14 @@ public class DataRetentionProperties {
 
     public void setReservationIntentDays(int reservationIntentDays) {
         this.reservationIntentDays = positive(reservationIntentDays, "reservationIntentDays");
+    }
+
+    public int getLmsExportJobDays() {
+        return lmsExportJobDays;
+    }
+
+    public void setLmsExportJobDays(int lmsExportJobDays) {
+        this.lmsExportJobDays = positive(lmsExportJobDays, "lmsExportJobDays");
     }
 
     public int getAccessEventDays() {

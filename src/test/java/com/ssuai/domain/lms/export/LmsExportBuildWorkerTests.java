@@ -90,7 +90,7 @@ class LmsExportBuildWorkerTests {
         );
 
         when(sessionStore.cookies(STUDENT_ID)).thenReturn(Optional.of(COOKIES));
-        when(repository.findAllByExpiresAtBefore(any())).thenReturn(List.of());
+        when(repository.findAllByExpiresAtBeforeAndStatusNot(any(), eq(LmsExportStatus.EXPIRED))).thenReturn(List.of());
         when(repository.findAllById(any())).thenReturn(List.of());
         when(claimer.saveJob(any())).thenReturn(true);
     }
@@ -687,7 +687,7 @@ class LmsExportBuildWorkerTests {
         Path activeZip = writeManagedZip(job.getId());
 
         when(claimer.claimNextJob()).thenReturn(Optional.empty());
-        when(repository.findAllByExpiresAtBefore(any())).thenReturn(List.of(job));
+        when(repository.findAllByExpiresAtBeforeAndStatusNot(any(), eq(LmsExportStatus.EXPIRED))).thenReturn(List.of(job));
         when(repository.findAllById(any())).thenReturn(List.of(job));
 
         worker.poll();
@@ -698,7 +698,7 @@ class LmsExportBuildWorkerTests {
     }
 
     @Test
-    void sweepRetriesDeletionForAlreadyExpiredJobRows() throws Exception {
+    void alreadyExpiredJobRowIsNotReReadAndItsZipIsDeletedByTheOrphanSweep() throws Exception {
         LmsExportJob job = LmsExportJob.createQueued(
                 STUDENT_ID,
                 "hash",
@@ -711,11 +711,13 @@ class LmsExportBuildWorkerTests {
         job.markExpired(Instant.now().minusSeconds(60));
 
         when(claimer.claimNextJob()).thenReturn(Optional.empty());
-        when(repository.findAllByExpiresAtBefore(any())).thenReturn(List.of(job));
+        // The expiry query skips rows already marked EXPIRED, so it returns nothing here.
+        when(repository.findAllByExpiresAtBeforeAndStatusNot(any(), eq(LmsExportStatus.EXPIRED))).thenReturn(List.of());
         when(repository.findAllById(any())).thenReturn(List.of(job));
 
         worker.poll();
 
+        verify(repository).findAllByExpiresAtBeforeAndStatusNot(any(), eq(LmsExportStatus.EXPIRED));
         assertThat(expiredZip).doesNotExist();
         assertThat(job.getStatus()).isEqualTo(LmsExportStatus.EXPIRED);
         verify(repository, never()).save(job);

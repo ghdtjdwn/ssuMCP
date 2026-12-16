@@ -33,7 +33,13 @@ public interface LmsExportJobRepository extends JpaRepository<LmsExportJob, Stri
     @Query("select j from LmsExportJob j where j.id = :id")
     Optional<LmsExportJob> findByIdForUpdate(@Param("id") String id);
 
-    List<LmsExportJob> findAllByExpiresAtBefore(Instant now);
+    List<LmsExportJob> findAllByExpiresAtBeforeAndStatusNot(Instant now, LmsExportStatus status);
+
+    /** Daily retention sweep ({@code DataRetentionJob}): bulk-deletes terminal jobs older than the cutoff. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from LmsExportJob j where j.status in :statuses and j.createdAt < :cutoff")
+    int deleteByStatusInAndCreatedAtBefore(@Param("statuses") Collection<LmsExportStatus> statuses,
+                                           @Param("cutoff") Instant cutoff);
 
     Optional<LmsExportJob> findByOwnerMcpSessionIdAndSourceActionId(
             String ownerMcpSessionId, Long sourceActionId);

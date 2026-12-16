@@ -29,6 +29,9 @@ import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentStatu
 import com.ssuai.domain.library.reservation.intent.LibraryReservationOutbox;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationOutboxRepository;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationWorker;
+import com.ssuai.domain.lms.export.LmsExportJob;
+import com.ssuai.domain.lms.export.LmsExportJobRepository;
+import com.ssuai.domain.lms.export.LmsExportStatus;
 import com.ssuai.global.access.AccessEventStore;
 
 /**
@@ -69,6 +72,9 @@ class DataRetentionJobIntegrationTests {
 
     @Autowired
     private LibraryReservationIntentRepository intentRepository;
+
+    @Autowired
+    private LmsExportJobRepository lmsExportJobRepository;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -147,6 +153,46 @@ class DataRetentionJobIntegrationTests {
     }
 
     @Test
+    void deletesOnlyOldFinishedLmsExportRows() {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        String oldExpired = template.execute(s -> lmsExportJobRepository.save(exportJob(STALE_30D, "expired")).getId());
+        String oldFailed = template.execute(s -> lmsExportJobRepository.save(exportJob(STALE_30D, "failed")).getId());
+        // Not finished: age alone must never delete it.
+        String oldQueued = template.execute(s -> lmsExportJobRepository.save(exportJob(STALE_30D, "queued")).getId());
+        String recentExpired = template.execute(s -> lmsExportJobRepository.save(exportJob(RECENT, "expired")).getId());
+
+        job.cleanUp();
+
+        assertThat(lmsExportJobRepository.findById(oldExpired)).isEmpty();
+        assertThat(lmsExportJobRepository.findById(oldFailed)).isEmpty();
+        assertThat(lmsExportJobRepository.findById(oldQueued)).isPresent();
+        assertThat(lmsExportJobRepository.findById(recentExpired)).isPresent();
+    }
+
+    @Test
+    void lmsExportExpirySweepReadsOnlyRowsNotYetMarkedExpired() {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        String expired = template.execute(s -> lmsExportJobRepository.save(exportJob(RECENT, "expired")).getId());
+        String failed = template.execute(s -> lmsExportJobRepository.save(exportJob(RECENT, "failed")).getId());
+
+        assertThat(lmsExportJobRepository.findAllByExpiresAtBeforeAndStatusNot(NOW, LmsExportStatus.EXPIRED))
+                .extracting(LmsExportJob::getId)
+                .contains(failed)
+                .doesNotContain(expired);
+    }
+
+    private static LmsExportJob exportJob(Instant createdAt, String outcome) {
+        LmsExportJob exportJob = LmsExportJob.createQueued(
+                "20230001", "hash", "{\"selections\":[]}", createdAt, createdAt.plus(Duration.ofMinutes(20)));
+        switch (outcome) {
+            case "expired" -> exportJob.markExpired(createdAt.plus(Duration.ofMinutes(20)));
+            case "failed" -> exportJob.markFailed("test", createdAt.plusSeconds(1));
+            default -> { }
+        }
+        return exportJob;
+    }
+
+    @Test
     void accessEventsAndAnonymousCountsKeepOneYear() {
         accessEvent("20230001", NOW.minus(Duration.ofDays(400)));
         accessEvent("20230002", NOW.minus(Duration.ofDays(300)));
@@ -189,6 +235,7 @@ class DataRetentionJobIntegrationTests {
                 actionAuditRepository,
                 outboxRepository,
                 intentRepository,
+                lmsExportJobRepository,
                 accessEventStore,
                 disabled,
                 LibrarySchedulerLeadership.noop(),
@@ -208,6 +255,7 @@ class DataRetentionJobIntegrationTests {
         assertThat(properties.getActionAuditDays()).isEqualTo(180);
         assertThat(properties.getReservationOutboxDays()).isEqualTo(30);
         assertThat(properties.getReservationIntentDays()).isEqualTo(30);
+        assertThat(properties.getLmsExportJobDays()).isEqualTo(30);
         assertThat(properties.getAccessEventDays()).isEqualTo(365);
     }
 
