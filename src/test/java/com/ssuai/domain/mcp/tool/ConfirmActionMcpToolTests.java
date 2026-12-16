@@ -113,7 +113,7 @@ class ConfirmActionMcpToolTests {
 
             assertThatThrownBy(() -> tool.confirmAction(SESSION_ID, ACTION_ID))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("잠시 후 다시 시도");
+                    .hasMessageContaining("잠시 후 다시 확정");
             verify(mcpAuthService, times(4)).executeWhileProviderCredentialCurrent(
                     eq(SESSION_ID), eq(McpProviderType.LIBRARY), eq(SESSION_KEY), any());
             verify(actionService, never()).findActivePendingMcpActions(any(), any());

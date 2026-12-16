@@ -180,6 +180,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(LmsApiException.class)
     public ResponseEntity<ApiResponse<ErrorResponse>> handleLmsApiException(LmsApiException exception) {
+        if (exception.getStatusCode() == 400) {
+            // Our own request guard refused the path or origin: a bug, not an LMS outage.
+            return handleException(exception);
+        }
+        if (exception.getStatusCode() == 404) {
+            return error(ErrorCode.NOT_FOUND);
+        }
         // An ordinary LMS answer (3xx/4xx, redirect limit), so no stack trace; the message can carry an upstream URL.
         log.warn("LMS exception: code={} type={} upstreamStatus={}",
                 ErrorCode.CONNECTOR_UNAVAILABLE.name(), exception.getClass().getSimpleName(), exception.getStatusCode());

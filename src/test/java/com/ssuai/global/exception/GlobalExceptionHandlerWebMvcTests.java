@@ -65,6 +65,16 @@ class GlobalExceptionHandlerWebMvcTests {
             throw new LmsApiException("LMS redirect limit exceeded https://lms.example/secret?token=abc", 502);
         }
 
+        @GetMapping("/probe/lms-missing")
+        String lmsMissing() {
+            throw new LmsApiException("Canvas resource not found", 404);
+        }
+
+        @GetMapping("/probe/lms-guard")
+        String lmsGuard() {
+            throw new LmsApiException("Only Canvas REST read paths are allowed", 400);
+        }
+
         @GetMapping("/probe/pyxis-rate-limited")
         String pyxisRateLimited() {
             throw RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl"));
@@ -133,5 +143,15 @@ class GlobalExceptionHandlerWebMvcTests {
                 .andExpect(jsonPath("$.error.code").value("CONNECTOR_UNAVAILABLE"))
                 .andExpect(jsonPath("$.error.message").value(ErrorCode.CONNECTOR_UNAVAILABLE.getDefaultMessage()))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("lms.example"))));
+    }
+
+    @Test
+    void lmsNotFoundAndOurOwnGuardAreNotReportedAsAnOutage() throws Exception {
+        mockMvc.perform(get("/probe/lms-missing"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
+        mockMvc.perform(get("/probe/lms-guard"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.error.code").value("INTERNAL_ERROR"));
     }
 }

@@ -6,6 +6,7 @@ import java.util.stream.Collectors;
 
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.bulkhead.BulkheadConfig;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
@@ -109,10 +110,12 @@ public class ConfirmActionMcpTool {
     private McpPrivateToolResponse<String> confirmWhileCredentialCurrent(
             String mcpSessionId, String sessionKey, Long actionId) {
         // Refused before anything is read or claimed, so the pending action stays as it was.
-        ConnectorErrorMessages.busyAsKorean("도서관 좌석 예약", () -> {
+        try {
             confirmBulkhead.acquirePermission();
-            return null;
-        });
+        } catch (BulkheadFullException exception) {
+            throw new IllegalStateException(
+                    "요청이 몰려 지금 확정하지 못했습니다. 요청은 그대로 대기 중이니 잠시 후 다시 확정해 주세요.", exception);
+        }
         try {
             return mcpAuthService.executeWhileProviderCredentialCurrent(
                     mcpSessionId,

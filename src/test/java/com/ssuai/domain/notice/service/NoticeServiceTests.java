@@ -326,6 +326,23 @@ class NoticeServiceTests {
         verify(departmentConnector, times(2)).fetchAllByDepartment("컴퓨터학부");
     }
 
+    @Test
+    void emptyDepartmentListIsFetchedAgainAfterTheFailureWindow() {
+        DepartmentNoticeConnector departmentConnector = mock(DepartmentNoticeConnector.class);
+        Notice notice = new Notice("공지", "http://link/1", "2026-05-23", "", "컴퓨터학부", "학사");
+        when(departmentConnector.listDepartments()).thenReturn(List.of("컴퓨터학부"));
+        when(departmentConnector.fetchAllByDepartment("컴퓨터학부"))
+                .thenReturn(List.of())
+                .thenReturn(List.of(notice));
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-17T00:00:00Z"));
+        NoticeService departmentService = departmentService(departmentConnector, clock);
+
+        assertThat(departmentService.getDepartmentNotices("컴퓨터학부", 1).items()).isEmpty();
+        clock.now = clock.now.plus(NoticeService.DEPARTMENT_FAILURE_TTL.plusSeconds(1));
+
+        assertThat(departmentService.getDepartmentNotices("컴퓨터학부", 1).items()).containsExactly(notice);
+    }
+
     private NoticeService departmentService(DepartmentNoticeConnector departmentConnector, Clock clock) {
         return new NoticeService(
                 new MockNoticeConnector(),

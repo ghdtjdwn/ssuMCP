@@ -185,7 +185,11 @@ public class NoticeService {
         // The upstream file is the whole department; every page is served from one cached copy.
         DepartmentOutcome outcome = departmentCache.getWithEntry(name, key -> {
             try {
-                return departmentCache.newEntry(new DepartmentOutcome(departmentConnector.fetchAllByDepartment(key), null));
+                List<Notice> notices = departmentConnector.fetchAllByDepartment(key);
+                // An empty file is more likely a publishing gap than a department with no notices.
+                return notices.isEmpty()
+                        ? departmentCache.newEntry(new DepartmentOutcome(notices, null), DEPARTMENT_FAILURE_TTL)
+                        : departmentCache.newEntry(new DepartmentOutcome(notices, null));
             } catch (ConnectorException exception) {
                 return departmentCache.newEntry(new DepartmentOutcome(null, exception), DEPARTMENT_FAILURE_TTL);
             }
