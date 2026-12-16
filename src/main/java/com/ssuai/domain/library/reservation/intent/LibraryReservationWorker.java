@@ -12,6 +12,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -29,7 +32,9 @@ import com.ssuai.domain.library.redis.LibraryRedisProperties;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryReservationRequest;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
+import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
 import com.ssuai.global.exception.LibrarySeatNotAvailableException;
 
@@ -188,6 +193,10 @@ public class LibraryReservationWorker {
             transactions.failAuth(intent.getId(), "Library session token is missing or expired.");
             return Optional.empty();
         } catch (RuntimeException exception) {
+            if (!intent.isImmediateReservation() && isTransientReadFailure(exception)) {
+                keepWaitingAfterReadFailure(intent.getId(), exception);
+                return Optional.empty();
+            }
             log.warn("library reservation intent seat scan failed: intentId={}", intent.getId(), exception);
             transactions.failUpstream(intent.getId(), "Unable to read current library seat availability.");
             return Optional.empty();
@@ -280,6 +289,10 @@ public class LibraryReservationWorker {
                 transactions.failAuth(intent.intentId(), "Library session was rejected by upstream.");
                 return SeatLockAttemptResult.completed();
             } catch (RuntimeException exception) {
+                if (!intent.intent().isImmediateReservation() && isTransientReadFailure(exception)) {
+                    keepWaitingAfterReadFailure(intent.intentId(), exception);
+                    return SeatLockAttemptResult.completed();
+                }
                 log.warn("library reservation intent fresh seat read failed: intentId={} seatId={}",
                         intent.intentId(), seatId, exception);
                 transactions.failUpstream(intent.intentId(), "Unable to read fresh library seat availability.");
@@ -318,6 +331,25 @@ public class LibraryReservationWorker {
         log.debug("deferring reservation intent for retry: intentId={} seatId={} reason={}",
                 intent.intentId(), seatId, reason);
         transactions.returnToWaiting(intent.intentId());
+    }
+
+    // A wait keeps waiting when the seat list cannot be read (ADR 0108): Pyxis or our own limiter
+    // refusing a read for a moment says nothing about the wait. Nothing was written yet; the normal
+    // backoff paces the next look and expireWaiting still ends the wait at its deadline.
+    private static boolean isTransientReadFailure(RuntimeException exception) {
+        return exception instanceof ConnectorTimeoutException
+                || exception instanceof ConnectorUnavailableException
+                || exception instanceof ConnectorRateLimitedException
+                || exception instanceof CallNotPermittedException
+                || exception instanceof RequestNotPermitted
+                || exception instanceof BulkheadFullException;
+    }
+
+    private void keepWaitingAfterReadFailure(Long intentId, RuntimeException exception) {
+        log.warn("library seat list unreadable; wait keeps waiting: intentId={} error={}",
+                intentId, exception.getClass().getSimpleName());
+        transactions.returnToWaiting(intentId,
+                "Library seat availability could not be read right now. Waiting to look again.");
     }
 
     private void executeReservation(ReadyIntent intent, Long seatId) {

@@ -20,11 +20,19 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -39,6 +47,9 @@ import com.ssuai.domain.library.redis.LibraryRedisProperties;
 import com.ssuai.domain.library.reservation.LibraryReservationConnector;
 import com.ssuai.domain.library.reservation.LibraryReservationRequest;
 import com.ssuai.domain.library.reservation.LibraryReservationResult;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
+import com.ssuai.global.exception.ConnectorTimeoutException;
+import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.LibrarySeatNotAvailableException;
 
 class LibraryReservationWorkerTests {
@@ -312,6 +323,87 @@ class LibraryReservationWorkerTests {
 
         verify(transactions).returnToWaiting(1L);
         verify(connector, never()).reserve(any(), any());
+    }
+
+    static Stream<RuntimeException> transientReadFailures() {
+        return Stream.of(
+                new ConnectorTimeoutException(),
+                new ConnectorUnavailableException(),
+                new ConnectorRateLimitedException(Duration.ofSeconds(1), null),
+                CallNotPermittedException.createCallNotPermittedException(CircuitBreaker.ofDefaults("pyxis-read")),
+                RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read")),
+                BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("transientReadFailures")
+    void transientSeatListFailureKeepsTheWaitAndTheNextPollPicksItUp(RuntimeException failure) {
+        LibraryReservationIntent intent = claimedIntent(1L, "session-1");
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet()))
+                .thenThrow(failure)
+                .thenReturn(Optional.of(selection(SEAT_ID)));
+        when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
+                .thenReturn(new LibraryReservationResult(100L, "room", "74", "09:00", "13:00"));
+
+        worker.poll();
+
+        verify(transactions).returnToWaiting(eq(1L), contains("could not be read"));
+        verify(transactions, never()).failUpstream(any(), any());
+        verify(connector, never()).reserve(any(), any());
+
+        worker.poll();
+
+        verify(connector).reserve(TOKEN, new LibraryReservationRequest(SEAT_ID));
+        verify(transactions).succeed(eq(1L), eq(SEAT_ID), any());
+    }
+
+    @Test
+    void transientFreshSeatReadFailureKeepsTheWaitWithoutReserve() {
+        LibraryReservationIntent intent = claimedIntent(1L, "session-1");
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findFreshAvailableSeat(eq(intent), any(), any(), anySet()))
+                .thenThrow(new ConnectorUnavailableException());
+
+        worker.poll();
+
+        verify(transactions).returnToWaiting(eq(1L), contains("could not be read"));
+        verify(transactions, never()).failUpstream(any(), any());
+        verify(connector, never()).reserve(any(), any());
+    }
+
+    @Test
+    void unexpectedSeatListFailureStillEndsTheWait() {
+        LibraryReservationIntent intent = claimedIntent(1L, "session-1");
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenThrow(new IllegalStateException("bug"));
+
+        worker.poll();
+
+        verify(transactions).failUpstream(1L, "Unable to read current library seat availability.");
+        verify(transactions, never()).returnToWaiting(eq(1L), any());
+        verify(connector, never()).reserve(any(), any());
+    }
+
+    @Test
+    void reservationWriteFailureStillEndsTheWaitWithoutRetry() {
+        LibraryReservationIntent intent = claimedIntent(1L, "session-1");
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(intent));
+        when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
+        when(seatSelector.findAvailableSeat(eq(intent), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
+                .thenThrow(new ConnectorUnavailableException());
+
+        worker.poll();
+
+        verify(connector, times(1)).reserve(any(), any());
+        verify(transactions).failUpstream(1L, "Library reservation upstream failed.");
+        verify(transactions, never()).returnToWaiting(eq(1L), any());
+        verify(transactions, never()).returnToWaiting(1L);
     }
 
     @Test
