@@ -72,6 +72,16 @@ public class LmsSsoService {
 
     /** Stores the canonical cookie jar under an exact MCP owner when supplied, and returns it. */
     public LmsCookies authenticateForSession(String sToken, String sIdno, String ownerSessionKey) {
+        LmsCookies cookies = signOn(sToken, sIdno);
+        store(cookies, sIdno, ownerSessionKey);
+        return cookies;
+    }
+
+    /**
+     * The upstream part of a login. It stores nothing, so a caller can run it on a thread it may
+     * cancel and keep {@link #store} on its own thread, where no cancellation reaches the write.
+     */
+    public LmsCookies signOn(String sToken, String sIdno) {
         if (sToken == null || sToken.isBlank()) {
             throw new LmsAuthFailedException("sToken is required");
         }
@@ -122,18 +132,19 @@ public class LmsSsoService {
             throw new LmsAuthFailedException("xn_api_token not issued");
         }
 
-        String allCookiesHeader = jar.compatibilityHeader();
+        // A cancelled sign-on returns no cookies: an interrupted thread that went on to the session
+        // store stored nothing and made the pool replace about eight connections (ADR 0110).
+        stopIfCancelled();
+        return new LmsCookies(jar.compatibilityHeader(), null, 0L, jar.serialize());
+    }
+
+    public void store(LmsCookies cookies, String sIdno, String ownerSessionKey) {
         String credentialKey = ownerSessionKey == null || ownerSessionKey.isBlank()
                 ? sIdno.trim()
                 : ownerSessionKey;
-        LmsCookies cookies = new LmsCookies(allCookiesHeader, null, 0L, jar.serialize());
-        stopIfCancelled();
         sessionStore.putForSession(credentialKey, sIdno.trim(), cookies);
-        return cookies;
     }
 
-    // An interrupted thread that goes on to the session store stores nothing and makes the pool
-    // replace about eight idle database connections (measured, ADR 0110).
     private static void stopIfCancelled() {
         if (Thread.currentThread().isInterrupted()) {
             throw new LmsAuthFailedException("lms sign-on interrupted");

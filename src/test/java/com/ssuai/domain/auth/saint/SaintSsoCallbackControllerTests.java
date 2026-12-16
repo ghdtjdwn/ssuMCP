@@ -1,6 +1,8 @@
 package com.ssuai.domain.auth.saint;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -110,6 +112,7 @@ class SaintSsoCallbackControllerTests {
                 .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
 
         verify(authExchangeCodeStore).issue("20231234");
+        verify(lmsSsoService).store(any(), eq("20231234"), isNull());
     }
 
     @Test
@@ -122,7 +125,7 @@ class SaintSsoCallbackControllerTests {
                 .thenReturn(student);
         when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
         CountDownLatch lmsStopped = new CountDownLatch(1);
-        when(lmsSsoService.authenticate("st-one-shot", "20231234")).thenAnswer(invocation -> {
+        when(lmsSsoService.signOn("st-one-shot", "20231234")).thenAnswer(invocation -> {
             try {
                 new CountDownLatch(1).await();  // the LMS never answers
             } catch (InterruptedException stopped) {
@@ -138,6 +141,7 @@ class SaintSsoCallbackControllerTests {
         assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
         assertThat(elapsedMs).isLessThan(5_000);
         assertThat(lmsStopped.await(5, TimeUnit.SECONDS)).isTrue();
+        verify(lmsSsoService, never()).store(any(), anyString(), any());
     }
 
     @Test
@@ -149,8 +153,25 @@ class SaintSsoCallbackControllerTests {
         when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
                 .thenReturn(student);
         when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
-        when(lmsSsoService.authenticate("st-one-shot", "20231234"))
+        when(lmsSsoService.signOn("st-one-shot", "20231234"))
                 .thenThrow(new NoClassDefFoundError("broken LMS dependency"));
+
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+
+        assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
+    }
+
+    @Test
+    void failureWhileStoringTheLmsSessionDoesNotFailTheWebSignIn() {
+        Student student = new Student(
+                "20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
+        when(saintSsoService.authenticate("st-one-shot", "20231234"))
+                .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
+        when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
+                .thenReturn(student);
+        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        org.mockito.Mockito.doThrow(new NoClassDefFoundError("broken store dependency"))
+                .when(lmsSsoService).store(any(), eq("20231234"), isNull());
 
         ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
 

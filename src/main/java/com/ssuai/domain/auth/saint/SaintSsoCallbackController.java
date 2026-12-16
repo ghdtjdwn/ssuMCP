@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ssuai.domain.auth.AuthExchangeCodeStore;
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.lms.LmsCookies;
 import com.ssuai.domain.auth.lms.LmsSsoService;
 import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.user.entity.Student;
@@ -149,20 +150,20 @@ public class SaintSsoCallbackController {
      * The LMS login is several upstream requests, each with its own limit, so a stalled LMS held
      * the user on a blank page for tens of seconds. Past the wait it is stopped and skipped like
      * any other LMS failure: a login that finished after this response would not reach the web
-     * session the browser creates next.
+     * session the browser creates next. Only the upstream requests run on the thread that can be
+     * stopped; the session is stored on this thread, so stopping never interrupts a database write.
      */
     private void lmsSignOn(String sToken, String sIdno) {
         Map<String, String> logContext = MDC.getCopyOfContextMap();
-        FutureTask<Void> lms = new FutureTask<>(() -> {
+        FutureTask<LmsCookies> lms = new FutureTask<>(() -> {
             if (logContext != null) {
                 MDC.setContextMap(logContext);
             }
-            lmsSsoService.authenticate(sToken, sIdno);
-            return null;
+            return lmsSsoService.signOn(sToken, sIdno);
         });
         Thread.ofVirtual().name("lms-sso").start(lms);
         try {
-            lms.get(lmsSsoWait.toMillis(), TimeUnit.MILLISECONDS);
+            lmsSsoService.store(lms.get(lmsSsoWait.toMillis(), TimeUnit.MILLISECONDS), sIdno, null);
         } catch (TimeoutException slow) {
             lms.cancel(true);
             log.info("saint sso-callback: LMS auth skipped (no result within {})", lmsSsoWait);
@@ -175,6 +176,8 @@ public class SaintSsoCallbackController {
         } catch (InterruptedException interrupted) {
             lms.cancel(true);
             Thread.currentThread().interrupt();
+        } catch (RuntimeException | Error storeFailed) {
+            log.warn("saint sso-callback: LMS session not stored", storeFailed);
         }
     }
 
