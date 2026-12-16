@@ -178,6 +178,15 @@ public class GlobalExceptionHandler {
         return error(ErrorCode.CONNECTOR_UNAVAILABLE);
     }
 
+    @ExceptionHandler(LmsApiException.class)
+    public ResponseEntity<ApiResponse<ErrorResponse>> handleLmsApiException(LmsApiException exception) {
+        // An ordinary LMS answer (3xx/4xx, redirect limit), so no stack trace; the message can carry an upstream URL.
+        log.warn("LMS exception: code={} type={} upstreamStatus={}",
+                ErrorCode.CONNECTOR_UNAVAILABLE.name(), exception.getClass().getSimpleName(), exception.getStatusCode());
+
+        return error(ErrorCode.CONNECTOR_UNAVAILABLE);
+    }
+
     @ExceptionHandler(ConnectorAccessBlockedException.class)
     public ResponseEntity<ApiResponse<ErrorResponse>> handleConnectorAccessBlockedException(
             ConnectorAccessBlockedException exception

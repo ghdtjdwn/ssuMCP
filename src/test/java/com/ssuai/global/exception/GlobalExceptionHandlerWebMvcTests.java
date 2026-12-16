@@ -60,6 +60,11 @@ class GlobalExceptionHandlerWebMvcTests {
             return "ok";
         }
 
+        @GetMapping("/probe/lms-api")
+        String lmsApi() {
+            throw new LmsApiException("LMS redirect limit exceeded https://lms.example/secret?token=abc", 502);
+        }
+
         @GetMapping("/probe/pyxis-rate-limited")
         String pyxisRateLimited() {
             throw RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl"));
@@ -119,5 +124,14 @@ class GlobalExceptionHandlerWebMvcTests {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "1"))
                 .andExpect(jsonPath("$.error.code").value("UPSTREAM_RATE_LIMITED"));
+    }
+
+    @Test
+    void lmsApiExceptionIs503WithoutLeakingUpstreamMessage() throws Exception {
+        mockMvc.perform(get("/probe/lms-api"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("CONNECTOR_UNAVAILABLE"))
+                .andExpect(jsonPath("$.error.message").value(ErrorCode.CONNECTOR_UNAVAILABLE.getDefaultMessage()))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("lms.example"))));
     }
 }
