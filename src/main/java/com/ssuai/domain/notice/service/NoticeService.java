@@ -1,10 +1,13 @@
 package com.ssuai.domain.notice.service;
 
 import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -18,6 +21,8 @@ import com.ssuai.domain.notice.dto.NoticeListResponse;
 import com.ssuai.domain.notice.dto.Notice;
 import com.ssuai.domain.notice.entity.NoticeIndexEntry;
 import com.ssuai.domain.notice.repository.NoticeIndexRepository;
+import com.ssuai.global.cache.SingleFlightCache;
+import com.ssuai.global.exception.ConnectorException;
 
 @Service
 public class NoticeService {
@@ -30,20 +35,36 @@ public class NoticeService {
             "학사", "장학", "국제교류", "외국인유학생", "채용", "비교과·행사",
             "교원채용", "교직", "봉사", "기타");
 
+    static final Duration DEPARTMENT_TTL = Duration.ofMinutes(20);
+    static final Duration DEPARTMENT_FAILURE_TTL = Duration.ofMinutes(2);
+    private static final int DEPARTMENT_PAGE_SIZE = 10;
+
     private final NoticeConnector connector;
     private final DepartmentNoticeConnector departmentConnector;
     private final NoticeListCache cache;
     private final NoticeIndexRepository noticeIndexRepository;
+    private final SingleFlightCache<String, DepartmentOutcome> departmentCache;
 
+    @Autowired
     public NoticeService(
             NoticeConnector connector,
             DepartmentNoticeConnector departmentConnector,
             NoticeListCache cache,
             NoticeIndexRepository noticeIndexRepository) {
+        this(connector, departmentConnector, cache, noticeIndexRepository, Clock.systemUTC());
+    }
+
+    NoticeService(
+            NoticeConnector connector,
+            DepartmentNoticeConnector departmentConnector,
+            NoticeListCache cache,
+            NoticeIndexRepository noticeIndexRepository,
+            Clock clock) {
         this.connector = connector;
         this.departmentConnector = departmentConnector;
         this.cache = cache;
         this.noticeIndexRepository = noticeIndexRepository;
+        this.departmentCache = SingleFlightCache.lruBounded("department notices", DEPARTMENT_TTL, clock, 64);
     }
 
     public NoticeListResponse getRecentNotices(String category, Integer page) {
@@ -161,7 +182,28 @@ public class NoticeService {
                     "department: 지원하지 않는 학과/부서입니다. 가능한 값: " + String.join(", ", supported)
                             + ". 받은 값: '" + name + "'.");
         }
-        return departmentConnector.fetchByDepartment(name, effectivePage);
+        // The upstream file is the whole department; every page is served from one cached copy.
+        DepartmentOutcome outcome = departmentCache.getWithEntry(name, key -> {
+            try {
+                return departmentCache.newEntry(new DepartmentOutcome(departmentConnector.fetchAllByDepartment(key), null));
+            } catch (ConnectorException exception) {
+                return departmentCache.newEntry(new DepartmentOutcome(null, exception), DEPARTMENT_FAILURE_TTL);
+            }
+        });
+        if (outcome.failure() != null) {
+            throw outcome.failure();
+        }
+        List<Notice> all = outcome.notices();
+        int totalPages = Math.max(1, (all.size() + DEPARTMENT_PAGE_SIZE - 1) / DEPARTMENT_PAGE_SIZE);
+        if (effectivePage > totalPages) {
+            return NoticeListResponse.of(List.of(), effectivePage, totalPages);
+        }
+        int from = (effectivePage - 1) * DEPARTMENT_PAGE_SIZE;
+        return NoticeListResponse.of(
+                all.subList(from, Math.min(from + DEPARTMENT_PAGE_SIZE, all.size())), effectivePage, totalPages);
+    }
+
+    private record DepartmentOutcome(List<Notice> notices, ConnectorException failure) {
     }
 
     private static String normalizeCategory(String category) {

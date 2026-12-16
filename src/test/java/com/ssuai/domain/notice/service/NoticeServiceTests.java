@@ -6,10 +6,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -23,14 +29,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageImpl;
 
+import com.ssuai.domain.notice.connector.DepartmentNoticeConnector;
 import com.ssuai.domain.notice.connector.MockDepartmentNoticeConnector;
 import com.ssuai.domain.notice.connector.MockNoticeConnector;
 import com.ssuai.domain.notice.connector.NoticeConnector;
 import com.ssuai.domain.notice.dto.NoticeCategoriesResponse;
 import com.ssuai.domain.notice.dto.NoticeDetailResponse;
+import com.ssuai.domain.notice.dto.Notice;
 import com.ssuai.domain.notice.dto.NoticeListResponse;
 import com.ssuai.domain.notice.repository.NoticeIndexRepository;
 import com.ssuai.global.exception.ConnectorParseException;
+import com.ssuai.global.exception.ConnectorUnavailableException;
 
 @ExtendWith(MockitoExtension.class)
 class NoticeServiceTests {
@@ -270,5 +279,83 @@ class NoticeServiceTests {
         assertThatThrownBy(() -> service.getDepartmentNotices("  ", 1))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("학과/부서");
+    }
+
+    @Test
+    void departmentPagesAreServedFromOneFetch() {
+        DepartmentNoticeConnector departmentConnector = mock(DepartmentNoticeConnector.class);
+        List<Notice> all = IntStream.rangeClosed(1, 23)
+                .mapToObj(i -> new Notice("공지 " + i, "http://link/" + i, "2026-05-23", "", "컴퓨터학부", "학사"))
+                .toList();
+        when(departmentConnector.listDepartments()).thenReturn(List.of("컴퓨터학부"));
+        when(departmentConnector.fetchAllByDepartment("컴퓨터학부")).thenReturn(all);
+        NoticeService departmentService = departmentService(departmentConnector, Clock.systemUTC());
+
+        NoticeListResponse first = departmentService.getDepartmentNotices("컴퓨터학부", 1);
+        NoticeListResponse third = departmentService.getDepartmentNotices("컴퓨터학부", 3);
+        NoticeListResponse beyond = departmentService.getDepartmentNotices("컴퓨터학부", 4);
+
+        assertThat(first.items()).isEqualTo(all.subList(0, 10));
+        assertThat(first.totalPages()).isEqualTo(3);
+        assertThat(third.items()).isEqualTo(all.subList(20, 23));
+        assertThat(third.currentPage()).isEqualTo(3);
+        assertThat(beyond.items()).isEmpty();
+        assertThat(beyond.totalPages()).isEqualTo(3);
+        verify(departmentConnector, times(1)).fetchAllByDepartment("컴퓨터학부");
+    }
+
+    @Test
+    void departmentFailureIsRememberedThenRetriedAfterFailureWindow() {
+        DepartmentNoticeConnector departmentConnector = mock(DepartmentNoticeConnector.class);
+        when(departmentConnector.listDepartments()).thenReturn(List.of("컴퓨터학부"));
+        when(departmentConnector.fetchAllByDepartment("컴퓨터학부"))
+                .thenThrow(new ConnectorUnavailableException())
+                .thenReturn(List.of());
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-17T00:00:00Z"));
+        NoticeService departmentService = departmentService(departmentConnector, clock);
+
+        assertThatThrownBy(() -> departmentService.getDepartmentNotices("컴퓨터학부", 1))
+                .isInstanceOf(ConnectorUnavailableException.class);
+        assertThatThrownBy(() -> departmentService.getDepartmentNotices("컴퓨터학부", 2))
+                .isInstanceOf(ConnectorUnavailableException.class);
+        verify(departmentConnector, times(1)).fetchAllByDepartment("컴퓨터학부");
+
+        clock.now = clock.now.plus(NoticeService.DEPARTMENT_FAILURE_TTL.plusSeconds(1));
+
+        assertThat(departmentService.getDepartmentNotices("컴퓨터학부", 1).items()).isEmpty();
+        verify(departmentConnector, times(2)).fetchAllByDepartment("컴퓨터학부");
+    }
+
+    private NoticeService departmentService(DepartmentNoticeConnector departmentConnector, Clock clock) {
+        return new NoticeService(
+                new MockNoticeConnector(),
+                departmentConnector,
+                new NoticeListCache(Duration.ofMinutes(5), Clock.systemUTC(), 500),
+                noticeIndexRepository,
+                clock);
+    }
+
+    private static final class MutableClock extends Clock {
+
+        private Instant now;
+
+        MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return Clock.fixed(now, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 }

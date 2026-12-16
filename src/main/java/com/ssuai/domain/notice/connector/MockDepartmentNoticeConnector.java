@@ -6,20 +6,17 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import com.ssuai.domain.notice.dto.Notice;
-import com.ssuai.domain.notice.dto.NoticeListResponse;
 
 @Component
 @ConditionalOnProperty(name = "ssuai.connector.department-notice", havingValue = "mock", matchIfMissing = true)
 public class MockDepartmentNoticeConnector implements DepartmentNoticeConnector {
 
     @Override
-    public NoticeListResponse fetchByDepartment(String departmentName, int page) {
+    public List<Notice> fetchAllByDepartment(String departmentName) {
         if ("장학팀".equals(departmentName)) {
-            return NoticeListResponse.of(List.of(
-                    new Notice("장학금 신청 안내", "http://link", "2026-05-23", "", "장학팀", "장학")
-            ), page, 1);
+            return List.of(new Notice("장학금 신청 안내", "http://link", "2026-05-23", "", "장학팀", "장학"));
         }
-        return NoticeListResponse.of(List.of(), page, 1);
+        return List.of();
     }
 
     @Override

@@ -27,7 +27,6 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssuai.domain.notice.dto.Notice;
-import com.ssuai.domain.notice.dto.NoticeListResponse;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
@@ -114,12 +113,12 @@ public class SsufidDepartmentNoticeConnector implements DepartmentNoticeConnecto
     }
 
     @Override
-    public NoticeListResponse fetchByDepartment(String departmentName, int page) {
+    public List<Notice> fetchAllByDepartment(String departmentName) {
         List<String> slugs = DEPT_SLUGS.get(departmentName);
         if (slugs == null || slugs.isEmpty()) {
             log.info("event=ssufid_department_unmapped departmentLength={}",
                     departmentName == null ? 0 : departmentName.length());
-            return NoticeListResponse.of(List.of(), page, 1);
+            return List.of();
         }
 
         List<SsufidItem> allItems = new ArrayList<>();
@@ -156,24 +155,8 @@ public class SsufidDepartmentNoticeConnector implements DepartmentNoticeConnecto
             }
         });
 
-        // Pagination: page size = 10, 1-indexed
-        int pageSize = 10;
-        int totalItems = allItems.size();
-        int totalPages = (totalItems + pageSize - 1) / pageSize;
-        if (totalPages == 0) {
-            totalPages = 1;
-        }
-
-        if (page < 1 || page > totalPages) {
-            return NoticeListResponse.of(List.of(), page, totalPages);
-        }
-
-        int startIdx = (page - 1) * pageSize;
-        int endIdx = Math.min(startIdx + pageSize, totalItems);
-        List<SsufidItem> pageItems = allItems.subList(startIdx, endIdx);
-
         // Map to Notice DTOs
-        List<Notice> notices = pageItems.stream()
+        return allItems.stream()
                 .map(item -> {
                     String dateStr = "";
                     if (item.createdAt() != null) {
@@ -203,8 +186,6 @@ public class SsufidDepartmentNoticeConnector implements DepartmentNoticeConnecto
                     );
                 })
                 .toList();
-
-        return NoticeListResponse.of(notices, page, totalPages);
     }
 
     @Override
