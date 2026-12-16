@@ -3,6 +3,7 @@ package com.ssuai.domain.mcp.tool;
 import java.util.function.Supplier;
 
 import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 
 import com.ssuai.global.exception.ConnectorException;
@@ -36,7 +37,7 @@ final class ConnectorErrorMessages {
     static <T> T busyAsKorean(String resourceLabel, Supplier<T> call) {
         try {
             return call.get();
-        } catch (RequestNotPermitted | BulkheadFullException exception) {
+        } catch (RequestNotPermitted | BulkheadFullException | CallNotPermittedException exception) {
             throw new IllegalStateException(busy(resourceLabel), exception);
         }
     }

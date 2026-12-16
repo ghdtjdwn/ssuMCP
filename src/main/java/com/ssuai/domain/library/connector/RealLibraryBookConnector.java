@@ -71,35 +71,36 @@ public class RealLibraryBookConnector implements LibraryBookConnector {
     @Override
     public LibraryBookSearchResponse search(String query, int page, int size) {
         URI uri = buildUri(query, page, size);
+        String body;
         randomDelay();
-        // Same school host as the seat API: share its politeness limit and circuit breaker.
-        String body = pyxisResilience.read(() -> {
-            try {
-                return restClient.get()
-                        .uri(uri)
-                        .accept(MediaType.APPLICATION_JSON)
-                        .header("Accept-Language", "ko")
-                        .retrieve()
-                        .body(String.class);
-            } catch (ResourceAccessException exception) {
-                log.warn("library book connector timeout/io: queryLen={} page={} size={}",
-                        query == null ? 0 : query.length(), page, size);
-                throw new ConnectorTimeoutException(exception);
-            } catch (RestClientResponseException exception) {
-                HttpStatusCode status = exception.getStatusCode();
-                log.warn("library book connector http error: status={} queryLen={}",
-                        status.value(), query == null ? 0 : query.length());
-                if (status.is5xxServerError()) {
-                    throw new ConnectorUnavailableException(exception);
-                }
-                if (status.value() == 429) {
-                    Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
-                            ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
-                    throw new ConnectorRateLimitedException(retryAfter, exception);
-                }
-                throw new ConnectorParseException(exception);
+        // Same school host as the seat API: count against its request caps, under its own key
+        // so a burst of searches cannot use up the anonymous seat reads' share.
+        pyxisResilience.admitRead("book-search");
+        try {
+            body = restClient.get()
+                    .uri(uri)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .header("Accept-Language", "ko")
+                    .retrieve()
+                    .body(String.class);
+        } catch (ResourceAccessException exception) {
+            log.warn("library book connector timeout/io: queryLen={} page={} size={}",
+                    query == null ? 0 : query.length(), page, size);
+            throw new ConnectorTimeoutException(exception);
+        } catch (RestClientResponseException exception) {
+            HttpStatusCode status = exception.getStatusCode();
+            log.warn("library book connector http error: status={} queryLen={}",
+                    status.value(), query == null ? 0 : query.length());
+            if (status.is5xxServerError()) {
+                throw new ConnectorUnavailableException(exception);
             }
-        });
+            if (status.value() == 429) {
+                Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
+                        ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
+                throw new ConnectorRateLimitedException(retryAfter, exception);
+            }
+            throw new ConnectorParseException(exception);
+        }
 
         return parseBody(body, page, size);
     }

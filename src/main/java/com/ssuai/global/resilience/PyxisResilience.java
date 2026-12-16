@@ -317,6 +317,17 @@ public class PyxisResilience {
         return guarded.get();
     }
 
+    /**
+     * Request caps only, for a read of the same host that must not share the seat API's
+     * bulkhead, circuit breaker or retries (book search is slower and fails on its own).
+     */
+    public void admitRead(String principal) {
+        acquireDistributed("read", principal,
+                properties.getReadClusterLimitPerSecond(), properties.getPerUserReadLimitPerSecond(),
+                properties.getReadTimeout(), readRateLimiter);
+        RateLimiter.waitForPermission(readRateLimiter);
+    }
+
     /** Non-idempotent writes (reserve/discharge), anonymous principal. */
     public <T> T write(Supplier<T> call) {
         return write(DEFAULT_PRINCIPAL, call);
