@@ -1,8 +1,11 @@
 package com.ssuai.domain.mcp.tool;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
@@ -48,6 +51,14 @@ public class ConfirmActionMcpTool {
     private final LibrarySeatEventPublisher seatEventPublisher;
     private final McpAuthHelper authHelper;
     private final McpAuthService mcpAuthService;
+    // A confirm holds the MCP session row lock's connection and opens REQUIRES_NEW ones for the
+    // claim and the outcome: two pool connections each. Bounding confirms keeps them from
+    // taking the whole Hikari pool (12, one held by LISTEN) and stalling every request.
+    private final Bulkhead confirmBulkhead = Bulkhead.of("mcp-confirm-action", BulkheadConfig.custom()
+            .maxConcurrentCalls(4)
+            .maxWaitDuration(Duration.ofSeconds(1))
+            .fairCallHandlingStrategyEnabled(true)
+            .build());
 
     public ConfirmActionMcpTool(
             ActionService actionService,
@@ -97,6 +108,11 @@ public class ConfirmActionMcpTool {
 
     private McpPrivateToolResponse<String> confirmWhileCredentialCurrent(
             String mcpSessionId, String sessionKey, Long actionId) {
+        // Refused before anything is read or claimed, so the pending action stays as it was.
+        ConnectorErrorMessages.busyAsKorean("도서관 좌석 예약", () -> {
+            confirmBulkhead.acquirePermission();
+            return null;
+        });
         try {
             return mcpAuthService.executeWhileProviderCredentialCurrent(
                     mcpSessionId,
@@ -106,6 +122,8 @@ public class ConfirmActionMcpTool {
         } catch (McpProviderCredentialRevokedException exception) {
             log.debug("confirm_action: provider credential was revoked before execution");
             return authHelper.buildAuthRequired(mcpSessionId, McpProviderType.LIBRARY);
+        } finally {
+            confirmBulkhead.onComplete();
         }
     }
 

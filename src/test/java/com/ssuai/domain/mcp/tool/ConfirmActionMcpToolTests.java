@@ -1,6 +1,7 @@
 package com.ssuai.domain.mcp.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -8,12 +9,20 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -81,6 +90,64 @@ class ConfirmActionMcpToolTests {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(SESSION_KEY, SESSION_ID)));
         when(sessionStore.token(SESSION_KEY)).thenReturn(Optional.of(TOKEN));
+    }
+
+    @Test
+    void confirmBeyondTheConcurrencyBoundIsTurnedAwayBusyAndLeavesTheActionPending() throws Exception {
+        McpPrivateToolResponse<String> done = McpPrivateToolResponse.ok(SESSION_ID, "LIBRARY", "done");
+        CountDownLatch entered = new CountDownLatch(4);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            entered.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return done;
+        }).when(mcpAuthService).executeWhileProviderCredentialCurrent(
+                eq(SESSION_ID), eq(McpProviderType.LIBRARY), eq(SESSION_KEY), any());
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<McpPrivateToolResponse<String>>> inFlight = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                inFlight.add(pool.submit(() -> tool.confirmAction(SESSION_ID, ACTION_ID)));
+            }
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            assertThatThrownBy(() -> tool.confirmAction(SESSION_ID, ACTION_ID))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("잠시 후 다시 시도");
+            verify(mcpAuthService, times(4)).executeWhileProviderCredentialCurrent(
+                    eq(SESSION_ID), eq(McpProviderType.LIBRARY), eq(SESSION_KEY), any());
+            verify(actionService, never()).findActivePendingMcpActions(any(), any());
+            verify(actionService, never()).claimPendingMcpActionById(any(), any(), anyLong());
+            verify(actionService, never()).completeMcpActionDurably(anyLong(), any(), any());
+
+            release.countDown();
+            for (Future<McpPrivateToolResponse<String>> call : inFlight) {
+                assertThat(call.get(5, TimeUnit.SECONDS)).isSameAs(done);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        // Permits came back on success: more than four confirms in a row all get through.
+        for (int i = 0; i < 5; i++) {
+            assertThat(tool.confirmAction(SESSION_ID, ACTION_ID)).isSameAs(done);
+        }
+    }
+
+    @Test
+    void confirmPermitIsReleasedWhenTheConfirmThrows() {
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(invocation -> {
+            calls.incrementAndGet();
+            throw new IllegalStateException("boom");
+        }).when(mcpAuthService).executeWhileProviderCredentialCurrent(
+                eq(SESSION_ID), eq(McpProviderType.LIBRARY), eq(SESSION_KEY), any());
+
+        for (int i = 0; i < 6; i++) {
+            assertThatThrownBy(() -> tool.confirmAction(SESSION_ID, ACTION_ID))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("boom");
+        }
+        assertThat(calls).hasValue(6);
     }
 
     @Test
