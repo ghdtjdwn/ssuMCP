@@ -30,6 +30,7 @@ import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.ErrorCode;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
 import com.ssuai.global.exception.RetryAfter;
+import com.ssuai.global.resilience.PyxisResilience;
 
 /**
  * Fetches the authenticated user's current library loans from
@@ -51,14 +52,17 @@ public class RealLibraryLoansConnector implements LibraryLoansConnector {
 
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
+    private final PyxisResilience pyxisResilience;
 
     public RealLibraryLoansConnector(
             LibrarySeatProperties properties,
             ObjectMapper objectMapper,
-            @Qualifier("librarySeatRestClient") RestClient restClient
+            @Qualifier("librarySeatRestClient") RestClient restClient,
+            PyxisResilience pyxisResilience
     ) {
         this.objectMapper = objectMapper;
         this.restClient = restClient;
+        this.pyxisResilience = pyxisResilience;
     }
 
     @Override
@@ -69,32 +73,34 @@ public class RealLibraryLoansConnector implements LibraryLoansConnector {
 
     private String callUpstream(String token) {
         randomDelay();
-        try {
-            return restClient.get()
-                    .uri(LOANS_PATH)
-                    .accept(MediaType.APPLICATION_JSON)
-                    .header("Pyxis-Auth-Token", token != null ? token : "")
-                    .header("Referer", LOANS_REFERER)
-                    .header("Accept-Language", "ko")
-                    .header("User-Agent", BROWSER_UA)
-                    .retrieve()
-                    .body(String.class);
-        } catch (ResourceAccessException exception) {
-            log.warn("library loans connector timeout/io");
-            throw new ConnectorTimeoutException(exception);
-        } catch (RestClientResponseException exception) {
-            HttpStatusCode status = exception.getStatusCode();
-            log.warn("library loans connector http error: status={}", status.value());
-            if (status.is5xxServerError()) {
-                throw new ConnectorUnavailableException(exception);
+        return pyxisResilience.read(PyxisResilience.principalOf(token), () -> {
+            try {
+                return restClient.get()
+                        .uri(LOANS_PATH)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .header("Pyxis-Auth-Token", token != null ? token : "")
+                        .header("Referer", LOANS_REFERER)
+                        .header("Accept-Language", "ko")
+                        .header("User-Agent", BROWSER_UA)
+                        .retrieve()
+                        .body(String.class);
+            } catch (ResourceAccessException exception) {
+                log.warn("library loans connector timeout/io");
+                throw new ConnectorTimeoutException(exception);
+            } catch (RestClientResponseException exception) {
+                HttpStatusCode status = exception.getStatusCode();
+                log.warn("library loans connector http error: status={}", status.value());
+                if (status.is5xxServerError()) {
+                    throw new ConnectorUnavailableException(exception);
+                }
+                if (status.value() == 429) {
+                    Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
+                            ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
+                    throw new ConnectorRateLimitedException(retryAfter, exception);
+                }
+                throw new ConnectorParseException(exception);
             }
-            if (status.value() == 429) {
-                Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
-                        ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
-                throw new ConnectorRateLimitedException(retryAfter, exception);
-            }
-            throw new ConnectorParseException(exception);
-        }
+        });
     }
 
 

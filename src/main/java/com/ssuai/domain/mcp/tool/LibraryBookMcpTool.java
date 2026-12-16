@@ -33,11 +33,13 @@ public class LibraryBookMcpTool {
             @ToolParam(description = "페이지당 결과 수 (1~20, 기본 10)", required = false)
             Integer size
     ) {
-        try {
-            return libraryBookService.search(query, page, size);
-        } catch (ConnectorException exception) {
-            throw new IllegalStateException(
-                    ConnectorErrorMessages.forResource("도서관 도서 검색", exception), exception);
-        }
+        return ConnectorErrorMessages.busyAsKorean("도서관 도서 검색", () -> {
+            try {
+                return libraryBookService.search(query, page, size);
+            } catch (ConnectorException exception) {
+                throw new IllegalStateException(
+                        ConnectorErrorMessages.forResource("도서관 도서 검색", exception), exception);
+            }
+        });
     }
 }

@@ -46,7 +46,8 @@ public class LibraryLoansMcpTool {
     public McpPrivateToolResponse<LibraryLoansResponse> getMyLibraryLoans(
             @ToolParam(required = false, description = "선택 MCP session ID. 생략하면 현재 MCP transport에 안전하게 바인딩된 세션을 사용합니다.")
             String mcp_session_id) {
-        return authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LIBRARY)
+        return ConnectorErrorMessages.busyAsKorean("도서관 대출 현황", () ->
+                authHelper.resolvePrincipal(mcp_session_id, McpProviderType.LIBRARY)
                 .map(principal -> {
                     log.debug("get_my_library_loans: fetching loans");
                     try {
@@ -62,6 +63,6 @@ public class LibraryLoansMcpTool {
                     log.debug("get_my_library_loans: LIBRARY not linked, returning AUTH_REQUIRED");
                     return authHelper.<LibraryLoansResponse>buildAuthRequired(
                             mcp_session_id, McpProviderType.LIBRARY);
-                });
+                }));
     }
 }

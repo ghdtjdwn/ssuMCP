@@ -3,6 +3,11 @@ package com.ssuai.domain.library.connector;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.ExpectedCount.never;
+import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
@@ -19,6 +24,9 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -35,11 +43,13 @@ import com.ssuai.global.exception.ConnectorParseException;
 import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
+import com.ssuai.global.resilience.PyxisResilience;
 
 class RealLibraryBookConnectorTests {
 
     private LibraryBookProperties properties;
     private MockRestServiceServer server;
+    private RestClient restClient;
     private RealLibraryBookConnector connector;
 
     @BeforeEach
@@ -49,8 +59,9 @@ class RealLibraryBookConnectorTests {
         properties.setCollectionId(2);
         RestClient.Builder builder = RestClient.builder().baseUrl(properties.getBaseUrl());
         server = MockRestServiceServer.bindTo(builder).build();
-        RestClient restClient = builder.build();
-        connector = new RealLibraryBookConnector(properties, new ObjectMapper(), restClient);
+        restClient = builder.build();
+        connector = new RealLibraryBookConnector(properties, new ObjectMapper(), restClient,
+                PyxisResilience.forTesting(new SimpleMeterRegistry()));
     }
 
     @Test
@@ -131,7 +142,7 @@ class RealLibraryBookConnectorTests {
 
     @Test
     void serverErrorMapsToConnectorUnavailable() {
-        server.expect(requestTo(expectedUri("파이썬", 0, 10)))
+        server.expect(times(3), requestTo(expectedUri("파이썬", 0, 10)))
                 .andRespond(withServerError());
 
         assertThatThrownBy(() -> connector.search("파이썬", 0, 10))
@@ -149,7 +160,7 @@ class RealLibraryBookConnectorTests {
 
     @Test
     void rateLimitWithDeltaSecondsRetryAfterMapsToConnectorRateLimited() {
-        server.expect(requestTo(expectedUri("파이썬", 0, 10)))
+        server.expect(times(3), requestTo(expectedUri("파이썬", 0, 10)))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
                         .header(HttpHeaders.RETRY_AFTER, "2"));
 
@@ -162,7 +173,7 @@ class RealLibraryBookConnectorTests {
     void rateLimitWithHttpDateRetryAfterMapsToPositiveDuration() {
         String retryAfter = DateTimeFormatter.RFC_1123_DATE_TIME.format(
                 ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(30));
-        server.expect(requestTo(expectedUri("파이썬", 0, 10)))
+        server.expect(times(3), requestTo(expectedUri("파이썬", 0, 10)))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
                         .header(HttpHeaders.RETRY_AFTER, retryAfter));
 
@@ -175,7 +186,7 @@ class RealLibraryBookConnectorTests {
 
     @Test
     void rateLimitWithoutRetryAfterMapsToConnectorRateLimitedWithoutDuration() {
-        server.expect(requestTo(expectedUri("파이썬", 0, 10)))
+        server.expect(times(3), requestTo(expectedUri("파이썬", 0, 10)))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
 
         assertThatExceptionOfType(ConnectorRateLimitedException.class)
@@ -185,11 +196,25 @@ class RealLibraryBookConnectorTests {
 
     @Test
     void ioExceptionMapsToConnectorTimeout() {
-        server.expect(requestTo(expectedUri("파이썬", 0, 10)))
+        server.expect(times(3), requestTo(expectedUri("파이썬", 0, 10)))
                 .andRespond(withException(new IOException("connect timed out")));
 
         assertThatThrownBy(() -> connector.search("파이썬", 0, 10))
                 .isInstanceOf(ConnectorTimeoutException.class);
+    }
+
+    @Test
+    void searchGoesThroughTheSharedPyxisLimiter() {
+        PyxisResilience limited = mock(PyxisResilience.class);
+        when(limited.read(any())).thenThrow(
+                RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl")));
+        RealLibraryBookConnector limitedConnector =
+                new RealLibraryBookConnector(properties, new ObjectMapper(), restClient, limited);
+        server.expect(never(), requestTo(expectedUri("파이썬", 0, 10)));
+
+        assertThatThrownBy(() -> limitedConnector.search("파이썬", 0, 10))
+                .isInstanceOf(RequestNotPermitted.class);
+        server.verify();
     }
 
     @Test

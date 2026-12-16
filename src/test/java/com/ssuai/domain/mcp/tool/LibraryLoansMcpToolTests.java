@@ -1,6 +1,7 @@
 package com.ssuai.domain.mcp.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -11,6 +12,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import io.github.resilience4j.bulkhead.Bulkhead;
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -94,6 +97,20 @@ class LibraryLoansMcpToolTests {
         McpPrivateToolResponse<LibraryLoansResponse> response = tool.getMyLibraryLoans(SESSION_ID);
 
         assertThat(response.status()).isEqualTo("AUTH_REQUIRED");
+    }
+
+    @Test
+    void localPyxisRefusalMapsToKoreanRetryLaterMessage() {
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LIBRARY))
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(OPAQUE_KEY, SESSION_ID)));
+        when(loansService.getLoansForSession(OPAQUE_KEY))
+                .thenThrow(BulkheadFullException.createBulkheadFullException(Bulkhead.ofDefaults("pyxis")));
+
+        assertThatThrownBy(() -> tool.getMyLibraryLoans(SESSION_ID))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("도서관 대출 현황")
+                .hasMessageContaining("잠시 후 다시 시도")
+                .hasMessageNotContaining("pyxis");
     }
 
     @Test

@@ -2,6 +2,12 @@ package com.ssuai.domain.library.connector;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.ExpectedCount.never;
+import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -14,6 +20,9 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -27,6 +36,7 @@ import com.ssuai.global.exception.ConnectorParseException;
 import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
+import com.ssuai.global.resilience.PyxisResilience;
 
 class RealLibraryLoansConnectorTests {
 
@@ -35,15 +45,19 @@ class RealLibraryLoansConnectorTests {
     private static final String LOANS_URL = BASE_URL + "/pyxis-api/1/api/charges?offset=0&max=20";
 
     private MockRestServiceServer server;
+    private LibrarySeatProperties properties;
+    private RestClient restClient;
     private RealLibraryLoansConnector connector;
 
     @BeforeEach
     void setUp() {
-        LibrarySeatProperties properties = new LibrarySeatProperties();
+        properties = new LibrarySeatProperties();
         properties.setBaseUrl(BASE_URL);
         RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
         server = MockRestServiceServer.bindTo(builder).build();
-        connector = new RealLibraryLoansConnector(properties, new ObjectMapper(), builder.build());
+        restClient = builder.build();
+        connector = new RealLibraryLoansConnector(properties, new ObjectMapper(), restClient,
+                PyxisResilience.forTesting(new SimpleMeterRegistry()));
     }
 
     @Test
@@ -112,7 +126,7 @@ class RealLibraryLoansConnectorTests {
 
     @Test
     void serverErrorMapsToConnectorUnavailable() {
-        server.expect(requestTo(LOANS_URL))
+        server.expect(times(3), requestTo(LOANS_URL))
                 .andRespond(withServerError());
 
         assertThatThrownBy(() -> connector.fetchLoans(TOKEN))
@@ -121,11 +135,25 @@ class RealLibraryLoansConnectorTests {
 
     @Test
     void ioExceptionMapsToConnectorTimeout() {
-        server.expect(requestTo(LOANS_URL))
+        server.expect(times(3), requestTo(LOANS_URL))
                 .andRespond(withException(new IOException("connect timed out")));
 
         assertThatThrownBy(() -> connector.fetchLoans(TOKEN))
                 .isInstanceOf(ConnectorTimeoutException.class);
+    }
+
+    @Test
+    void loansGoThroughTheSharedPyxisLimiterUnderTheUsersPrincipal() {
+        PyxisResilience limited = mock(PyxisResilience.class);
+        when(limited.read(eq(PyxisResilience.principalOf(TOKEN)), any())).thenThrow(
+                RequestNotPermitted.createRequestNotPermitted(RateLimiter.ofDefaults("pyxis-read-rl")));
+        RealLibraryLoansConnector limitedConnector =
+                new RealLibraryLoansConnector(properties, new ObjectMapper(), restClient, limited);
+        server.expect(never(), requestTo(LOANS_URL));
+
+        assertThatThrownBy(() -> limitedConnector.fetchLoans(TOKEN))
+                .isInstanceOf(RequestNotPermitted.class);
+        server.verify();
     }
 
     private String loadFixture(String classpath) {

@@ -31,6 +31,7 @@ import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.ErrorCode;
 import com.ssuai.global.exception.RetryAfter;
+import com.ssuai.global.resilience.PyxisResilience;
 
 /**
  * Reads books from the Soongsil University central library via the Pyxis
@@ -53,47 +54,52 @@ public class RealLibraryBookConnector implements LibraryBookConnector {
     private final LibraryBookProperties properties;
     private final ObjectMapper objectMapper;
     private final RestClient restClient;
+    private final PyxisResilience pyxisResilience;
 
     public RealLibraryBookConnector(
             LibraryBookProperties properties,
             ObjectMapper objectMapper,
-            @Qualifier("libraryBookRestClient") RestClient restClient
+            @Qualifier("libraryBookRestClient") RestClient restClient,
+            PyxisResilience pyxisResilience
     ) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.restClient = restClient;
+        this.pyxisResilience = pyxisResilience;
     }
 
     @Override
     public LibraryBookSearchResponse search(String query, int page, int size) {
         URI uri = buildUri(query, page, size);
-        String body;
         randomDelay();
-        try {
-            body = restClient.get()
-                    .uri(uri)
-                    .accept(MediaType.APPLICATION_JSON)
-                    .header("Accept-Language", "ko")
-                    .retrieve()
-                    .body(String.class);
-        } catch (ResourceAccessException exception) {
-            log.warn("library book connector timeout/io: queryLen={} page={} size={}",
-                    query == null ? 0 : query.length(), page, size);
-            throw new ConnectorTimeoutException(exception);
-        } catch (RestClientResponseException exception) {
-            HttpStatusCode status = exception.getStatusCode();
-            log.warn("library book connector http error: status={} queryLen={}",
-                    status.value(), query == null ? 0 : query.length());
-            if (status.is5xxServerError()) {
-                throw new ConnectorUnavailableException(exception);
+        // Same school host as the seat API: share its politeness limit and circuit breaker.
+        String body = pyxisResilience.read(() -> {
+            try {
+                return restClient.get()
+                        .uri(uri)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .header("Accept-Language", "ko")
+                        .retrieve()
+                        .body(String.class);
+            } catch (ResourceAccessException exception) {
+                log.warn("library book connector timeout/io: queryLen={} page={} size={}",
+                        query == null ? 0 : query.length(), page, size);
+                throw new ConnectorTimeoutException(exception);
+            } catch (RestClientResponseException exception) {
+                HttpStatusCode status = exception.getStatusCode();
+                log.warn("library book connector http error: status={} queryLen={}",
+                        status.value(), query == null ? 0 : query.length());
+                if (status.is5xxServerError()) {
+                    throw new ConnectorUnavailableException(exception);
+                }
+                if (status.value() == 429) {
+                    Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
+                            ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
+                    throw new ConnectorRateLimitedException(retryAfter, exception);
+                }
+                throw new ConnectorParseException(exception);
             }
-            if (status.value() == 429) {
-                Duration retryAfter = RetryAfter.parse(exception.getResponseHeaders() != null
-                        ? exception.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
-                throw new ConnectorRateLimitedException(retryAfter, exception);
-            }
-            throw new ConnectorParseException(exception);
-        }
+        });
 
         return parseBody(body, page, size);
     }
