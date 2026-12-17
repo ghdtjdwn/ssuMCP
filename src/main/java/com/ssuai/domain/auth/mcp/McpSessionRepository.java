@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -34,6 +35,14 @@ public interface McpSessionRepository extends JpaRepository<McpSessionEntity, St
             String oauthSubject,
             Instant now
     );
+
+    /** Live sessions bound to this OAuth subject, newest first; page past the ones to keep. */
+    @Query("select e.sessionId from McpSessionEntity e where e.oauthSubject = :oauthSubject"
+            + " and e.expiresAt > :now order by e.createdAt desc")
+    List<String> findLiveSessionIdsByOauthSubject(
+            @Param("oauthSubject") String oauthSubject,
+            @Param("now") Instant now,
+            Pageable page);
 
     int deleteByExpiresAtBefore(Instant now);
 

@@ -111,6 +111,56 @@ class NoticeServiceTests {
     }
 
     @Test
+    void pagesPastTheLiveCapAreRejectedWithoutFetchingTheSchoolSite() {
+        NoticeConnector connector = mock(NoticeConnector.class);
+        NoticeService capped = new NoticeService(
+                connector,
+                new MockDepartmentNoticeConnector(),
+                new NoticeListCache(Duration.ofMinutes(5), Clock.systemUTC(), 500),
+                noticeIndexRepository);
+
+        assertThatThrownBy(() -> capped.getRecentNotices(null, NoticeService.MAX_LIVE_PAGE + 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("page");
+        assertThatThrownBy(() -> capped.searchNotices("장학", null, NoticeService.MAX_LIVE_PAGE + 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("page");
+        org.mockito.Mockito.verifyNoInteractions(connector);
+    }
+
+    @Test
+    void liveFetchesPastTheConcurrentBoundAreRefusedAsBusy() throws Exception {
+        NoticeConnector connector = mock(NoticeConnector.class);
+        java.util.concurrent.CountDownLatch entered =
+                new java.util.concurrent.CountDownLatch(NoticeService.MAX_LIVE_FETCHES);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        when(connector.fetchNotices(any(), org.mockito.ArgumentMatchers.anyInt())).thenAnswer(invocation -> {
+            entered.countDown();
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return NoticeListResponse.of(List.of(), invocation.getArgument(1), 1);
+        });
+        NoticeService bounded = new NoticeService(
+                connector,
+                new MockDepartmentNoticeConnector(),
+                new NoticeListCache(Duration.ofMinutes(5), Clock.systemUTC(), 500),
+                noticeIndexRepository);
+        List<Thread> holders = IntStream.rangeClosed(1, NoticeService.MAX_LIVE_FETCHES)
+                .mapToObj(page -> Thread.ofVirtual().start(() -> bounded.getRecentNotices(null, page)))
+                .toList();
+        assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        assertThatThrownBy(() -> bounded.getNoticeDetail("https://scatch.ssu.ac.kr/notice/1"))
+                .isInstanceOf(com.ssuai.global.exception.ConnectorRateLimitedException.class);
+        verify(connector, org.mockito.Mockito.never()).fetchDetail(anyString());
+
+        release.countDown();
+        for (Thread holder : holders) {
+            holder.join(5_000);
+        }
+        assertThat(bounded.getRecentNotices(null, NoticeService.MAX_LIVE_FETCHES + 1).items()).isEmpty();
+    }
+
+    @Test
     void getRecentNoticesRejectsInvalidPage() {
         assertThatThrownBy(() -> service.getRecentNotices(null, -1))
                 .isInstanceOf(IllegalArgumentException.class)

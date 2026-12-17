@@ -2,7 +2,9 @@ package com.ssuai.domain.auth.mcp;
 
 import java.time.Clock;
 import java.util.EnumSet;
+import java.util.List;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +31,7 @@ public class McpSessionRevocationService {
     private final ActionService actionService;
     private final LibraryReservationIntentTransactions libraryIntents;
     private final LmsExportJobRepository exportJobs;
+    private final McpSessionRepository sessions;
     private final Clock clock;
 
     public McpSessionRevocationService(
@@ -38,6 +41,7 @@ public class McpSessionRevocationService {
             ActionService actionService,
             LibraryReservationIntentTransactions libraryIntents,
             LmsExportJobRepository exportJobs,
+            McpSessionRepository sessions,
             Clock clock) {
         this.authService = authService;
         this.stateStore = stateStore;
@@ -45,7 +49,22 @@ public class McpSessionRevocationService {
         this.actionService = actionService;
         this.libraryIntents = libraryIntents;
         this.exportJobs = exportJobs;
+        this.sessions = sessions;
         this.clock = clock;
+    }
+
+    /**
+     * Revokes the live sessions bound to {@code oauthSubject} past the newest {@code keep}, with
+     * their credential copies. One call drops at most {@code keep} sessions.
+     *
+     * @return how many sessions were revoked
+     */
+    @Transactional
+    public int revokeBeyondNewest(String oauthSubject, int keep) {
+        List<String> older = sessions.findLiveSessionIdsByOauthSubject(
+                oauthSubject, clock.instant(), PageRequest.of(1, keep));
+        older.forEach(sessionId -> authService.find(sessionId).ifPresent(this::revokeAll));
+        return older.size();
     }
 
     @Transactional

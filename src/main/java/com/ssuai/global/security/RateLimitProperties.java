@@ -23,6 +23,23 @@ public class RateLimitProperties {
     /** Max {@code POST /api/library/login} requests per IP per window. */
     private int loginPerMinute = 10;
 
+    /**
+     * Max {@code GET /api/auth/saint/sso-callback} and {@code /api/auth/lms/sso-callback} requests
+     * per IP per window, both together. Each one is a sign-in at the school, and anyone can send
+     * made-up tokens. A student signs in once, but many students share one campus NAT address and
+     * a refusal throws away their one-time SmartID token, so this is set well above the 10 of the
+     * password login. The school burst as a whole is bounded by the sign-in gate, not this.
+     */
+    private int ssoCallbackPerMinute = 60;
+
+    /**
+     * Max open {@code GET /api/library/seats/events} streams from one IP. Browsers connect
+     * directly, one stream per floor per visible tab, so a campus NAT address carries many
+     * students: this is a tenth of the 2,000-stream global cap. A refused stream only loses live
+     * updates; the page retries later and still refreshes seats on its own timer.
+     */
+    private int seatStreamsPerIp = 1000;
+
     /** Max {@code POST /api/chat} requests per IP per window. */
     private int chatPerMinute = 30;
 
@@ -110,6 +127,22 @@ public class RateLimitProperties {
 
     public void setLoginPerMinute(int loginPerMinute) {
         this.loginPerMinute = loginPerMinute;
+    }
+
+    public int getSsoCallbackPerMinute() {
+        return ssoCallbackPerMinute;
+    }
+
+    public void setSsoCallbackPerMinute(int ssoCallbackPerMinute) {
+        this.ssoCallbackPerMinute = ssoCallbackPerMinute;
+    }
+
+    public int getSeatStreamsPerIp() {
+        return seatStreamsPerIp;
+    }
+
+    public void setSeatStreamsPerIp(int seatStreamsPerIp) {
+        this.seatStreamsPerIp = seatStreamsPerIp;
     }
 
     public int getChatPerMinute() {

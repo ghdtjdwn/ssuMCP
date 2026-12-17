@@ -97,6 +97,11 @@ public class MealMcpTools {
                             + displayValue(date) + "'.",
                     exception);
         }
+        if (!MealService.isWithinLookupRange(parsed)) {
+            throw new IllegalArgumentException(
+                    "date: 오늘 기준 ±" + MealService.MAX_WEEKS_FROM_TODAY + "주 이내의 날짜만 조회할 수 있습니다. 받은 값: '"
+                            + displayValue(date) + "'.");
+        }
 
         return getMealInternal(parsed, restaurant);
     }

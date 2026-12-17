@@ -5,6 +5,7 @@ import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -34,15 +35,19 @@ class RateLimitFilterConfig {
             RateLimitProperties properties,
             ObjectMapper objectMapper,
             ObjectProvider<RedissonClient> redissonClientProvider,
-            RateLimitRedisMetrics redisMetrics) {
+            RateLimitRedisMetrics redisMetrics,
+            @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
 
         RedissonClient redissonClient = properties.isRedisEnabled() ? redissonClientProvider.getIfAvailable() : null;
 
-        log.info("Per-IP rate limiting active — login={}/window, chat={}/window, "
+        log.info("Per-IP rate limiting active — login={}/window, ssoCallback={}/window, seatStreamsPerIp={}, "
+                        + "chat={}/window, "
                         + "confirm={}/window, refresh={}/window, mcp={}/window, "
                         + "mcpConcurrency={}/{}, mcpAsyncLeaseTimeout={}, window={}, "
                         + "redisShared={}, trustedProxyCount={}",
                 properties.getLoginPerMinute(),
+                properties.getSsoCallbackPerMinute(),
+                properties.getSeatStreamsPerIp(),
                 properties.getChatPerMinute(),
                 properties.getConfirmPerMinute(),
                 properties.getRefreshPerMinute(),
@@ -54,7 +59,8 @@ class RateLimitFilterConfig {
                 redissonClient != null,
                 properties.getTrustedProxyCount());
 
-        RateLimitFilter filter = RateLimitFilter.forSharedRules(properties, redissonClient, redisMetrics, objectMapper);
+        RateLimitFilter filter = RateLimitFilter.forSharedRules(
+                properties, redissonClient, redisMetrics, objectMapper, frontendOrigin);
 
         FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
         registration.addUrlPatterns("/api/*", "/mcp", "/mcp/*");

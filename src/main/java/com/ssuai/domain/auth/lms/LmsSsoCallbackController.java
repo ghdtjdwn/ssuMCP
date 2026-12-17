@@ -15,7 +15,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.SchoolSignInGate;
 import com.ssuai.domain.auth.mcp.McpProviderType;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.LmsAuthFailedException;
 import com.ssuai.global.observability.AuthMetrics;
 
@@ -41,6 +43,7 @@ public class LmsSsoCallbackController {
     private final AuthProperties authProperties;
     private final AuthMetrics authMetrics;
     private final LmsLoginProfile loginProfile;
+    private final SchoolSignInGate signInGate;
     private final String frontendOrigin;
 
     public LmsSsoCallbackController(
@@ -48,6 +51,7 @@ public class LmsSsoCallbackController {
             AuthProperties authProperties,
             AuthMetrics authMetrics,
             LmsLoginProfile loginProfile,
+            SchoolSignInGate signInGate,
             @Value("${ssuai.frontend.origin:}") String frontendOrigin) {
         if (frontendOrigin == null || frontendOrigin.isBlank()) {
             throw new IllegalStateException(
@@ -57,6 +61,7 @@ public class LmsSsoCallbackController {
         this.authProperties = authProperties;
         this.authMetrics = authMetrics;
         this.loginProfile = loginProfile;
+        this.signInGate = signInGate;
         this.frontendOrigin = frontendOrigin;
     }
 
@@ -74,7 +79,7 @@ public class LmsSsoCallbackController {
             @RequestParam(required = false) String sToken,
             @RequestParam(required = false) String sIdno) {
         try {
-            LmsCookies cookies = lmsSsoService.authenticate(sToken, sIdno);
+            LmsCookies cookies = signInGate.run(() -> lmsSsoService.authenticate(sToken, sIdno));
             authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, true, sIdno, null,
                     loginProfile.of(cookies));
             return redirect(frontendReturn("lms_ok", "1"));
@@ -82,6 +87,10 @@ public class LmsSsoCallbackController {
             log.info("lms sso-callback auth failed: {}", exception.getMessage());
             authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, false);
             return redirect(frontendReturn("error", "lms_auth_failed"));
+        } catch (ConnectorRateLimitedException busy) {
+            log.info("lms sso-callback refused: too many sign-ins in progress");
+            authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, false);
+            return redirect(frontendReturn("error", "lms_unknown"));
         } catch (Exception exception) {
             log.warn("lms sso-callback unknown failure", exception);
             authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.WEB, false);

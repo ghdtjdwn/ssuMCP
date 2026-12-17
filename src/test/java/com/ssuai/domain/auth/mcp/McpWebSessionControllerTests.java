@@ -61,6 +61,9 @@ class McpWebSessionControllerTests {
     @MockitoBean
     private McpProviderCredentialService credentialService;
 
+    @MockitoBean
+    private McpSessionRevocationService revocationService;
+
     @Autowired
     McpWebSessionControllerTests(MockMvc mockMvc) {
         this.mockMvc = mockMvc;
@@ -167,6 +170,29 @@ class McpWebSessionControllerTests {
         verify(mcpAuthService, never()).linkProvider(eq(sessionId), eq(McpProviderType.SAINT), any());
         verify(mcpAuthService, never()).linkProvider(eq(sessionId), eq(McpProviderType.LMS), any());
         verify(mcpAuthService).linkProvider(eq(sessionId), eq(McpProviderType.LIBRARY), anyString());
+    }
+
+    @Test
+    void create_withJwt_dropsTheStudentsSessionsPastTheNewestTwenty() throws Exception {
+        when(mcpAuthService.createSession()).thenReturn(session("test-session-id"));
+
+        mockMvc.perform(post("/api/mcp/auth/web-session")
+                        .requestAttr(AuthAttributes.STUDENT_ID, "20241234"))
+                .andExpect(status().isCreated());
+
+        verify(revocationService).revokeBeyondNewest("20241234", 100);
+    }
+
+    @Test
+    void create_stillAnswersWhenOldSessionCleanupFails() throws Exception {
+        when(mcpAuthService.createSession()).thenReturn(session("test-session-id"));
+        when(revocationService.revokeBeyondNewest(anyString(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenThrow(new IllegalStateException("db down"));
+
+        mockMvc.perform(post("/api/mcp/auth/web-session")
+                        .requestAttr(AuthAttributes.STUDENT_ID, "20241234"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.mcpSessionId").value("test-session-id"));
     }
 
     @Test

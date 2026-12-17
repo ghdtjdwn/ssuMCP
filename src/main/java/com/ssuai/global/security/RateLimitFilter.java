@@ -20,6 +20,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import com.ssuai.global.response.ApiResponse;
 import com.ssuai.global.response.ErrorResponse;
@@ -36,6 +37,10 @@ import com.ssuai.global.response.ErrorResponse;
  *       to a paid provider).</li>
  *   <li>{@code POST/GET /mcp} — anonymous tool-call floods and long-lived
  *       Streamable HTTP SSE connections.</li>
+ *   <li>{@code GET /api/auth/saint|lms/sso-callback} — anyone can send made-up tokens and each
+ *       request is a sign-in at the school; a refusal redirects to the failed sign-in page.</li>
+ *   <li>{@code GET /api/library/seats/events} — open seat streams per IP, so one address cannot
+ *       take the whole stream cap.</li>
  * </ul>
  *
  * <h2>Why a servlet filter (not {@code @RestControllerAdvice})</h2>
@@ -65,13 +70,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final int DEFAULT_TRUSTED_PROXY_COUNT = 1;
 
     /**
-     * A single (path, limiter) rule. {@code streamLimiter}, when set, additionally bounds the
-     * long-lived listening GET streams per IP.
+     * A single (path, limiter) rule. {@code limiter} may be {@code null} for a rule that only bounds
+     * concurrency. {@code streamLimiter}, when set, additionally bounds the long-lived listening GET
+     * streams per IP. {@code filtersGet} applies the rule to GET as well as POST.
+     * {@code refusalRedirect}, when set, answers a refusal with a redirect to that page instead of
+     * a JSON 429, for routes a browser reaches by top-level navigation.
      */
     record Rule(String path, RateLimiterGate limiter, RequestConcurrencyLimiter concurrencyLimiter,
-            RequestConcurrencyLimiter streamLimiter) {
+            RequestConcurrencyLimiter streamLimiter, boolean filtersGet, String refusalRedirect) {
         Rule(String path, RateLimiterGate limiter) {
-            this(path, limiter, null, null);
+            this(path, limiter, null, null, false, null);
         }
     }
 
@@ -106,7 +114,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         // Streamable HTTP permits GET to hold an SSE stream open. DELETE must remain available
         // so clients can terminate sessions even after exhausting their request budget.
-        return !("GET".equalsIgnoreCase(request.getMethod()) && isMcpPath(request.getRequestURI()));
+        return !("GET".equalsIgnoreCase(request.getMethod()) && rule.filtersGet());
     }
 
     @Override
@@ -122,10 +130,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String clientIp = ClientIpResolver.resolve(request, trustedProxyCount);
-        IpRateLimiter.Outcome outcome = rule.limiter().tryAcquire(clientIp);
-        if (!outcome.allowed()) {
-            reject(response, outcome.retryAfterSeconds(), rule.path(), "rate");
-            return;
+        if (rule.limiter() != null) {
+            IpRateLimiter.Outcome outcome = rule.limiter().tryAcquire(clientIp);
+            if (!outcome.allowed()) {
+                reject(response, outcome.retryAfterSeconds(), rule, "rate");
+                return;
+            }
         }
 
         RequestConcurrencyLimiter concurrencyLimiter = rule.concurrencyLimiter();
@@ -136,14 +146,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
         RequestConcurrencyLimiter streamLimiter =
                 "GET".equalsIgnoreCase(request.getMethod()) ? rule.streamLimiter() : null;
         if (streamLimiter != null && !streamLimiter.tryAcquire(clientIp)) {
-            reject(response, 1L, rule.path(), "concurrency");
+            reject(response, 1L, rule, "concurrency");
             return;
         }
         if (!concurrencyLimiter.tryAcquire(clientIp)) {
             if (streamLimiter != null) {
                 streamLimiter.release(clientIp);
             }
-            reject(response, 1L, rule.path(), "concurrency");
+            reject(response, 1L, rule, "concurrency");
             return;
         }
         filterWithConcurrencyLease(
@@ -156,14 +166,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         streamLimiter.release(clientIp);
                     }
                 },
-                mcpAsyncLeaseTimeoutMillis);
+                // Other streams (seat SSE) keep the timeout their own emitter set.
+                isMcpPath(rule.path()) ? mcpAsyncLeaseTimeoutMillis : 0L);
     }
 
     private Rule matchingRule(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        if (path == null) {
-            return null;
-        }
+        // The decoded path handlers are matched on: with the raw URI, "/%6Dcp" reached /mcp unlimited.
+        String path = UrlPathHelper.defaultInstance.getPathWithinApplication(request);
         for (Rule rule : rules) {
             if (path.equals(rule.path())
                     || ("/mcp".equals(rule.path()) && path.startsWith("/mcp/"))) {
@@ -215,7 +224,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
                     public void onStartAsync(AsyncEvent event) {
                         try {
                             AsyncContext asyncContext = event.getAsyncContext();
-                            asyncContext.setTimeout(asyncLeaseTimeoutMillis);
+                            if (asyncLeaseTimeoutMillis > 0) {
+                                asyncContext.setTimeout(asyncLeaseTimeoutMillis);
+                            }
                             asyncContext.addListener(this);
                         } catch (IllegalStateException alreadyCompleted) {
                             releaseOnce.run();
@@ -228,7 +239,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
                     // Duration.ZERO. Override that infinite servlet timeout so a
                     // dead idle connection cannot retain this in-process lease
                     // forever. Synchronous initialize responses never enter here.
-                    asyncContext.setTimeout(asyncLeaseTimeoutMillis);
+                    if (asyncLeaseTimeoutMillis > 0) {
+                        asyncContext.setTimeout(asyncLeaseTimeoutMillis);
+                    }
                     asyncContext.addListener(listener);
                 } catch (IllegalStateException alreadyCompleted) {
                     // The async response completed between isAsyncStarted() and listener
@@ -242,12 +255,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private void reject(
             HttpServletResponse response,
             long retryAfterSeconds,
-            String matchedRoute,
+            Rule rule,
             String limitKind) throws IOException {
-        // matchedRoute comes from the static rule configuration, never the raw
-        // request URI. Client IP and attacker-controlled path data are omitted.
-        // limitKind (rate | concurrency) says which check refused the request.
-        log.warn("event=rate_limit_exceeded route={} rule={}", matchedRoute, limitKind);
+        // The route comes from the static rule configuration, never the raw
+        // request URI. Client IP and attacker-controlled path data (query tokens included) are
+        // omitted. limitKind (rate | concurrency) says which check refused the request.
+        log.warn("event=rate_limit_exceeded route={} rule={}", rule.path(), limitKind);
+        if (rule.refusalRedirect() != null) {
+            response.sendRedirect(rule.refusalRedirect());
+            return;
+        }
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");
@@ -301,7 +318,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 new Rule("/api/chat", new IpRateLimiter(chatLimit, window)),
                 new Rule("/api/library/reservations/confirm", new IpRateLimiter(confirmLimit, window)),
                 new Rule("/api/auth/refresh", new IpRateLimiter(refreshLimit, window)),
-                new Rule("/mcp", new IpRateLimiter(mcpLimit, window), mcpConcurrency, mcpStreams)),
+                new Rule("/mcp", new IpRateLimiter(mcpLimit, window), mcpConcurrency, mcpStreams, true, null)),
                 objectMapper, DEFAULT_TRUSTED_PROXY_COUNT, mcpAsyncLeaseTimeout);
     }
 
@@ -317,16 +334,33 @@ public class RateLimitFilter extends OncePerRequestFilter {
             RateLimitProperties properties,
             RedissonClient redissonClient,
             RateLimitRedisMetrics redisMetrics,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            String frontendOrigin) {
         Duration window = properties.getWindow();
         RequestConcurrencyLimiter mcpConcurrency = new RequestConcurrencyLimiter(
                 properties.getMcpConcurrentPerIp(), properties.getMcpConcurrentGlobal());
         RequestConcurrencyLimiter mcpStreams = new RequestConcurrencyLimiter(
                 Math.min(properties.getMcpStreamsPerIp(), properties.getMcpConcurrentGlobal()),
                 properties.getMcpConcurrentGlobal());
+        // Both password logins share one bucket per IP: the MCP library form takes the same
+        // student id and password as the web library login.
+        RateLimiterGate login =
+                new SharedIpRateLimiter(redissonClient, "login", properties.getLoginPerMinute(), window, redisMetrics);
+        // Both SmartID callbacks share one bucket per IP; each request is a sign-in at the school.
+        RateLimiterGate ssoCallback = new SharedIpRateLimiter(
+                redissonClient, "sso-callback", properties.getSsoCallbackPerMinute(), window, redisMetrics);
+        // Per IP only: the seat registry owns the global stream cap (ssuai.library.seat-events.max-streams).
+        RequestConcurrencyLimiter seatStreams =
+                new RequestConcurrencyLimiter(properties.getSeatStreamsPerIp(), Integer.MAX_VALUE);
+        String failedSignIn = frontendOrigin + "/auth/return?error=";
         return new RateLimitFilter(List.of(
-                new Rule("/api/library/login",
-                        new SharedIpRateLimiter(redissonClient, "login", properties.getLoginPerMinute(), window, redisMetrics)),
+                new Rule("/api/library/login", login),
+                new Rule("/api/mcp/auth/library/callback", login),
+                new Rule("/api/auth/saint/sso-callback", ssoCallback, null, null, true,
+                        failedSignIn + "portal_unavailable"),
+                new Rule("/api/auth/lms/sso-callback", ssoCallback, null, null, true,
+                        failedSignIn + "lms_unknown"),
+                new Rule("/api/library/seats/events", null, seatStreams, null, true, null),
                 new Rule("/api/chat",
                         new SharedIpRateLimiter(redissonClient, "chat", properties.getChatPerMinute(), window, redisMetrics)),
                 new Rule("/api/library/reservations/confirm",
@@ -335,7 +369,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         new SharedIpRateLimiter(redissonClient, "refresh", properties.getRefreshPerMinute(), window, redisMetrics)),
                 new Rule("/mcp",
                         new SharedIpRateLimiter(redissonClient, "mcp", properties.getMcpPerMinute(), window, redisMetrics),
-                        mcpConcurrency, mcpStreams)),
+                        mcpConcurrency, mcpStreams, true, null)),
                 objectMapper,
                 properties.getTrustedProxyCount(),
                 properties.getMcpAsyncLeaseTimeout());

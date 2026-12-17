@@ -31,6 +31,7 @@ public class MealService {
     private static final Logger log = LoggerFactory.getLogger(MealService.class);
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
     static final Duration FAILURE_TTL = Duration.ofMinutes(2);
+    public static final int MAX_WEEKS_FROM_TODAY = 9;
 
     private final MealConnector mealConnector;
     private final Executor mealFanOutExecutor;
@@ -51,6 +52,17 @@ public class MealService {
         this.mealFanOutExecutor = mealFanOutExecutor;
         this.cache = cache;
         this.fetches = SingleFlightCache.lruBounded("meal fetch", FAILURE_TTL, clock, 256);
+    }
+
+    /**
+     * Whether {@code date} is within the range the REST and MCP adapters accept. An uncached day costs
+     * one school request per restaurant and stays in {@link WeeklyMealCache} until it is in the past.
+     * 9 weeks from today covers every weekday of the ±8-week Monday range of the weekly tools (ADR 0046).
+     */
+    public static boolean isWithinLookupRange(LocalDate date) {
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+        return !date.isBefore(today.minusWeeks(MAX_WEEKS_FROM_TODAY))
+                && !date.isAfter(today.plusWeeks(MAX_WEEKS_FROM_TODAY));
     }
 
     public MealResponse getTodayMeal() {

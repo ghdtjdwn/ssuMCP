@@ -62,6 +62,37 @@ class McpSessionRevocationIntegrationTests {
     }
 
     @Test
+    void sessionsOfOneSubjectPastTheNewestAreRevokedWithTheirCredentials() {
+        java.util.List<McpAuthSession> created = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            McpAuthSession session = authService.createSession();
+            authService.bindOrVerifyOauthSubject(session.id(), "20241234");
+            String credentialKey = "lms-copy-" + i;
+            lmsSessions.putForSession(credentialKey, "20241234", new LmsCookies("xn_api_token=synthetic"));
+            authService.linkProvider(session.id(), McpProviderType.LMS, credentialKey);
+            McpSessionEntity entity = sessionRepository.findById(session.id().value()).orElseThrow();
+            entity.setCreatedAt(Instant.now().minusSeconds(60L * (5 - i)));  // i = 4 is the newest
+            sessionRepository.save(entity);
+            created.add(session);
+        }
+        McpAuthSession otherStudent = authService.createSession();
+        authService.bindOrVerifyOauthSubject(otherStudent.id(), "20249999");
+
+        assertThat(revocationService.revokeBeyondNewest("20241234", 3)).isEqualTo(2);
+
+        assertThat(authService.find(created.get(0).id().value())).isEmpty();
+        assertThat(authService.find(created.get(1).id().value())).isEmpty();
+        assertThat(lmsSessions.cookies("lms-copy-0")).isEmpty();
+        assertThat(lmsSessions.cookies("lms-copy-1")).isEmpty();
+        for (int i = 2; i < 5; i++) {
+            assertThat(authService.find(created.get(i).id().value())).isPresent();
+        }
+        assertThat(lmsSessions.cookies("lms-copy-4")).isPresent();
+        assertThat(authService.find(otherStudent.id().value())).isPresent();
+        assertThat(revocationService.revokeBeyondNewest("20241234", 3)).isZero();
+    }
+
+    @Test
     void libraryLogoutRevokesPendingActionWaitAndCredentialGeneration() {
         McpAuthSession session = authService.createSession();
         String owner = session.id().value();

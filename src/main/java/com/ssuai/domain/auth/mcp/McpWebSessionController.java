@@ -55,8 +55,18 @@ public class McpWebSessionController {
     private final LibrarySessionKeyResolver librarySessionKeyResolver;
     private final SaintSessionStore saintSessionStore;
     private final LmsSessionStore lmsSessionStore;
+    /**
+     * Live web sessions kept per signed-in student. The page creates one on every load and keeps
+     * none across reloads, and each one carries copies of the u-SAINT/LMS sessions for 7 days, so a
+     * loop of calls would otherwise store rows without bound. Revoking a session also cancels the
+     * waiting reservations started from it, so the cap is far above a week of ordinary page loads:
+     * the session it drops is then days old.
+     */
+    static final int MAX_WEB_SESSIONS_PER_STUDENT = 100;
+
     private final McpProviderCredentialService credentialService;
     private final AccessIdentity accessIdentity;
+    private final McpSessionRevocationService revocationService;
 
     public McpWebSessionController(
             McpAuthService mcpAuthService,
@@ -65,7 +75,8 @@ public class McpWebSessionController {
             SaintSessionStore saintSessionStore,
             LmsSessionStore lmsSessionStore,
             McpProviderCredentialService credentialService,
-            AccessIdentity accessIdentity) {
+            AccessIdentity accessIdentity,
+            McpSessionRevocationService revocationService) {
         this.mcpAuthService = mcpAuthService;
         this.librarySessionStore = librarySessionStore;
         this.librarySessionKeyResolver = librarySessionKeyResolver;
@@ -73,6 +84,7 @@ public class McpWebSessionController {
         this.lmsSessionStore = lmsSessionStore;
         this.credentialService = credentialService;
         this.accessIdentity = accessIdentity;
+        this.revocationService = revocationService;
     }
 
     @PostMapping
@@ -141,6 +153,12 @@ public class McpWebSessionController {
         if (studentId != null) {
             // Tool calls on this session (the chat agent's) then carry the person's access ref (ADR 0107).
             accessIdentity.linkMcpSession(sessionId.value(), studentId);
+            try {
+                revocationService.revokeBeyondNewest(studentId, MAX_WEB_SESSIONS_PER_STUDENT);
+            } catch (RuntimeException cleanupFailure) {
+                // The new session is already issued; the next call retries the cleanup.
+                log.warn("web-session: old session cleanup failed session={}", sessionId.fingerprint(), cleanupFailure);
+            }
         }
         log.debug(
                 "web-session: created session={} linkedProviders={} availableProviders={} providerHealth={}",

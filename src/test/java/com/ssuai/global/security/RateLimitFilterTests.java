@@ -56,6 +56,16 @@ class RateLimitFilterTests {
         assertThat(fire(filter, post("/api/library/login", "1.2.3.4"))).isEqualTo(HttpStatus.OK.value());
     }
 
+    @Test
+    void percentEncodedSpellingOfALimitedPathIsLimitedToo() throws Exception {
+        RateLimitFilter filter = filter();
+        // Handlers match the decoded path: "/api/library/logi%6E" is the same endpoint.
+        fire(filter, post("/api/library/logi%6E", "1.2.3.4"));
+        fire(filter, post("/api/library/login", "1.2.3.4"));
+        assertThat(fire(filter, post("/api/library/%6Cogin", "1.2.3.4")))
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+    }
+
     // --- exceeding the per-IP limit → 429 + Retry-After --------------------
 
     @Test
@@ -324,6 +334,92 @@ class RateLimitFilterTests {
 
         assertThat(fire(filter, post("/mcp", "8.8.4.4")))
                 .isEqualTo(HttpStatus.OK.value());
+    }
+
+    // --- production rule set (forSharedRules without Redis = per-pod counters) ---------
+
+    private static final String FRONTEND = "https://ssuai.example";
+
+    private static RateLimitFilter sharedFilter(RateLimitProperties properties) {
+        return RateLimitFilter.forSharedRules(properties, null, new RateLimitRedisMetrics(), MAPPER, FRONTEND);
+    }
+
+    private static MockHttpServletRequest get(String uri, String xff) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
+        request.setRemoteAddr("10.0.0.1");
+        request.addHeader(ClientIpResolver.X_FORWARDED_FOR, xff);
+        return request;
+    }
+
+    @Test
+    void ssoCallbacksShareOnePerIpBucketAndARefusalGoesToTheFailedSignInPage() throws Exception {
+        RateLimitProperties properties = new RateLimitProperties();
+        properties.setSsoCallbackPerMinute(2);
+        RateLimitFilter filter = sharedFilter(properties);
+        MockFilterChain reached = new MockFilterChain();
+
+        filter.doFilter(get("/api/auth/saint/sso-callback", "8.8.8.8"), new MockHttpServletResponse(), reached);
+        assertThat(fire(filter, get("/api/auth/lms/sso-callback", "8.8.8.8"))).isEqualTo(HttpStatus.OK.value());
+
+        MockHttpServletResponse saintRefused = new MockHttpServletResponse();
+        MockFilterChain notReached = new MockFilterChain();
+        filter.doFilter(get("/api/auth/saint/sso-callback", "8.8.8.8"), saintRefused, notReached);
+        assertThat(notReached.getRequest()).isNull();
+        assertThat(saintRefused.getStatus()).isEqualTo(HttpStatus.FOUND.value());
+        assertThat(saintRefused.getRedirectedUrl()).isEqualTo(FRONTEND + "/auth/return?error=portal_unavailable");
+
+        MockHttpServletResponse lmsRefused = new MockHttpServletResponse();
+        filter.doFilter(get("/api/auth/lms/sso-callback", "8.8.8.8"), lmsRefused, new MockFilterChain());
+        assertThat(lmsRefused.getRedirectedUrl()).isEqualTo(FRONTEND + "/auth/return?error=lms_unknown");
+
+        // Another address keeps its own budget.
+        assertThat(fire(filter, get("/api/auth/saint/sso-callback", "9.9.9.9"))).isEqualTo(HttpStatus.OK.value());
+    }
+
+    @Test
+    void mcpLibraryPasswordCallbackSharesTheLibraryLoginBucket() throws Exception {
+        RateLimitProperties properties = new RateLimitProperties();
+        properties.setLoginPerMinute(2);
+        RateLimitFilter filter = sharedFilter(properties);
+
+        assertThat(fire(filter, post("/api/library/login", "8.8.8.8"))).isEqualTo(HttpStatus.OK.value());
+        assertThat(fire(filter, post("/api/mcp/auth/library/callback", "8.8.8.8"))).isEqualTo(HttpStatus.OK.value());
+        assertThat(fire(filter, post("/api/mcp/auth/library/callback", "8.8.8.8")))
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+    }
+
+    @Test
+    void seatStreamsHaveAPerIpOpenCapReleasedOnEveryEnd() throws Exception {
+        RateLimitProperties properties = new RateLimitProperties();
+        properties.setSeatStreamsPerIp(1);
+        RateLimitFilter filter = sharedFilter(properties);
+
+        for (String end : java.util.List.of("complete", "timeout", "error")) {
+            MockHttpServletRequest stream = get("/api/library/seats/events", "8.8.8.8");
+            stream.setAsyncSupported(true);
+            MockHttpServletResponse streamResponse = new MockHttpServletResponse();
+            filter.doFilter(stream, streamResponse, (request, response) -> {
+                ((HttpServletRequest) request).startAsync().setTimeout(55_000L);
+            });
+            // The stream keeps the timeout its emitter set; only /mcp gets the lease timeout.
+            assertThat(stream.getAsyncContext().getTimeout()).isEqualTo(55_000L);
+
+            assertThat(fire(filter, get("/api/library/seats/events", "8.8.8.8")))
+                    .isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+            assertThat(fire(filter, get("/api/library/seats/events", "9.9.9.9"))).isEqualTo(HttpStatus.OK.value());
+
+            MockAsyncContext asyncContext = (MockAsyncContext) stream.getAsyncContext();
+            AsyncEvent event = new AsyncEvent(asyncContext, stream, streamResponse);
+            for (var listener : asyncContext.getListeners()) {
+                switch (end) {
+                    case "complete" -> listener.onComplete(event);
+                    case "timeout" -> listener.onTimeout(event);
+                    default -> listener.onError(event);
+                }
+            }
+
+            assertThat(fire(filter, get("/api/library/seats/events", "8.8.8.8"))).isEqualTo(HttpStatus.OK.value());
+        }
     }
 
     // --- X-Forwarded-For resolution (right-trusted-hop): see ClientIpResolverTests

@@ -9,10 +9,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.ssuai.domain.auth.SchoolSignInGate;
 import com.ssuai.domain.saint.connector.RusaintAuthenticatedSession;
 import com.ssuai.domain.saint.connector.RusaintClient;
 import com.ssuai.domain.saint.connector.RusaintClientException;
@@ -22,6 +25,7 @@ import com.ssuai.domain.saint.dto.GradesResponse;
 import com.ssuai.domain.saint.dto.ScheduleResponse;
 import com.ssuai.domain.saint.dto.ScholarshipEntry;
 import com.ssuai.global.exception.SaintAuthFailedException;
+import com.ssuai.global.exception.SaintPortalUnavailableException;
 
 class SaintSsoServiceTests {
 
@@ -39,7 +43,30 @@ class SaintSsoServiceTests {
         sessionStore = new SaintSessionStore(
                 sessionProps, Clock.fixed(T0, ZoneOffset.UTC), new SecureRandom());
         rusaintClient = new StubRusaintClient();
-        service = new SaintSsoService(sessionStore, rusaintClient);
+        service = new SaintSsoService(sessionStore, rusaintClient, new SchoolSignInGate(8, Duration.ofSeconds(5)));
+    }
+
+    @Test
+    void signInPastTheConcurrentBoundIsRefusedWithoutCallingTheSchool() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        rusaintClient.entered = entered;
+        rusaintClient.release = release;
+        SaintSsoService gated = new SaintSsoService(
+                sessionStore, rusaintClient, new SchoolSignInGate(1, Duration.ofMillis(50)));
+        Thread first = Thread.ofVirtual().start(() -> gated.authenticate("first", "20231234"));
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+
+        assertThatThrownBy(() -> gated.authenticate("second", "20239999"))
+                .isInstanceOf(SaintPortalUnavailableException.class);
+        assertThat(rusaintClient.callCount).isEqualTo(1);
+
+        release.countDown();
+        first.join(5_000);
+        rusaintClient.entered = null;
+        rusaintClient.release = null;
+        gated.authenticate("third", "20239999");
+        assertThat(rusaintClient.callCount).isEqualTo(2);
     }
 
     @Test
@@ -86,12 +113,22 @@ class SaintSsoServiceTests {
         private boolean fail;
         private String lastStudentId;
         private String lastToken;
+        private volatile CountDownLatch entered;
+        private volatile CountDownLatch release;
 
         @Override
         public RusaintAuthenticatedSession authenticateWithToken(String studentId, String ssoToken) {
             callCount++;
             lastStudentId = studentId;
             lastToken = ssoToken;
+            if (entered != null) {
+                entered.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             if (fail) {
                 throw new RusaintClientException("stub failure", new RuntimeException("upstream"));
             }

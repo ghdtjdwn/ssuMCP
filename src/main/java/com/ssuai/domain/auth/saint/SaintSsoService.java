@@ -4,10 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import com.ssuai.domain.auth.SchoolSignInGate;
 import com.ssuai.domain.saint.connector.RusaintAuthenticatedSession;
 import com.ssuai.domain.saint.connector.RusaintClient;
 import com.ssuai.domain.saint.connector.RusaintClientException;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 import com.ssuai.global.exception.SaintAuthFailedException;
+import com.ssuai.global.exception.SaintPortalUnavailableException;
 
 /**
  * Confirms a SSU student's identity through rusaint using the one-shot SmartID
@@ -33,10 +36,12 @@ public class SaintSsoService {
 
     private final SaintSessionStore sessionStore;
     private final RusaintClient rusaintClient;
+    private final SchoolSignInGate signInGate;
 
-    public SaintSsoService(SaintSessionStore sessionStore, RusaintClient rusaintClient) {
+    public SaintSsoService(SaintSessionStore sessionStore, RusaintClient rusaintClient, SchoolSignInGate signInGate) {
         this.sessionStore = sessionStore;
         this.rusaintClient = rusaintClient;
+        this.signInGate = signInGate;
     }
 
     public UsaintAuthResult authenticate(String sToken, String sIdno) {
@@ -58,7 +63,7 @@ public class SaintSsoService {
 
         try {
             RusaintAuthenticatedSession session =
-                    rusaintClient.authenticateWithToken(sIdno.trim(), sToken);
+                    signInGate.run(() -> rusaintClient.authenticateWithToken(sIdno.trim(), sToken));
             String credentialKey = ownerSessionKey == null || ownerSessionKey.isBlank()
                     ? session.studentId()
                     : ownerSessionKey;
@@ -73,6 +78,9 @@ public class SaintSsoService {
                     session.enrollmentStatus());
         } catch (RusaintClientException exception) {
             throw new SaintAuthFailedException("rusaint token authentication failed", exception);
+        } catch (ConnectorRateLimitedException busy) {
+            // Both callbacks answer this with their "try again later" page.
+            throw new SaintPortalUnavailableException("too many sign-ins in progress", busy);
         }
     }
 }

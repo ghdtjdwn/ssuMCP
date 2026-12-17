@@ -29,9 +29,6 @@ public class MealController {
 
     private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
     private static final int ISO_DATE_LENGTH = 10;
-    // An uncached week costs 7 sequential school fetches. 9 weeks from today covers every weekday of the
-    // ±8-week Monday range that MealMcpTools.clampWeekOffset allows (ADR 0046).
-    private static final int MAX_WEEKS_FROM_TODAY = 9;
 
     private final MealService mealService;
     private final WeeklyMealService weeklyMealService;
@@ -72,10 +69,10 @@ public class MealController {
                     "startDate는 yyyy-MM-dd 형식이어야 합니다. 받은 값: '" + startDate + "'.",
                     exception);
         }
-        LocalDate today = LocalDate.now(SEOUL_ZONE);
-        if (parsed.isBefore(today.minusWeeks(MAX_WEEKS_FROM_TODAY)) || parsed.isAfter(today.plusWeeks(MAX_WEEKS_FROM_TODAY))) {
+        if (!MealService.isWithinLookupRange(parsed)) {
             throw new IllegalArgumentException(
-                    "startDate는 오늘 기준 ±" + MAX_WEEKS_FROM_TODAY + "주 이내여야 합니다. 받은 값: '" + startDate + "'.");
+                    "startDate는 오늘 기준 ±" + MealService.MAX_WEEKS_FROM_TODAY + "주 이내여야 합니다. 받은 값: '"
+                            + startDate + "'.");
         }
         return parsed;
     }

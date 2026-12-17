@@ -4,6 +4,9 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +26,7 @@ import com.ssuai.domain.notice.entity.NoticeIndexEntry;
 import com.ssuai.domain.notice.repository.NoticeIndexRepository;
 import com.ssuai.global.cache.SingleFlightCache;
 import com.ssuai.global.exception.ConnectorException;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
 
 @Service
 public class NoticeService {
@@ -38,12 +42,27 @@ public class NoticeService {
     static final Duration DEPARTMENT_TTL = Duration.ofMinutes(20);
     static final Duration DEPARTMENT_FAILURE_TTL = Duration.ofMinutes(2);
     private static final int DEPARTMENT_PAGE_SIZE = 10;
+    /**
+     * Each new list/search page is a new cache key and a fetch of the school site. The board's real
+     * depth is unknown; people do not page past a few pages, so 50 only stops walking the board.
+     */
+    static final int MAX_LIVE_PAGE = 50;
+    /**
+     * School-site fetches in flight, all users together. One takes 0.3 to 1.2 s of politeness delay
+     * plus up to 8 s of waiting and holds a request thread. A notice body is not cached, so readers
+     * of different notices each need a place: past this a fetch waits 2 s for one, then is refused
+     * as busy (the web retries a busy answer by itself).
+     */
+    static final int MAX_LIVE_FETCHES = 8;
+    private static final Duration LIVE_FETCH_WAIT = Duration.ofSeconds(2);
+    private static final Duration LIVE_FETCH_RETRY_AFTER = Duration.ofSeconds(2);
 
     private final NoticeConnector connector;
     private final DepartmentNoticeConnector departmentConnector;
     private final NoticeListCache cache;
     private final NoticeIndexRepository noticeIndexRepository;
     private final SingleFlightCache<String, DepartmentOutcome> departmentCache;
+    private final Semaphore liveFetches = new Semaphore(MAX_LIVE_FETCHES);
 
     @Autowired
     public NoticeService(
@@ -68,11 +87,11 @@ public class NoticeService {
     }
 
     public NoticeListResponse getRecentNotices(String category, Integer page) {
-        int effectivePage = requirePage(page);
+        int effectivePage = requireLivePage(page);
         String cat = normalizeCategory(category);
         return cache.get(
                 NoticeListCache.Key.forList(cat, effectivePage),
-                () -> connector.fetchNotices(cat, effectivePage));
+                () -> live(() -> connector.fetchNotices(cat, effectivePage)));
     }
 
     public NoticeListResponse searchNotices(String keyword, String category, Integer page) {
@@ -84,7 +103,7 @@ public class NoticeService {
             throw new IllegalArgumentException(
                     "검색어는 " + MAX_KEYWORD_LENGTH + "자 이하로 입력해 주세요.");
         }
-        int effectivePage = requirePage(page);
+        int effectivePage = requireLivePage(page);
         String cat = normalizeCategory(category);
 
         // Use local index when populated for date-ranked results; fall back to
@@ -94,7 +113,7 @@ public class NoticeService {
         }
         return cache.get(
                 NoticeListCache.Key.forSearch(trimmed, cat, effectivePage),
-                () -> connector.searchNotices(trimmed, cat, effectivePage));
+                () -> live(() -> connector.searchNotices(trimmed, cat, effectivePage)));
     }
 
     private NoticeListResponse searchFromIndex(String keyword, String category, int page) {
@@ -130,7 +149,24 @@ public class NoticeService {
         }
         String trimmed = url.trim();
         requireAllowedNoticeHost(trimmed);
-        return connector.fetchDetail(trimmed);
+        return live(() -> connector.fetchDetail(trimmed));
+    }
+
+    /** Runs one school-site fetch, or refuses as busy when no place frees up within the wait. */
+    private <T> T live(Supplier<T> fetch) {
+        try {
+            if (!liveFetches.tryAcquire(LIVE_FETCH_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new ConnectorRateLimitedException(LIVE_FETCH_RETRY_AFTER, null);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new ConnectorRateLimitedException(LIVE_FETCH_RETRY_AFTER, interrupted);
+        }
+        try {
+            return fetch.get();
+        } finally {
+            liveFetches.release();
+        }
     }
 
     /**
@@ -219,6 +255,14 @@ public class NoticeService {
             throw new IllegalArgumentException("지원하지 않는 공지 카테고리입니다: " + normalized);
         }
         return normalized;
+    }
+
+    private static int requireLivePage(Integer page) {
+        int effectivePage = requirePage(page);
+        if (effectivePage > MAX_LIVE_PAGE) {
+            throw new IllegalArgumentException("page는 " + MAX_LIVE_PAGE + " 이하여야 합니다.");
+        }
+        return effectivePage;
     }
 
     private static int requirePage(Integer page) {
