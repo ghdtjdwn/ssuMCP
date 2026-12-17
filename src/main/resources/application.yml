@@ -251,6 +251,9 @@ ssuai:
     # The global cap stays under the 200 Tomcat threads so REST and login callbacks keep room.
     mcp-per-minute: ${SSUAI_RATELIMIT_MCP_PER_MINUTE:600}
     mcp-concurrent-per-ip: ${SSUAI_RATELIMIT_MCP_CONCURRENT_PER_IP:16}
+    # Live MCP transport sessions one IP may hold (0 = no cap): a quarter of the 20,000 pool, so
+    # one address cannot fill it and lock every other client out for the 24 h idle timeout.
+    mcp-sessions-per-ip: ${SSUAI_RATELIMIT_MCP_SESSIONS_PER_IP:5000}
     mcp-streams-per-ip: ${SSUAI_RATELIMIT_MCP_STREAMS_PER_IP:4}
     mcp-concurrent-global: ${SSUAI_RATELIMIT_MCP_CONCURRENT_GLOBAL:160}
     # The WebMVC MCP SDK creates SSE requests with no servlet timeout. Bound the

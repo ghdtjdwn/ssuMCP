@@ -35,10 +35,19 @@ public class RateLimitProperties {
     /**
      * Max open {@code GET /api/library/seats/events} streams from one IP. Browsers connect
      * directly, one stream per floor per visible tab, so a campus NAT address carries many
-     * students: this is a tenth of the 2,000-stream global cap. A refused stream only loses live
+     * students: this is half of the 2,000-stream global cap. A refused stream only loses live
      * updates; the page retries later and still refreshes seats on its own timer.
      */
     private int seatStreamsPerIp = 1000;
+
+    /**
+     * Max live MCP transport sessions one IP may hold; 0 turns the cap off. The transport pool is
+     * 20,000 and an unclosed session stays for the idle timeout (24 h), so without a share per
+     * address one address could fill the pool and lock every other client out. A quarter of the
+     * pool: all clients together opened under 1,000 sessions in the week before launch, and the
+     * chat agent and the big AI tools each arrive from few addresses.
+     */
+    private int mcpSessionsPerIp = 5000;
 
     /** Max {@code POST /api/chat} requests per IP per window. */
     private int chatPerMinute = 30;
@@ -143,6 +152,14 @@ public class RateLimitProperties {
 
     public void setSeatStreamsPerIp(int seatStreamsPerIp) {
         this.seatStreamsPerIp = seatStreamsPerIp;
+    }
+
+    public int getMcpSessionsPerIp() {
+        return mcpSessionsPerIp;
+    }
+
+    public void setMcpSessionsPerIp(int mcpSessionsPerIp) {
+        this.mcpSessionsPerIp = mcpSessionsPerIp;
     }
 
     public int getChatPerMinute() {
