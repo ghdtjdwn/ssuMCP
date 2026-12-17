@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ssuai.domain.auth.AuthExchangeCodeStore;
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.WebLoginState;
 import com.ssuai.domain.auth.lms.LmsCookies;
 import com.ssuai.domain.auth.lms.LmsSsoService;
 import com.ssuai.domain.auth.mcp.McpProviderType;
@@ -99,9 +100,21 @@ public class SaintSsoCallbackController {
     }
 
     @GetMapping("/sso-init")
-    public ResponseEntity<Void> ssoInit() {
-        authMetrics.start(McpProviderType.SAINT, AuthMetrics.Channel.WEB);
+    public ResponseEntity<Void> ssoInit(@RequestParam(required = false) String state) {
         String callback = authProperties.getApiBaseUrl() + "/api/auth/saint/sso-callback";
+        if (authProperties.isWebLoginStateRequired()) {
+            if (state == null || state.isBlank()) {
+                // The link was followed before the login page's script ran: the page starts again.
+                return ResponseEntity.status(HttpStatus.FOUND)
+                        .location(URI.create(frontendOrigin + "/auth/login?restart=1")).build();
+            }
+            if (!WebLoginState.wellFormed(state)) {
+                return ResponseEntity.status(HttpStatus.FOUND)
+                        .location(frontendReturn("error", "login_restart")).build();
+            }
+            callback += "?state=" + state;
+        }
+        authMetrics.start(McpProviderType.SAINT, AuthMetrics.Channel.WEB);
         String encoded = URLEncoder.encode(callback, StandardCharsets.UTF_8);
         URI redirect = URI.create(
                 authProperties.getSmartidSsoUrl() + "?apiReturnUrl=" + encoded);
@@ -110,8 +123,21 @@ public class SaintSsoCallbackController {
 
     @GetMapping("/sso-callback")
     public ResponseEntity<String> ssoCallback(
-            @RequestParam(required = false) String sToken,
-            @RequestParam(required = false) String sIdno) {
+            @RequestParam(name = "sToken", required = false) String rawToken,
+            @RequestParam(name = "sIdno", required = false) String rawIdno,
+            @RequestParam(required = false) String state) {
+        // Always untangled: a login started before the switch was turned off still returns with a state.
+        WebLoginState.Return returned = WebLoginState.untangle(state, rawToken, rawIdno);
+        String sToken = returned.sToken();
+        String sIdno = returned.sIdno();
+        boolean required = authProperties.isWebLoginStateRequired();
+        if (required && !WebLoginState.wellFormed(returned.state())) {
+            // Before the one-shot SmartID token is spent on a login no browser could redeem.
+            log.warn("event=web_login_callback_refused reason={}", state == null ? "no_state" : "bad_state");
+            authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, false);
+            return htmlRedirect(frontendReturn("error", "login_restart"));
+        }
+        String loginState = required ? returned.state() : null;
         try {
             UsaintAuthResult identity = saintSsoService.authenticate(sToken, sIdno);
             Student student = studentService.upsertOnLogin(
@@ -126,7 +152,7 @@ public class SaintSsoCallbackController {
             // a valid exchange code; only LMS-specific cards degrade.
             lmsSignOn(sToken, sIdno);
 
-            String code = authExchangeCodeStore.issue(student.getStudentId());
+            String code = authExchangeCodeStore.issue(student.getStudentId(), loginState);
             authMetrics.result(McpProviderType.SAINT, AuthMetrics.Channel.WEB, true, identity.studentId(), null);
             return htmlRedirect(frontendReturn("code", code));
         } catch (SaintAuthFailedException exception) {

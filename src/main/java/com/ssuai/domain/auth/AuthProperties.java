@@ -40,6 +40,13 @@ public class AuthProperties {
      */
     private Duration exchangeCodeTtl = Duration.ofSeconds(120);
 
+    /**
+     * Whether a web u-SAINT login must carry the {@code state} of the browser that started it
+     * (ADR 0112). False restores the login as it was before: the switch to pull if the school's
+     * sign-in ever stops returning our {@code state}.
+     */
+    private boolean webLoginStateRequired = true;
+
     public String getApiBaseUrl() {
         return apiBaseUrl;
     }
@@ -78,6 +85,14 @@ public class AuthProperties {
 
     public void setExchangeCodeTtl(Duration exchangeCodeTtl) {
         this.exchangeCodeTtl = exchangeCodeTtl;
+    }
+
+    public boolean isWebLoginStateRequired() {
+        return webLoginStateRequired;
+    }
+
+    public void setWebLoginStateRequired(boolean webLoginStateRequired) {
+        this.webLoginStateRequired = webLoginStateRequired;
     }
 
     /**

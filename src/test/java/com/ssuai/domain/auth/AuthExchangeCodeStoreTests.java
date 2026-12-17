@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -34,10 +35,10 @@ class AuthExchangeCodeStoreTests {
         AuthExchangeCodeStore store = new AuthExchangeCodeStore(
                 propertiesWithTtl(Duration.ofSeconds(120)), Clock.fixed(T0, ZoneOffset.UTC));
 
-        String code = store.issue("20231234");
+        String code = store.issue("20231234", null);
 
         assertThat(code).isNotBlank();
-        assertThat(store.consume(code)).contains("20231234");
+        assertThat(store.consume(code)).contains(new AuthExchangeCodeStore.Issued("20231234", null));
         // Single-use: a second consume of the same code must be empty.
         assertThat(store.consume(code)).isEmpty();
     }
@@ -47,8 +48,8 @@ class AuthExchangeCodeStoreTests {
         AuthExchangeCodeStore store = new AuthExchangeCodeStore(
                 propertiesWithTtl(Duration.ofSeconds(120)), Clock.fixed(T0, ZoneOffset.UTC));
 
-        String first = store.issue("20231234");
-        String second = store.issue("20231234");
+        String first = store.issue("20231234", null);
+        String second = store.issue("20231234", null);
 
         assertThat(first).isNotEqualTo(second);
         assertThat(first).matches("^[A-Za-z0-9_-]+$");
@@ -60,7 +61,7 @@ class AuthExchangeCodeStoreTests {
         AuthExchangeCodeStore store = new AuthExchangeCodeStore(
                 propertiesWithTtl(Duration.ofSeconds(120)), clock);
 
-        String code = store.issue("20231234");
+        String code = store.issue("20231234", null);
         clock.advance(Duration.ofSeconds(121));
 
         assertThat(store.consume(code)).isEmpty();
@@ -86,7 +87,7 @@ class AuthExchangeCodeStoreTests {
                 redissonClient, propertiesWithTtl(Duration.ofSeconds(120)), Clock.fixed(T0, ZoneOffset.UTC));
 
         // Unlike RefreshTokenDenylist, a Redis error must NOT be swallowed here.
-        assertThatThrownBy(() -> store.issue("20231234"))
+        assertThatThrownBy(() -> store.issue("20231234", null))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -113,9 +114,27 @@ class AuthExchangeCodeStoreTests {
         AuthExchangeCodeStore store = new AuthExchangeCodeStore(
                 redissonClient, propertiesWithTtl(Duration.ofSeconds(120)), Clock.fixed(T0, ZoneOffset.UTC));
 
-        Optional<String> result = store.consume("the-code");
+        assertThat(store.consume("the-code")).contains(new AuthExchangeCodeStore.Issued("20231234", null));
+    }
 
-        assertThat(result).contains("20231234");
+    @Test
+    void theLoginStateIsKeptWithTheCodeInRedisAndInMemory() {
+        @SuppressWarnings("unchecked")
+        RBucket<String> bucket = mock(RBucket.class);
+        RedissonClient redissonClient = mock(RedissonClient.class);
+        when(redissonClient.<String>getBucket(anyString(), eq(StringCodec.INSTANCE))).thenReturn(bucket);
+        AuthExchangeCodeStore redis = new AuthExchangeCodeStore(
+                redissonClient, propertiesWithTtl(Duration.ofSeconds(120)), Clock.fixed(T0, ZoneOffset.UTC));
+
+        redis.issue("20231234", "state-hash");
+        verify(bucket).set("20231234 state-hash", Duration.ofSeconds(120));
+        when(bucket.getAndDelete()).thenReturn("20231234 state-hash");
+        assertThat(redis.consume("the-code")).contains(new AuthExchangeCodeStore.Issued("20231234", "state-hash"));
+
+        AuthExchangeCodeStore memory = new AuthExchangeCodeStore(
+                propertiesWithTtl(Duration.ofSeconds(120)), Clock.fixed(T0, ZoneOffset.UTC));
+        assertThat(memory.consume(memory.issue("20231234", "state-hash")))
+                .contains(new AuthExchangeCodeStore.Issued("20231234", "state-hash"));
     }
 
     private static final class MutableClock extends Clock {

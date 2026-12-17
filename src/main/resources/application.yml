@@ -504,6 +504,9 @@ ssuai:
     # One-time SSO-callback exchange code TTL (Fix B, ADR 0095). 120s covers
     # the redirect + fetch round-trip including slow mobile.
     exchange-code-ttl: 120s
+    # A web u-SAINT login must be finished by the browser that started it (ADR 0112). false is
+    # the login as it was before.
+    web-login-state-required: ${SSUAI_AUTH_WEB_LOGIN_STATE_REQUIRED:true}
   frontend:
     # Origin of the ssuAI web app — used by (1) WebCorsProdConfig in prod
     # and (2) the saint SSO callback to 302 the user back to /auth/return.

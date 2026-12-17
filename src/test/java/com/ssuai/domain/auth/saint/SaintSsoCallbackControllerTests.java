@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -53,6 +54,8 @@ import com.ssuai.global.observability.AuthMetrics;
 })
 class SaintSsoCallbackControllerTests {
 
+    private static final String STATE = "7QTE6epsSc-c6zkJh4fFuYQlJPlrB-9FMFR2oRyuybQ";
+
     private final MockMvc mockMvc;
     private final SaintSsoCallbackController controller;
 
@@ -80,13 +83,60 @@ class SaintSsoCallbackControllerTests {
     @Test
     void ssoInitRedirectsToSmartidWithEncodedApiReturnUrl() throws Exception {
         String expectedReturn = URLEncoder.encode(
-                "https://api.ssuai.test/api/auth/saint/sso-callback",
+                "https://api.ssuai.test/api/auth/saint/sso-callback?state=" + STATE,
                 StandardCharsets.UTF_8);
 
-        mockMvc.perform(get("/api/auth/saint/sso-init"))
+        mockMvc.perform(get("/api/auth/saint/sso-init").param("state", STATE))
                 .andExpect(status().isFound())
                 .andExpect(redirectedUrl(
                         "https://smartid.example/sso?apiReturnUrl=" + expectedReturn));
+
+        verifyNoInteractions(saintSsoService, studentService, authExchangeCodeStore);
+    }
+
+    @Test
+    void ssoInitWithoutStateSendsTheBrowserBackToStartAgain() throws Exception {
+        mockMvc.perform(get("/api/auth/saint/sso-init"))
+                .andExpect(status().isFound())
+                .andExpect(redirectedUrl("https://ssuai.vercel.app/auth/login?restart=1"));
+        // Not the restart page again: a state the page made but we reject must not loop.
+        mockMvc.perform(get("/api/auth/saint/sso-init").param("state", "not-a-sha256"))
+                .andExpect(status().isFound())
+                .andExpect(redirectedUrl("https://ssuai.vercel.app/auth/return?error=login_restart"));
+
+        verifyNoInteractions(authMetrics);
+    }
+
+    @Test
+    void ssoCallbackReadsTheTokenSmartIdGluesOntoTheState() throws Exception {
+        Student student = new Student("20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
+        when(saintSsoService.authenticate("st-one+shot=", "20231234"))
+                .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
+        when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학")).thenReturn(student);
+        when(authExchangeCodeStore.issue("20231234", STATE)).thenReturn("one-time-code");
+
+        // What SmartID really sends: "?sToken=..&sIdno=.." appended after our "?state=..".
+        // URI.create: a String template would encode the percent signs a second time.
+        mockMvc.perform(get(URI.create("/api/auth/saint/sso-callback?state=" + STATE
+                        + "?sToken=st-one%2Bshot%3D&sIdno=20231234")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(Matchers.containsString("/auth/return?code=one-time-code")));
+
+        verify(authExchangeCodeStore).issue("20231234", STATE);
+    }
+
+    @Test
+    void ssoCallbackWithoutAStateSpendsNoTokenAndIssuesNoCode() throws Exception {
+        mockMvc.perform(get("/api/auth/saint/sso-callback")
+                        .param("sToken", "st-one-shot")
+                        .param("sIdno", "20231234"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(Matchers.containsString("/auth/return?error=login_restart")));
+        mockMvc.perform(get("/api/auth/saint/sso-callback")
+                        .param("state", "not-a-sha256")
+                        .param("sToken", "st-one-shot")
+                        .param("sIdno", "20231234"))
+                .andExpect(content().string(Matchers.containsString("/auth/return?error=login_restart")));
 
         verifyNoInteractions(saintSsoService, studentService, authExchangeCodeStore);
     }
@@ -99,9 +149,9 @@ class SaintSsoCallbackControllerTests {
                 .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
         when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
                 .thenReturn(student);
-        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        when(authExchangeCodeStore.issue("20231234", STATE)).thenReturn("one-time-code");
 
-        mockMvc.perform(get("/api/auth/saint/sso-callback")
+        mockMvc.perform(get("/api/auth/saint/sso-callback").param("state", STATE)
                         .param("sToken", "st-one-shot")
                         .param("sIdno", "20231234"))
                 .andExpect(status().isOk())
@@ -111,7 +161,7 @@ class SaintSsoCallbackControllerTests {
                 .andExpect(header().doesNotExist("Set-Cookie"))
                 .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
 
-        verify(authExchangeCodeStore).issue("20231234");
+        verify(authExchangeCodeStore).issue("20231234", STATE);
         verify(lmsSsoService).store(any(), eq("20231234"), isNull());
     }
 
@@ -123,7 +173,7 @@ class SaintSsoCallbackControllerTests {
                 .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
         when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
                 .thenReturn(student);
-        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        when(authExchangeCodeStore.issue("20231234", STATE)).thenReturn("one-time-code");
         CountDownLatch lmsStopped = new CountDownLatch(1);
         when(lmsSsoService.signOn("st-one-shot", "20231234")).thenAnswer(invocation -> {
             try {
@@ -135,7 +185,7 @@ class SaintSsoCallbackControllerTests {
         });
 
         long started = System.nanoTime();
-        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234", STATE);
         long elapsedMs = (System.nanoTime() - started) / 1_000_000;
 
         assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
@@ -152,11 +202,11 @@ class SaintSsoCallbackControllerTests {
                 .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
         when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
                 .thenReturn(student);
-        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        when(authExchangeCodeStore.issue("20231234", STATE)).thenReturn("one-time-code");
         when(lmsSsoService.signOn("st-one-shot", "20231234"))
                 .thenThrow(new NoClassDefFoundError("broken LMS dependency"));
 
-        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234", STATE);
 
         assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
     }
@@ -169,11 +219,11 @@ class SaintSsoCallbackControllerTests {
                 .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
         when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
                 .thenReturn(student);
-        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        when(authExchangeCodeStore.issue("20231234", STATE)).thenReturn("one-time-code");
         org.mockito.Mockito.doThrow(new NoClassDefFoundError("broken store dependency"))
                 .when(lmsSsoService).store(any(), eq("20231234"), isNull());
 
-        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234", STATE);
 
         assertThat(response.getBody()).contains("/auth/return?code=one-time-code");
     }
@@ -186,9 +236,9 @@ class SaintSsoCallbackControllerTests {
                 .thenReturn(new UsaintAuthResult("20231234", "홍길동", "컴퓨터학부", "재학"));
         when(studentService.upsertOnLogin("20231234", "홍길동", "컴퓨터학부", "재학"))
                 .thenReturn(student);
-        when(authExchangeCodeStore.issue("20231234")).thenReturn("one-time-code");
+        when(authExchangeCodeStore.issue("20231234", STATE)).thenReturn("one-time-code");
 
-        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234");
+        ResponseEntity<String> response = controller.ssoCallback("st-one-shot", "20231234", STATE);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_TYPE))
@@ -202,7 +252,7 @@ class SaintSsoCallbackControllerTests {
         when(saintSsoService.authenticate(anyString(), anyString()))
                 .thenThrow(new SaintAuthFailedException("phase 1 marker missing"));
 
-        mockMvc.perform(get("/api/auth/saint/sso-callback")
+        mockMvc.perform(get("/api/auth/saint/sso-callback").param("state", STATE)
                         .param("sToken", "bad").param("sIdno", "20231234"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("text/html"))
@@ -218,7 +268,7 @@ class SaintSsoCallbackControllerTests {
         when(saintSsoService.authenticate(anyString(), anyString()))
                 .thenThrow(new SaintPortalUnavailableException("missing identity cells"));
 
-        mockMvc.perform(get("/api/auth/saint/sso-callback")
+        mockMvc.perform(get("/api/auth/saint/sso-callback").param("state", STATE)
                         .param("sToken", "ok").param("sIdno", "20231234"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(Matchers.containsString(
@@ -233,7 +283,7 @@ class SaintSsoCallbackControllerTests {
         when(saintSsoService.authenticate(anyString(), anyString()))
                 .thenThrow(new RuntimeException("unexpected"));
 
-        mockMvc.perform(get("/api/auth/saint/sso-callback")
+        mockMvc.perform(get("/api/auth/saint/sso-callback").param("state", STATE)
                         .param("sToken", "ok").param("sIdno", "20231234"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(Matchers.containsString(
@@ -248,7 +298,7 @@ class SaintSsoCallbackControllerTests {
         when(saintSsoService.authenticate(isNull(), isNull()))
                 .thenThrow(new SaintAuthFailedException("sToken is required"));
 
-        mockMvc.perform(get("/api/auth/saint/sso-callback"))
+        mockMvc.perform(get("/api/auth/saint/sso-callback").param("state", STATE))
                 .andExpect(status().isOk())
                 .andExpect(content().string(Matchers.containsString(
                         "https://ssuai.vercel.app/auth/return?error=auth_failed")))
@@ -260,10 +310,10 @@ class SaintSsoCallbackControllerTests {
         when(saintSsoService.authenticate(anyString(), anyString()))
                 .thenThrow(new SaintAuthFailedException("bad token"));
 
-        mockMvc.perform(get("/api/auth/saint/sso-callback")
+        mockMvc.perform(get("/api/auth/saint/sso-callback").param("state", STATE)
                         .param("sToken", "bad").param("sIdno", "20231234"))
                 .andExpect(status().isOk());
 
-        verify(authExchangeCodeStore, never()).issue(anyString());
+        verify(authExchangeCodeStore, never()).issue(anyString(), any());
     }
 }

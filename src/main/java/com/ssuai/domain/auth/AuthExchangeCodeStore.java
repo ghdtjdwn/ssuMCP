@@ -90,18 +90,19 @@ public class AuthExchangeCodeStore {
     /**
      * Generates a 256-bit random code, stores {@code studentId} under it with
      * the configured TTL ({@code ssuai.auth.exchange-code-ttl}), and returns
-     * the base64url (no padding) encoded code.
+     * the base64url (no padding) encoded code. {@code loginState} is the
+     * {@link WebLoginState} the login was started with, or null.
      */
-    public String issue(String studentId) {
+    public String issue(String studentId, String loginState) {
         byte[] raw = new byte[CODE_BYTES];
         secureRandom.nextBytes(raw);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         Duration ttl = authProperties.getExchangeCodeTtl();
         if (redissonClient != null) {
             RBucket<String> bucket = redissonClient.getBucket(KEY_PREFIX + code, StringCodec.INSTANCE);
-            bucket.set(studentId, ttl);
+            bucket.set(loginState == null ? studentId : studentId + " " + loginState, ttl);
         } else {
-            codes.put(code, new Entry(studentId, clock.instant().plus(ttl)));
+            codes.put(code, new Entry(new Issued(studentId, loginState), clock.instant().plus(ttl)));
             pruneExpired();
         }
         return code;
@@ -113,19 +114,22 @@ public class AuthExchangeCodeStore {
      * empty otherwise. A blank/null code is treated as not-found without
      * touching the store.
      */
-    public Optional<String> consume(String code) {
+    public Optional<Issued> consume(String code) {
         if (code == null || code.isBlank()) {
             return Optional.empty();
         }
         if (redissonClient != null) {
             RBucket<String> bucket = redissonClient.getBucket(KEY_PREFIX + code, StringCodec.INSTANCE);
-            return Optional.ofNullable(bucket.getAndDelete());
+            return Optional.ofNullable(bucket.getAndDelete()).map(value -> {
+                String[] parts = value.split(" ", 2);
+                return new Issued(parts[0], parts.length == 2 ? parts[1] : null);
+            });
         }
         Entry entry = codes.remove(code);
         if (entry == null || !entry.expiresAt().isAfter(clock.instant())) {
             return Optional.empty();
         }
-        return Optional.of(entry.studentId());
+        return Optional.of(entry.issued());
     }
 
     int size() {
@@ -138,6 +142,10 @@ public class AuthExchangeCodeStore {
         codes.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
     }
 
-    private record Entry(String studentId, Instant expiresAt) {
+    /** What a code stands for. {@code loginState} is null for a login started without one. */
+    public record Issued(String studentId, String loginState) {
+    }
+
+    private record Entry(Issued issued, Instant expiresAt) {
     }
 }

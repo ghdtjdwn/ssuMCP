@@ -54,6 +54,9 @@ import com.ssuai.global.auth.RefreshTokenDenylist;
 })
 class AuthControllerTests {
 
+    /** base64url SHA-256 of "test-nonce". */
+    private static final String STATE = "7QTE6epsSc-c6zkJh4fFuYQlJPlrB-9FMFR2oRyuybQ";
+
     private final MockMvc mockMvc;
 
     @MockitoBean
@@ -78,14 +81,14 @@ class AuthControllerTests {
     @Test
     void exchangeHappyPathReturns200WithAccessTokenAndRefreshCookie() throws Exception {
         Student student = new Student("20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
-        when(authExchangeCodeStore.consume("one-time-code")).thenReturn(Optional.of("20231234"));
+        when(authExchangeCodeStore.consume("one-time-code")).thenReturn(Optional.of(new AuthExchangeCodeStore.Issued("20231234", STATE)));
         when(studentService.findById("20231234")).thenReturn(Optional.of(student));
         when(jwtProvider.issueAccess(student)).thenReturn("new.access.jwt");
         when(jwtProvider.issueRefresh(student)).thenReturn("new.refresh.jwt");
 
         mockMvc.perform(post("/api/auth/exchange")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"code\":\"one-time-code\"}"))
+                        .content("{\"code\":\"one-time-code\",\"nonce\":\"test-nonce\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accessToken").value("new.access.jwt"))
                 .andExpect(jsonPath("$.data.accessTtlSeconds").value(900))
@@ -96,6 +99,29 @@ class AuthControllerTests {
                 .andExpect(header().string("Set-Cookie", containsString("Secure")))
                 .andExpect(header().string("Set-Cookie", containsString("SameSite=Lax")))
                 .andExpect(header().string("Set-Cookie", containsString("Path=/api/auth")));
+    }
+
+    @Test
+    void exchangeRefusesACodeFromALoginThisBrowserDidNotStart() throws Exception {
+        // A fresh answer per call: each refused attempt still consumes the code.
+        when(authExchangeCodeStore.consume("one-time-code"))
+                .thenAnswer(call -> Optional.of(new AuthExchangeCodeStore.Issued("20231234", STATE)));
+        for (String body : new String[] {
+                "{\"code\":\"one-time-code\"}",
+                "{\"code\":\"one-time-code\",\"nonce\":\"someone-elses-nonce\"}",
+                "{\"code\":\"one-time-code\",\"nonce\":\"\"}"}) {
+            mockMvc.perform(post("/api/auth/exchange").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().doesNotExist("Set-Cookie"));
+        }
+        // A code issued without any state (a login that skipped sso-init's check) is refused too.
+        when(authExchangeCodeStore.consume("stateless-code"))
+                .thenReturn(Optional.of(new AuthExchangeCodeStore.Issued("20231234", null)));
+        mockMvc.perform(post("/api/auth/exchange").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"stateless-code\",\"nonce\":\"test-nonce\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(studentService, jwtProvider);
     }
 
     @Test
@@ -115,7 +141,7 @@ class AuthControllerTests {
     void exchangeSecondCallWithSameCodeReturns401() throws Exception {
         Student student = new Student("20231234", "홍길동", "컴퓨터학부", "재학", Instant.now());
         when(authExchangeCodeStore.consume("single-use-code"))
-                .thenReturn(Optional.of("20231234"))
+                .thenReturn(Optional.of(new AuthExchangeCodeStore.Issued("20231234", STATE)))
                 .thenReturn(Optional.empty());
         when(studentService.findById("20231234")).thenReturn(Optional.of(student));
         when(jwtProvider.issueAccess(student)).thenReturn("new.access.jwt");
@@ -123,24 +149,24 @@ class AuthControllerTests {
 
         mockMvc.perform(post("/api/auth/exchange")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"code\":\"single-use-code\"}"))
+                        .content("{\"code\":\"single-use-code\",\"nonce\":\"test-nonce\"}"))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/auth/exchange")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"code\":\"single-use-code\"}"))
+                        .content("{\"code\":\"single-use-code\",\"nonce\":\"test-nonce\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
     }
 
     @Test
     void exchangeReturns401WhenStudentNoLongerExists() throws Exception {
-        when(authExchangeCodeStore.consume("orphan-code")).thenReturn(Optional.of("20239999"));
+        when(authExchangeCodeStore.consume("orphan-code")).thenReturn(Optional.of(new AuthExchangeCodeStore.Issued("20239999", STATE)));
         when(studentService.findById("20239999")).thenReturn(Optional.empty());
 
         mockMvc.perform(post("/api/auth/exchange")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"code\":\"orphan-code\"}"))
+                        .content("{\"code\":\"orphan-code\",\"nonce\":\"test-nonce\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
 

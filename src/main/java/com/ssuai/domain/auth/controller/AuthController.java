@@ -4,6 +4,8 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import java.time.Duration;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ssuai.domain.auth.AuthExchangeCodeStore;
 import com.ssuai.domain.auth.AuthProperties;
+import com.ssuai.domain.auth.WebLoginState;
 import com.ssuai.domain.auth.dto.ExchangeRequest;
 import com.ssuai.domain.auth.dto.MeResponse;
 import com.ssuai.domain.auth.dto.RefreshResponse;
@@ -41,6 +44,8 @@ import com.ssuai.global.response.ApiResponse;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     private final StudentService studentService;
     private final JwtProvider jwtProvider;
@@ -93,9 +98,17 @@ public class AuthController {
     public ApiResponse<RefreshResponse> exchange(
             @Valid @RequestBody ExchangeRequest request,
             HttpServletResponse response) {
-        String studentId = authExchangeCodeStore.consume(request.code())
+        AuthExchangeCodeStore.Issued issued = authExchangeCodeStore.consume(request.code())
                 .orElseThrow(UnauthorizedException::new);
-        Student student = studentService.findById(studentId)
+        // The code alone is not enough: only the browser that started this login holds the nonce.
+        if (issued.loginState() == null
+                ? authProperties.isWebLoginStateRequired()
+                : !WebLoginState.matches(issued.loginState(), request.nonce())) {
+            log.warn("event=web_login_exchange_refused reason={}",
+                    issued.loginState() == null ? "no_state" : request.nonce() == null ? "no_nonce" : "mismatch");
+            throw new UnauthorizedException();
+        }
+        Student student = studentService.findById(issued.studentId())
                 .orElseThrow(UnauthorizedException::new);
 
         String accessToken = jwtProvider.issueAccess(student);

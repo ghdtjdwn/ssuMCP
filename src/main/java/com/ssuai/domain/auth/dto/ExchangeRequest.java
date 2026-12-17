@@ -8,6 +8,8 @@ import jakarta.validation.constraints.NotBlank;
  * frontend return URL (Fix B, ADR 0095).
  */
 public record ExchangeRequest(
-        @NotBlank String code
+        @NotBlank String code,
+        // The login nonce whose SHA-256 was the login's state (ADR 0112).
+        String nonce
 ) {
 }

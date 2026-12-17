@@ -40,6 +40,8 @@ import okhttp3.mockwebserver.MockWebServer;
  */
 class SaintSsoCallbackSlowLmsTests {
 
+    private static final String STATE = "7QTE6epsSc-c6zkJh4fFuYQlJPlrB-9FMFR2oRyuybQ";
+
     private MockWebServer lms;
     private MockWebServer canvas;
     private LmsSessionStore sessions;
@@ -69,7 +71,7 @@ class SaintSsoCallbackSlowLmsTests {
         SaintSsoCallbackController controller = controller(Duration.ofMillis(400), 1);
 
         long started = System.nanoTime();
-        ResponseEntity<String> response = controller.ssoCallback("st-1", "20230001");
+        ResponseEntity<String> response = controller.ssoCallback("st-1", "20230001", STATE);
         long elapsedMs = (System.nanoTime() - started) / 1_000_000;
 
         assertThat(response.getBody()).contains("/auth/return?code=code-20230001");
@@ -91,7 +93,7 @@ class SaintSsoCallbackSlowLmsTests {
         SaintSsoCallbackController controller = controller(Duration.ofSeconds(10), 1);
 
         long started = System.nanoTime();
-        ResponseEntity<String> response = controller.ssoCallback("st-1", "20230001");
+        ResponseEntity<String> response = controller.ssoCallback("st-1", "20230001", STATE);
         long elapsedMs = (System.nanoTime() - started) / 1_000_000;
 
         assertThat(response.getBody()).contains("/auth/return?code=code-20230001");
@@ -114,7 +116,7 @@ class SaintSsoCallbackSlowLmsTests {
                 String studentId = "2023" + String.format("%04d", i + 1);
                 Callable<Long> signIn = () -> {
                     long started = System.nanoTime();
-                    ResponseEntity<String> response = controller.ssoCallback("st-" + studentId, studentId);
+                    ResponseEntity<String> response = controller.ssoCallback("st-" + studentId, studentId, STATE);
                     assertThat(response.getBody()).contains("/auth/return?code=code-" + studentId);
                     return (System.nanoTime() - started) / 1_000_000;
                 };
@@ -154,10 +156,39 @@ class SaintSsoCallbackSlowLmsTests {
                     .thenReturn(new UsaintAuthResult(studentId, "학생", "컴퓨터학부", "재학"));
             when(studentService.upsertOnLogin(studentId, "학생", "컴퓨터학부", "재학"))
                     .thenReturn(new Student(studentId, "학생", "컴퓨터학부", "재학", Instant.now()));
-            when(codes.issue(studentId)).thenReturn("code-" + studentId);
+            when(codes.issue(studentId, STATE)).thenReturn("code-" + studentId);
         }
+        return controller(saintSsoService, lmsSsoService, studentService, codes, lmsSsoWait, true);
+    }
+
+    @Test
+    void withTheSwitchOffTheLoginIsAsItWasBefore() {
+        SaintSsoService saintSsoService = mock(SaintSsoService.class);
+        StudentService studentService = mock(StudentService.class);
+        AuthExchangeCodeStore codes = mock(AuthExchangeCodeStore.class);
+        when(saintSsoService.authenticate("st-1", "20230001"))
+                .thenReturn(new UsaintAuthResult("20230001", "학생", "컴퓨터학부", "재학"));
+        when(studentService.upsertOnLogin("20230001", "학생", "컴퓨터학부", "재학"))
+                .thenReturn(new Student("20230001", "학생", "컴퓨터학부", "재학", Instant.now()));
+        when(codes.issue("20230001", null)).thenReturn("code-1");
+        SaintSsoCallbackController controller = controller(
+                saintSsoService, mock(LmsSsoService.class), studentService, codes, Duration.ofSeconds(5), false);
+
+        // No state is sent to SmartID, with or without one from the page.
+        assertThat(controller.ssoInit(STATE).getHeaders().getLocation().toString())
+                .endsWith("apiReturnUrl=https%3A%2F%2Fapi.ssuai.test%2Fapi%2Fauth%2Fsaint%2Fsso-callback");
+        assertThat(controller.ssoCallback("st-1", "20230001", null).getBody()).contains("code=code-1");
+        // A login started before the switch was turned off still comes back with its state attached.
+        assertThat(controller.ssoCallback(null, "20230001", STATE + "?sToken=st-1").getBody())
+                .contains("code=code-1");
+    }
+
+    private static SaintSsoCallbackController controller(
+            SaintSsoService saintSsoService, LmsSsoService lmsSsoService, StudentService studentService,
+            AuthExchangeCodeStore codes, Duration lmsSsoWait, boolean stateRequired) {
         AuthProperties authProperties = new AuthProperties();
         authProperties.setApiBaseUrl("https://api.ssuai.test");
+        authProperties.setWebLoginStateRequired(stateRequired);
         return new SaintSsoCallbackController(
                 saintSsoService, lmsSsoService, studentService, codes, authProperties,
                 mock(AuthMetrics.class), "https://ssuai.vercel.app", lmsSsoWait);
