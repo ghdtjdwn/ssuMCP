@@ -42,7 +42,7 @@ public class SaintReadCache {
     @Autowired
     public SaintReadCache(
             SaintSessionStore sessionStore,
-            @Value("${ssuai.saint.read-cache-ttl:10m}") Duration ttl) {
+            @Value("${ssuai.saint.read-cache-ttl:1h}") Duration ttl) {
         this(sessionStore, ttl, Clock.systemUTC());
     }
 
