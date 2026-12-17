@@ -1,6 +1,5 @@
 package com.ssuai.domain.chat.service.llm;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,12 +10,6 @@ import com.ssuai.domain.chat.config.LlmChatProperties;
 @Configuration
 @ConditionalOnProperty(name = "ssuai.connector.chat", havingValue = "llm")
 class LlmProviderConfig {
-
-    @Bean
-    @ConditionalOnMissingBean
-    RestClient.Builder llmRestClientBuilder() {
-        return RestClient.builder();
-    }
 
     @Bean
     LlmProvider geminiLlmProvider(LlmChatProperties chatProperties, RestClient.Builder restClientBuilder) {

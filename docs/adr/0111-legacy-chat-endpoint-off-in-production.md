@@ -30,7 +30,23 @@
 - 다시 켜려면 처리방침의 위탁 표를 먼저 고쳐야 한다.
 - `/api/chat`의 IP당 한도 규칙과 MCP 도구 주석의 「챗봇 경로」 언급은 그대로 두었다. 로컬·테스트의 `mock`·`llm`은 그대로 동작한다.
 
+## 첫 적용 실패와 원인 (2026-12-17)
+
+- 01:19 UTC에 운영 환경 값을 `off`로 바꾸고 백엔드를 다시 띄웠더니 시작에 실패했다. 01:20에 값을 되돌렸고 01:21에
+  정상으로 돌아왔다. 백엔드가 응답하지 않은 시간은 약 2분이다(정상 재시작도 1분쯤 걸린다).
+- 원인: 도서관 연결 세 개(`LibraryBookConnectorConfig`, `LibrarySeatConnectorConfig`,
+  `LibraryReservationConnectorConfig`)가 주입받는 `RestClient.Builder` 빈이 채팅 설정(`LlmProviderConfig`,
+  `chat=llm` 조건) 안에만 선언돼 있었다. 이 저장소에는 Spring Boot의 `RestClient.Builder` 자동 설정이 없다.
+- 놓친 이유: 처음 넣은 시작 테스트는 test 프로필의 mock 연결로만 떴다. 실제 연결을 켜지 않아 이 의존이 드러나지 않았다.
+- 고친 것: 빌더 빈을 조건 없는 `RestClientBuilderConfig`로 옮겼다. `ChatOffStartupTest`는 도서관 실제 연결 네 개를
+  켜고 뜬다(HTTP 클라이언트만 만들고 호출은 하지 않는다. 테스트에서는 주기 작업이 꺼져 있다).
+- `chat=llm` 조건으로만 생기는 빈의 다른 사용처는 `AdminResilienceController`의 `Optional<LlmProviderChain>` 하나뿐임을
+  다시 확인했다.
+- 테스트로 확인하지 못하는 것: u-SAINT·LMS·공지·학사 실제 연결까지 모두 켠 시작. 이 연결들은 뜰 때 학교 쪽을
+  읽을 수 있어 테스트에 넣지 않았다. 운영 적용은 실패하면 바로 되돌리는 순서로 한다.
+
 ## 검증
 
-- `ChatOffStartupTest`: `off`로 애플리케이션이 뜨고 `ChatController`·`ChatService` 빈이 없다.
+- `ChatOffStartupTest`: `off`와 도서관 실제 연결 네 개로 애플리케이션이 뜨고 `ChatController`·`ChatService` 빈이 없다.
+  빌더를 옮기기 전에는 운영과 같은 오류로 실패했다.
 - `ProdConfigValidatorTest.chatOffNeedsNoLlmProviderKey`.
