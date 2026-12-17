@@ -73,7 +73,10 @@ public class ProdConfigValidator {
         validateCredentialEncryptionKey(saintSessionProperties);
         validateOauth(environment);
         validateNoMockConnectors(environment);
-        validateAtLeastOneLlmProviderKey(llmChatProperties);
+        // chat=off has no chat path, so it needs no provider key (ADR 0111).
+        if (!"off".equalsIgnoreCase(environment.getProperty("ssuai.connector.chat", "").trim())) {
+            validateAtLeastOneLlmProviderKey(llmChatProperties);
+        }
     }
 
     /**

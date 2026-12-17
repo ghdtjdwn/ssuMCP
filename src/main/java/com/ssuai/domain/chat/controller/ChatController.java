@@ -15,11 +15,15 @@ import com.ssuai.domain.chat.dto.ChatRequest;
 import com.ssuai.domain.chat.dto.ChatResponse;
 import com.ssuai.domain.chat.service.ChatService;
 import com.ssuai.domain.library.auth.LibrarySessionKeyResolver;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+
 import com.ssuai.domain.library.mcp.LibraryToolContext;
 import com.ssuai.global.auth.AuthAttributes;
 import com.ssuai.global.exception.UnauthorizedException;
 import com.ssuai.global.response.ApiResponse;
 
+// "off" leaves no ChatService and no /api/chat at all (production, ADR 0111).
+@ConditionalOnExpression("!'off'.equalsIgnoreCase('${ssuai.connector.chat:mock}')")
 @RestController
 @RequestMapping("/api/chat")
 @Tag(name = "Chat", description = "Text-only chatbot API")

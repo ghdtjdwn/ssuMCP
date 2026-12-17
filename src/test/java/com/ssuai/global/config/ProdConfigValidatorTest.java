@@ -196,6 +196,15 @@ class ProdConfigValidatorTest {
     }
 
     @Test
+    void chatOffNeedsNoLlmProviderKey() {
+        MockEnvironment env = validEnvironment();
+        env.setProperty("ssuai.connector.chat", "off");
+
+        assertThatCode(() -> construct(env, validJwtProperties(), llmWithNoKeys(), validSaintSessionProperties()))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     void passesWhenOnlyANonFirstLlmProviderKeyConfigured() {
         LlmChatProperties llm = new LlmChatProperties();
         // Only openrouter has a key; gemini (first in order) is blank.

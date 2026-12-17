@@ -196,7 +196,7 @@ ssuai:
     lms-canvas: mock # mock | real (Canvas REST /api/v1 with the session cookies, ADR 0105)
     academic-calendar: mock # mock | real
     academic-policy: mock # mock | real
-    chat: ${SSUAI_CONNECTOR_CHAT:mock} # mock | llm
+    chat: ${SSUAI_CONNECTOR_CHAT:mock} # mock | llm | off
     notice: mock # mock | real
     department-notice: real # mock | real
   mcp:

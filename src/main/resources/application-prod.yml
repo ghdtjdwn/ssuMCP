@@ -37,7 +37,8 @@ ssuai:
     # Scrapes the real academic calendar from ssu.ac.kr (see ADR 0054). Production never
     # silently falls back to its deterministic development fixture if the page changes.
     academic-calendar: ${SSUAI_CONNECTOR_ACADEMIC_CALENDAR:real}
-    chat: ${SSUAI_CONNECTOR_CHAT:llm}
+    # The web chatbot is ssuAgent; this older /api/chat path is off in production (ADR 0111).
+    chat: ${SSUAI_CONNECTOR_CHAT:off}
     notice: ${SSUAI_CONNECTOR_NOTICE:real}
     department-notice: ${SSUAI_CONNECTOR_DEPARTMENT_NOTICE:real}
   # Production frontend origin. WebCorsProdConfig uses this exact origin for
