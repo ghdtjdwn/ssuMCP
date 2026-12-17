@@ -1,5 +1,6 @@
 package com.ssuai.domain.mcp.config;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.ai.mcp.McpToolUtils;
 import org.springframework.ai.mcp.customizer.McpServerCustomizer;
+import org.springframework.ai.mcp.server.webmvc.transport.WebMvcStreamableServerTransportProvider;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
@@ -225,6 +227,17 @@ class McpServerConfig {
             // arguments and return their own status envelopes (e.g. INVALID_SESSION).
             spec.validateToolInputs(false);
         };
+    }
+
+    /**
+     * The auto-configuration builds the streamable transport without an idle timeout and with
+     * the builder's 100,000-session cap; it applies these customizers before {@code build()}.
+     */
+    @Bean
+    McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> ssuaiMcpTransportCustomizer(
+            @Value("${ssuai.mcp.transport.session-idle-timeout:24h}") Duration sessionIdleTimeout,
+            @Value("${ssuai.mcp.transport.max-sessions:20000}") long maxSessions) {
+        return builder -> builder.sessionIdleTimeout(sessionIdleTimeout).maxSessions(maxSessions);
     }
 
     private static McpServerFeatures.SyncToolSpecification withAnnotations(

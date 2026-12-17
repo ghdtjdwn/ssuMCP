@@ -2,22 +2,38 @@ package com.ssuai.domain.mcp.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.mcp.server.webmvc.transport.WebMvcStreamableServerTransportProvider;
 import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ActiveProfiles("test")
 @SpringBootTest
 class McpServerConfigTests {
 
     private final ToolCallbackProvider toolCallbackProvider;
+    private final WebMvcStreamableServerTransportProvider transportProvider;
 
-    McpServerConfigTests(@Qualifier("ssuaiMcpTools") ToolCallbackProvider toolCallbackProvider) {
+    McpServerConfigTests(@Qualifier("ssuaiMcpTools") ToolCallbackProvider toolCallbackProvider,
+            @Autowired WebMvcStreamableServerTransportProvider transportProvider) {
         this.toolCallbackProvider = toolCallbackProvider;
+        this.transportProvider = transportProvider;
+    }
+
+    @Test
+    void transportEvictsIdleSessionsAndCapsTheirNumber() {
+        // Without the customizer Spring AI 2.1 builds it with no idle timeout and 100,000 sessions.
+        assertThat(ReflectionTestUtils.getField(transportProvider, "sessionIdleTimeout"))
+                .isEqualTo(Duration.ofHours(24));
+        assertThat(ReflectionTestUtils.getField(transportProvider, "maxSessions")).isEqualTo(20000L);
+        assertThat(ReflectionTestUtils.getField(transportProvider, "idleSessionScheduler")).isNotNull();
     }
 
     @Test

@@ -231,6 +231,22 @@ class GlobalLlmSpendBreakerTests {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void spentQueryEmbeddingMeterLeavesCorpusEmbeddingMeterOpen() {
+        Map<String, AtomicLong> backing = new ConcurrentHashMap<>();
+        GlobalLlmSpendProperties properties = properties(1, 1);
+        properties.setEmbeddingQuery(new GlobalLlmSpendProperties.Meter(1, 1));
+        GlobalLlmSpendBreaker breaker = new GlobalLlmSpendBreaker(
+                properties, new GlobalLlmSpendMetrics(new SimpleMeterRegistry()),
+                fakeRedisson(backing), fixedClockAt("2026-07-10T12:00:00"));
+
+        assertThat(breaker.tryAcquire("embedding-query")).isTrue();
+        breaker.recordUsage("embedding-query");
+
+        assertThat(breaker.tryAcquire("embedding-query")).isFalse();
+        assertThat(breaker.tryAcquire("embedding")).isTrue();
+    }
+
     // --- Duration/TTL sanity (values referenced by the class javadoc) ---------
 
     @Test

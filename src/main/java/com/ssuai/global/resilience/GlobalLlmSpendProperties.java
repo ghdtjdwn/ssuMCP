@@ -50,8 +50,13 @@ public class GlobalLlmSpendProperties {
      * (same path as any other embedding failure) instead of a raw Gemini 429
      * surfacing mid-request. 20,000/month gives room for ~25 days of a fully
      * warmed daily ceiling without being a second, tighter monthly trap.
+     *
+     * <p>That 800 is split between corpus refresh ({@code embedding}) and search queries
+     * ({@code embedding-query}) so neither can use up the other's share. A full corpus warm is
+     * ~28 batches (217 chunks / 8), so 200 covers several cold re-embeds a day.
      */
-    private Meter embedding = new Meter(800, 20_000);
+    private Meter embedding = new Meter(200, 5_000);
+    private Meter embeddingQuery = new Meter(600, 15_000);
 
     public boolean isRedisEnabled() {
         return redisEnabled;
@@ -88,11 +93,20 @@ public class GlobalLlmSpendProperties {
         this.embedding = embedding;
     }
 
-    /** Resolves the {@link Meter} config for a meter name ("chat" / "embedding"). */
+    public Meter getEmbeddingQuery() {
+        return embeddingQuery;
+    }
+
+    public void setEmbeddingQuery(Meter embeddingQuery) {
+        this.embeddingQuery = embeddingQuery;
+    }
+
+    /** Resolves the {@link Meter} config for a meter name ("chat" / "embedding" / "embedding-query"). */
     public Meter meterFor(String name) {
         return switch (name) {
             case "chat" -> chat;
             case "embedding" -> embedding;
+            case "embedding-query" -> embeddingQuery;
             default -> throw new IllegalArgumentException("Unknown LLM spend meter: " + name);
         };
     }

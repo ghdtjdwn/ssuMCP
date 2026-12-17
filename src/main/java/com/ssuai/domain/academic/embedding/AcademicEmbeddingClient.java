@@ -1,7 +1,11 @@
 package com.ssuai.domain.academic.embedding;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.slf4j.Logger;
@@ -35,12 +39,25 @@ public class AcademicEmbeddingClient {
 
     private static final Logger log = LoggerFactory.getLogger(AcademicEmbeddingClient.class);
 
-    /** Global spend-breaker meter for embedding requests. */
+    /** Global spend-breaker meter for corpus embedding requests. */
     private static final String SPEND_METER = "embedding";
+    /** Global spend-breaker meter for search-query embedding requests. */
+    private static final String QUERY_SPEND_METER = "embedding-query";
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    // 256 x 768-dim float vectors ≈ 0.8 MB, plus at most 256 x 512 chars of keys.
+    private static final int QUERY_CACHE_SIZE = 256;
+    private static final int MAX_CACHED_QUERY_CHARS = 512;
 
     private final AcademicEmbeddingProperties properties;
     private final RestClient restClient;
     private final GlobalLlmSpendBreaker spendBreaker;
+    private final Map<String, float[]> queryVectors = Collections.synchronizedMap(
+            new LinkedHashMap<>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, float[]> eldest) {
+                    return size() > QUERY_CACHE_SIZE;
+                }
+            });
 
     /** Convenience constructor for tests/back-compat: no global spend ceiling enforced. */
     public AcademicEmbeddingClient(AcademicEmbeddingProperties properties) {
@@ -62,10 +79,22 @@ public class AcademicEmbeddingClient {
 
     /** Embeds one query. Empty optional-like {@code float[0]} on failure. */
     public float[] embedQuery(String text) {
+        String query = text == null ? "" : WHITESPACE.matcher(text.strip()).replaceAll(" ");
+        float[] cached = queryVectors.get(query);
+        if (cached != null) {
+            return cached;
+        }
         // A user is waiting: one attempt, then lexical search. The 429 backoff (30 s, doubling) is
         // for the background corpus refresh and held a request thread for minutes here.
-        List<float[]> result = embed(List.of(text == null ? "" : text), 0);
-        return result.isEmpty() ? new float[0] : result.getFirst();
+        // Queries draw on their own meter so anonymous searches cannot use up the corpus refresh.
+        List<float[]> result = embed(List.of(query), 0, QUERY_SPEND_METER);
+        if (result.isEmpty()) {
+            return new float[0];
+        }
+        if (query.length() <= MAX_CACHED_QUERY_CHARS) {
+            queryVectors.put(query, result.getFirst());
+        }
+        return result.getFirst();
     }
 
     /**
@@ -80,10 +109,10 @@ public class AcademicEmbeddingClient {
      * throwing them away and re-embedding from scratch next time (prod 2026-06-29).
      */
     public List<float[]> embed(List<String> texts) {
-        return embed(texts, properties.getRetryMaxAttempts());
+        return embed(texts, properties.getRetryMaxAttempts(), SPEND_METER);
     }
 
-    private List<float[]> embed(List<String> texts, int rateLimitRetries) {
+    private List<float[]> embed(List<String> texts, int rateLimitRetries, String spendMeter) {
         if (!properties.isUsable() || texts == null || texts.isEmpty()) {
             return List.of();
         }
@@ -104,7 +133,7 @@ public class AcademicEmbeddingClient {
             // no new error surface, and embedQuery() (a single-batch embed()) naturally
             // returns float[0], which the caller already treats as "fall back to
             // lexical search" (AcademicPolicyService.search).
-            if (!spendBreaker.tryAcquire(SPEND_METER)) {
+            if (!spendBreaker.tryAcquire(spendMeter)) {
                 log.warn("academic-embedding: global spend ceiling reached at offset {}/{}; "
                         + "returning {} embedded so far", start, texts.size(), vectors.size());
                 return vectors;
@@ -119,7 +148,7 @@ public class AcademicEmbeddingClient {
             // Increment ONLY after a successful, fully-decoded batch response — a failed
             // or rate-limited batch (handled above/in embedBatchWithRetry) must not
             // consume spend budget.
-            spendBreaker.recordUsage(SPEND_METER);
+            spendBreaker.recordUsage(spendMeter);
             for (EmbeddingResponse.Item item : response.data()) {
                 vectors.add(normalizeAndTruncate(item.embedding(), properties.getDimensions()));
             }

@@ -2,7 +2,12 @@ package com.ssuai.domain.academic.embedding;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -13,6 +18,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientResponseException;
 
 import tools.jackson.databind.json.JsonMapper;
+
+import com.ssuai.global.resilience.GlobalLlmSpendBreaker;
 
 class AcademicEmbeddingClientTests {
 
@@ -190,6 +197,46 @@ class AcademicEmbeddingClientTests {
         assertThat(props.getBaseUrl()).isEqualTo("https://generativelanguage.googleapis.com/v1beta/openai");
         assertThat(props.getModel()).isEqualTo("gemini-embedding-001");
         assertThat(props.isUsable()).isTrue();
+    }
+
+    @Test
+    void repeatedQueryIsEmbeddedOnce() {
+        List<String> sent = new ArrayList<>();
+        AcademicEmbeddingClient client = new AcademicEmbeddingClient(retryProps()) {
+            @Override
+            EmbeddingResponse callEmbeddings(List<String> batch) {
+                sent.addAll(batch);
+                return new EmbeddingResponse(List.of(new EmbeddingResponse.Item(List.of(3.0, 4.0))));
+            }
+        };
+
+        float[] first = client.embedQuery("졸업  요건");
+        float[] second = client.embedQuery(" 졸업 요건\n");
+
+        assertThat(sent).containsExactly("졸업 요건");
+        assertThat(second).isEqualTo(first).hasSize(2);
+    }
+
+    @Test
+    void spentQueryBudgetDegradesSearchButLeavesCorpusBudget() {
+        GlobalLlmSpendBreaker breaker = mock(GlobalLlmSpendBreaker.class);
+        when(breaker.tryAcquire("embedding-query")).thenReturn(false);
+        when(breaker.tryAcquire("embedding")).thenReturn(true);
+        AtomicInteger calls = new AtomicInteger();
+        AcademicEmbeddingClient client = new AcademicEmbeddingClient(retryProps(), breaker) {
+            @Override
+            EmbeddingResponse callEmbeddings(List<String> batch) {
+                calls.incrementAndGet();
+                return new EmbeddingResponse(List.of(new EmbeddingResponse.Item(List.of(3.0, 4.0))));
+            }
+        };
+
+        assertThat(client.embedQuery("졸업 요건")).isEmpty(); // the lexical-only path
+        assertThat(client.embed(List.of("chunk"))).hasSize(1);
+
+        assertThat(calls.get()).isEqualTo(1);
+        verify(breaker).recordUsage("embedding");
+        verify(breaker, never()).recordUsage("embedding-query");
     }
 
     @Test
