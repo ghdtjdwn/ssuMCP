@@ -27,10 +27,10 @@ class RusaintScheduleConnectorTests {
         RusaintScheduleConnector connector = new RusaintScheduleConnector(client);
 
         ScheduleResponse response = connector.fetchSchedule(
-                "20221528",
+                "20239999",
                 new PortalCookies("{\"session\":\"json\"}"));
 
-        assertThat(client.scheduleStudentId).isEqualTo("20221528");
+        assertThat(client.scheduleStudentId).isEqualTo("20239999");
         assertThat(client.scheduleSessionJson).isEqualTo("{\"session\":\"json\"}");
         assertThat(response.currentYear()).isEqualTo(2026);
         assertThat(response.terms()).hasSize(1);
@@ -43,7 +43,7 @@ class RusaintScheduleConnectorTests {
         RusaintScheduleConnector connector = new RusaintScheduleConnector(client);
 
         assertThatThrownBy(() -> connector.fetchSchedule(
-                "20221528",
+                "20239999",
                 new PortalCookies("{\"session\":\"stale\"}")))
                 .isInstanceOf(SaintSessionExpiredException.class)
                 .hasMessageContaining("upstream session expired at schedule");
@@ -56,12 +56,12 @@ class RusaintScheduleConnectorTests {
         RusaintScheduleConnector connector = new RusaintScheduleConnector(client);
         PortalCookies cookies = new PortalCookies("{\"session\":\"json\"}");
 
-        assertThatThrownBy(() -> connector.fetchSchedule("20221528", cookies, 2025, 2))
+        assertThatThrownBy(() -> connector.fetchSchedule("20239999", cookies, 2025, 2))
                 .isInstanceOf(ConnectorParseException.class)
                 .hasMessageContaining("2025년 여름학기")
                 .hasMessageContaining("수강한 과목이 없으면");
         // A regular semester keeps the generic parse error.
-        assertThatThrownBy(() -> connector.fetchSchedule("20221528", cookies, 2025, 1))
+        assertThatThrownBy(() -> connector.fetchSchedule("20239999", cookies, 2025, 1))
                 .isInstanceOf(ConnectorParseException.class)
                 .hasMessage(ErrorCode.CONNECTOR_PARSE_ERROR.getDefaultMessage());
     }

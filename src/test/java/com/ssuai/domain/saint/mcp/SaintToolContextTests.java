@@ -13,8 +13,8 @@ class SaintToolContextTests {
 
     @Test
     void withStudentIdBindsCurrentThreadAndRestoresOnClose() {
-        try (SaintToolContext.Scope ignored = SaintToolContext.withStudentId("20221528")) {
-            assertThat(SaintToolContext.currentStudentId()).isEqualTo("20221528");
+        try (SaintToolContext.Scope ignored = SaintToolContext.withStudentId("20239999")) {
+            assertThat(SaintToolContext.currentStudentId()).isEqualTo("20239999");
         }
 
         assertThat(SaintToolContext.currentStudentId()).isNull();

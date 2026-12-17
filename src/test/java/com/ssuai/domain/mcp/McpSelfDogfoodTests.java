@@ -340,8 +340,8 @@ class McpSelfDogfoodTests {
     @Test
     void privateToolWithValidSessionReturnsOkOverMcp() {
         McpAuthSession session = mcpAuthService.createSession();
-        mcpAuthService.linkProvider(session.id(), McpProviderType.SAINT, "20221528");
-        when(saintScheduleService.fetchSchedule("20221528", null, null))
+        mcpAuthService.linkProvider(session.id(), McpProviderType.SAINT, "20239999");
+        when(saintScheduleService.fetchSchedule("20239999", null, null))
                 .thenReturn(new ScheduleResponse(2022, 2025, 2, List.of()));
 
         try (McpSyncClient client = openClient()) {

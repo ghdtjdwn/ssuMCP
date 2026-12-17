@@ -52,7 +52,7 @@ class LmsMaterialExportServiceTests {
     private ObjectMapper objectMapper;
     private LmsMaterialExportService service;
 
-    private static final String STUDENT_ID = "20221528";
+    private static final String STUDENT_ID = "20239999";
     private static final LmsCookies COOKIES = new LmsCookies("xn_api_token=xyz;");
 
     @BeforeEach

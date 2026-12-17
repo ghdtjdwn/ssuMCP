@@ -27,10 +27,10 @@ class RusaintGradesConnectorTests {
         RusaintGradesConnector connector = new RusaintGradesConnector(client);
 
         GradesResponse response = connector.fetchGrades(
-                "20221528",
+                "20239999",
                 new PortalCookies("{\"session\":\"json\"}"));
 
-        assertThat(client.gradesStudentId).isEqualTo("20221528");
+        assertThat(client.gradesStudentId).isEqualTo("20239999");
         assertThat(client.gradesSessionJson).isEqualTo("{\"session\":\"json\"}");
         assertThat(response.history()).hasSize(1);
         assertThat(response.detailsByTerm()).containsKey("2025-2학기");
@@ -42,7 +42,7 @@ class RusaintGradesConnectorTests {
         client.refreshedSessionJson = "{\"session\":\"v2\"}";
         PortalCookies cookies = new PortalCookies("{\"session\":\"v1\"}");
 
-        new RusaintGradesConnector(client).fetchGrades("20221528", cookies);
+        new RusaintGradesConnector(client).fetchGrades("20239999", cookies);
 
         assertThat(cookies.sessionJson()).isEqualTo("{\"session\":\"v2\"}");
     }
@@ -54,7 +54,7 @@ class RusaintGradesConnectorTests {
         RusaintGradesConnector connector = new RusaintGradesConnector(client);
 
         assertThatThrownBy(() -> connector.fetchGrades(
-                "20221528",
+                "20239999",
                 new PortalCookies("{\"session\":\"stale\"}")))
                 .isInstanceOf(SaintSessionExpiredException.class)
                 .hasMessageContaining("upstream session expired at grades");

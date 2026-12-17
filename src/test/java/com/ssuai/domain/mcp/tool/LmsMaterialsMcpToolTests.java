@@ -55,8 +55,8 @@ class LmsMaterialsMcpToolTests {
 
     @Test
     void returnsAuthRequiredWhenSessionExpired() {
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(materialsService.listMaterialsWithSelection("20221528", null, null))
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(materialsService.listMaterialsWithSelection("20239999", null, null))
                 .thenThrow(new LmsSessionExpiredException());
 
         McpPrivateToolResponse<Object> stub =
@@ -72,9 +72,9 @@ class LmsMaterialsMcpToolTests {
     void returnsOkWithCoursesWhenLinked() {
         List<LmsCourseMaterials> stub = List.of(
                 new LmsCourseMaterials(new LmsCourse(1L, "Math", "MATH101", 100L), List.of(), 0, 0L));
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
         LmsMaterialsResponse result = response(stub);
-        when(materialsService.listMaterialsWithSelection("20221528", null, null))
+        when(materialsService.listMaterialsWithSelection("20239999", null, null))
                 .thenReturn(result);
 
         McpPrivateToolResponse<Object> resp = tool.getMyLmsCourses(SESSION_ID, null);
@@ -86,9 +86,9 @@ class LmsMaterialsMcpToolTests {
     @Test
     void returnsOkWithMaterialsWhenLinked() {
         List<LmsCourseMaterials> stub = List.of();
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
         LmsMaterialsResponse result = response(stub);
-        when(materialsService.listMaterialsWithSelection("20221528", List.of(1L), null))
+        when(materialsService.listMaterialsWithSelection("20239999", List.of(1L), null))
                 .thenReturn(result);
 
         McpPrivateToolResponse<Object> resp = tool.getMyLmsMaterials(SESSION_ID, List.of(1L), null);
@@ -101,8 +101,8 @@ class LmsMaterialsMcpToolTests {
     void coursesMapsRetryableUpstreamFailureWithoutExposingExceptionDetails() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(
-                        "20221528", SESSION_ID)));
-        when(materialsService.listMaterialsWithSelection("20221528", null, null))
+                        "20239999", SESSION_ID)));
+        when(materialsService.listMaterialsWithSelection("20239999", null, null))
                 .thenThrow(new LmsApiException("private upstream response", 503));
 
         McpPrivateToolResponse<Object> response = tool.getMyLmsCourses(SESSION_ID, null);
@@ -117,9 +117,9 @@ class LmsMaterialsMcpToolTests {
     void materialsMapsProtocolFailureAsNonRetryableStructuredOutcome() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(
-                        "20221528", SESSION_ID)));
+                        "20239999", SESSION_ID)));
         when(materialsService.listMaterialsWithSelection(
-                "20221528", List.of(1L), null))
+                "20239999", List.of(1L), null))
                 .thenThrow(new LmsApiException("unexpected schema", 400));
 
         McpPrivateToolResponse<Object> response =
@@ -135,13 +135,13 @@ class LmsMaterialsMcpToolTests {
     void toStringDoesNotLeakStudentId() {
         List<LmsCourseMaterials> stub = List.of(
                 new LmsCourseMaterials(new LmsCourse(1L, "Math", "MATH101", 100L), List.of(), 0, 0L));
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(materialsService.listMaterialsWithSelection("20221528", null, null))
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(materialsService.listMaterialsWithSelection("20239999", null, null))
                 .thenReturn(response(stub));
 
         McpPrivateToolResponse<Object> resp = tool.getMyLmsCourses(SESSION_ID, null);
 
-        assertThat(resp.toString()).doesNotContain("20221528");
+        assertThat(resp.toString()).doesNotContain("20239999");
     }
 
     private static LmsMaterialsResponse response(List<LmsCourseMaterials> courses) {

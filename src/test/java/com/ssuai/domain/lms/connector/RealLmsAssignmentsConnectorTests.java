@@ -70,7 +70,7 @@ class RealLmsAssignmentsConnectorTests {
                 }
                 """));
 
-        AssignmentsResponse response = connector.fetchAssignments("20221528",
+        AssignmentsResponse response = connector.fetchAssignments("20239999",
                 new LmsCookies("WAF=w; xn_api_token=jwt-xyz; _normandy_session=ns"), null);
 
         assertThat(response.termId()).isEqualTo(42L);
@@ -100,7 +100,7 @@ class RealLmsAssignmentsConnectorTests {
         canvasServer.enqueue(jsonOk("[]"));
         canvasServer.enqueue(jsonOk("{\"to_dos\":[]}"));
 
-        AssignmentsResponse response = connector.fetchAssignments("20221528",
+        AssignmentsResponse response = connector.fetchAssignments("20239999",
                 new LmsCookies("WAF=w; xn_api_token=jwt-xyz; _normandy_session=ns"), null);
 
         assertThat(response.termId()).isEqualTo(43L);
@@ -111,7 +111,7 @@ class RealLmsAssignmentsConnectorTests {
     void missingXnApiTokenThrowsSessionExpired() {
         LmsCookies cookies = new LmsCookies("WAF=w; xn_coursecatalog_api_token=cc");
 
-        assertThatThrownBy(() -> connector.fetchAssignments("20221528", cookies, null))
+        assertThatThrownBy(() -> connector.fetchAssignments("20239999", cookies, null))
                 .isInstanceOf(LmsSessionExpiredException.class)
                 .hasMessageContaining("bearer credential is missing");
         assertThat(canvasServer.getRequestCount()).isZero();

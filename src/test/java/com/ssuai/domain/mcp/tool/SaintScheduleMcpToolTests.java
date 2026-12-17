@@ -69,8 +69,8 @@ class SaintScheduleMcpToolTests {
         ScheduleResponse stub = new ScheduleResponse(2022, 2025, 2, List.of(
                 new TermSchedule(2025, 2, List.of())));
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.SAINT))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(scheduleService.fetchSchedule("20221528", null, null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(scheduleService.fetchSchedule("20239999", null, null)).thenReturn(stub);
 
         McpPrivateToolResponse<ScheduleResponse> resp = tool.getMySchedule(null, null, SESSION_ID);
 
@@ -84,26 +84,26 @@ class SaintScheduleMcpToolTests {
         ScheduleResponse stub = new ScheduleResponse(2022, 2026, 1, List.of(
                 new TermSchedule(2026, 1, List.of())));
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.SAINT))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(scheduleService.fetchSchedule("20221528", 2026, 1)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(scheduleService.fetchSchedule("20239999", 2026, 1)).thenReturn(stub);
 
         McpPrivateToolResponse<ScheduleResponse> resp = tool.getMySchedule(2026, 1, SESSION_ID);
 
         assertThat(resp.status()).isEqualTo("OK");
         assertThat(resp.data()).isSameAs(stub);
-        verify(scheduleService).fetchSchedule("20221528", 2026, 1);
+        verify(scheduleService).fetchSchedule("20239999", 2026, 1);
     }
 
     @Test
     void responseDoesNotContainStudentId() {
         ScheduleResponse stub = new ScheduleResponse(2022, 2025, 2, List.of());
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.SAINT))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(scheduleService.fetchSchedule("20221528", null, null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(scheduleService.fetchSchedule("20239999", null, null)).thenReturn(stub);
 
         McpPrivateToolResponse<ScheduleResponse> resp = tool.getMySchedule(null, null, SESSION_ID);
 
-        assertThat(resp.toString()).doesNotContain("20221528");
+        assertThat(resp.toString()).doesNotContain("20239999");
         assertThat(resp.provider()).isEqualTo("SAINT");
     }
 }

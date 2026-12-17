@@ -56,8 +56,8 @@ class LmsMaterialExportMcpToolTests {
     @Test
     void prepare_returnsOkWhenLinked() {
         LmsExportPrepareResponse stub = new LmsExportPrepareResponse(0, 0, 0, List.of(), List.of(), "message");
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(exportService.prepareForMcp(SESSION_ID, "20221528", null, List.of("c1"))).thenReturn(stub);
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(exportService.prepareForMcp(SESSION_ID, "20239999", null, List.of("c1"))).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.prepareLmsMaterialExport(SESSION_ID, List.of("c1"), null);
 
@@ -69,8 +69,8 @@ class LmsMaterialExportMcpToolTests {
     void prepare_returnsStructuredOutcomeWhenLmsIsUnavailable() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(
-                        "20221528", SESSION_ID)));
-        when(exportService.prepareForMcp(SESSION_ID, "20221528", null, List.of("c1")))
+                        "20239999", SESSION_ID)));
+        when(exportService.prepareForMcp(SESSION_ID, "20239999", null, List.of("c1")))
                 .thenThrow(new LmsApiException("private upstream response", 503));
 
         McpPrivateToolResponse<Object> response =
@@ -97,8 +97,8 @@ class LmsMaterialExportMcpToolTests {
 
     @Test
     void confirm_handlesNoPendingActionGracefully() {
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(exportService.confirmForMcp(SESSION_ID, "20221528", null))
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(exportService.confirmForMcp(SESSION_ID, "20239999", null))
                 .thenThrow(new NoPendingActionException());
 
         McpPrivateToolResponse<Object> resp = tool.confirmLmsMaterialExport(SESSION_ID);
@@ -109,8 +109,8 @@ class LmsMaterialExportMcpToolTests {
 
     @Test
     void confirm_handlesActionExpiredGracefully() {
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(exportService.confirmForMcp(SESSION_ID, "20221528", null))
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(exportService.confirmForMcp(SESSION_ID, "20239999", null))
                 .thenThrow(new ActionExpiredException());
 
         McpPrivateToolResponse<Object> resp = tool.confirmLmsMaterialExport(SESSION_ID);
@@ -123,8 +123,8 @@ class LmsMaterialExportMcpToolTests {
     void confirm_returnsStructuredOutcomeWhenLmsIsUnavailable() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(
-                        "20221528", SESSION_ID)));
-        when(exportService.confirmForMcp(SESSION_ID, "20221528", null))
+                        "20239999", SESSION_ID)));
+        when(exportService.confirmForMcp(SESSION_ID, "20239999", null))
                 .thenThrow(new LmsApiException("private upstream response", 503));
 
         McpPrivateToolResponse<Object> response = tool.confirmLmsMaterialExport(SESSION_ID);
@@ -138,8 +138,8 @@ class LmsMaterialExportMcpToolTests {
     @Test
     void confirm_returnsOkWhenSuccessful() {
         LmsExportConfirmResponse stub = new LmsExportConfirmResponse("job1", 1, 100L, "expiry", "url", "");
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(exportService.confirmForMcp(SESSION_ID, "20221528", null)).thenReturn(stub);
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(exportService.confirmForMcp(SESSION_ID, "20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.confirmLmsMaterialExport(SESSION_ID);
 
@@ -163,8 +163,8 @@ class LmsMaterialExportMcpToolTests {
     @Test
     void exportAll_returnsOkWhenLinked() {
         LmsExportPrepareResponse stub = new LmsExportPrepareResponse(0, 0, 0, List.of(), List.of(), "message");
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(exportService.exportAllForMcp(SESSION_ID, "20221528", null)).thenReturn(stub);
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(exportService.exportAllForMcp(SESSION_ID, "20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.exportAllLmsMaterials(SESSION_ID, null);
 
@@ -176,8 +176,8 @@ class LmsMaterialExportMcpToolTests {
     void exportAll_returnsStructuredOutcomeWhenLmsProtocolChanges() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(
-                        "20221528", SESSION_ID)));
-        when(exportService.exportAllForMcp(SESSION_ID, "20221528", null))
+                        "20239999", SESSION_ID)));
+        when(exportService.exportAllForMcp(SESSION_ID, "20239999", null))
                 .thenThrow(new LmsApiException("unexpected schema", 400));
 
         McpPrivateToolResponse<Object> response =
@@ -192,11 +192,11 @@ class LmsMaterialExportMcpToolTests {
     @Test
     void toStringDoesNotLeakStudentId() {
         LmsExportConfirmResponse stub = new LmsExportConfirmResponse("job1", 1, 100L, "expiry", "url", "");
-        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(exportService.confirmForMcp(SESSION_ID, "20221528", null)).thenReturn(stub);
+        when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS)).thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(exportService.confirmForMcp(SESSION_ID, "20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.confirmLmsMaterialExport(SESSION_ID);
 
-        assertThat(resp.toString()).doesNotContain("20221528");
+        assertThat(resp.toString()).doesNotContain("20239999");
     }
 }

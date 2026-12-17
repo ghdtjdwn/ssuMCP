@@ -71,26 +71,26 @@ class LmsAssignmentsMcpToolTests {
     void returnsOkWithDataWhenLinked() {
         AssignmentsResponse stub = new AssignmentsResponse(0L, List.of());
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(assignmentsService.fetchAssignments("20221528", null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(assignmentsService.fetchAssignments("20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.getMyAssignments(SESSION_ID, null, null);
 
         assertThat(resp.status()).isEqualTo("OK");
         assertThat(resp.data()).isSameAs(stub);
-        verify(assignmentsService).fetchAssignments("20221528", null);
+        verify(assignmentsService).fetchAssignments("20239999", null);
     }
 
     @Test
     void responseDoesNotContainStudentId() {
         AssignmentsResponse stub = new AssignmentsResponse(0L, List.of());
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(assignmentsService.fetchAssignments("20221528", null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(assignmentsService.fetchAssignments("20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.getMyAssignments(SESSION_ID, null, null);
 
-        assertThat(resp.toString()).doesNotContain("20221528");
+        assertThat(resp.toString()).doesNotContain("20239999");
         assertThat(resp.provider()).isEqualTo("LMS");
     }
 
@@ -98,8 +98,8 @@ class LmsAssignmentsMcpToolTests {
     void compact_false_returnsFullFields() {
         AssignmentsResponse stub = assignments();
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(assignmentsService.fetchAssignments("20221528", null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(assignmentsService.fetchAssignments("20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.getMyAssignments(SESSION_ID, false, null);
 
@@ -118,8 +118,8 @@ class LmsAssignmentsMcpToolTests {
     void compact_true_returnsOnlySummaryFields() throws Exception {
         AssignmentsResponse stub = assignments();
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(assignmentsService.fetchAssignments("20221528", null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(assignmentsService.fetchAssignments("20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.getMyAssignments(SESSION_ID, true, null);
 

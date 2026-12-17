@@ -69,15 +69,15 @@ class SaintGradesMcpToolTests {
         GpaSummary zero = new GpaSummary(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         GradesResponse stub = new GradesResponse(List.of(), zero, zero, Map.of());
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.SAINT))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(gradesService.fetchGrades("20221528")).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(gradesService.fetchGrades("20239999")).thenReturn(stub);
 
         McpPrivateToolResponse<GradesResponse> resp = tool.getMyGrades(SESSION_ID);
 
         assertThat(resp.status()).isEqualTo("OK");
         assertThat(resp.data()).isSameAs(stub);
         assertThat(resp.loginUrl()).isNull();
-        verify(gradesService).fetchGrades("20221528");
+        verify(gradesService).fetchGrades("20239999");
     }
 
     @Test
@@ -85,11 +85,11 @@ class SaintGradesMcpToolTests {
         GpaSummary zero = new GpaSummary(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         GradesResponse stub = new GradesResponse(List.of(), zero, zero, Map.of());
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.SAINT))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(gradesService.fetchGrades("20221528")).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(gradesService.fetchGrades("20239999")).thenReturn(stub);
 
         McpPrivateToolResponse<GradesResponse> resp = tool.getMyGrades(SESSION_ID);
 
-        assertThat(resp.toString()).doesNotContain("20221528");
+        assertThat(resp.toString()).doesNotContain("20239999");
     }
 }

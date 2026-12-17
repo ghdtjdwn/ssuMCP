@@ -537,7 +537,7 @@ class LlmChatServiceTests {
                 List.of(new FakeProvider("gemini").reply("gemini-model", "ok")),
                 List.of("gemini"));
 
-        String authMessage = chatService.buildAuthContextMessage("20221528");
+        String authMessage = chatService.buildAuthContextMessage("20239999");
 
         assertThat(authMessage)
                 .contains("인증됨")
@@ -585,7 +585,7 @@ class LlmChatServiceTests {
                                 "운영체제", "김교수", List.of(
                                 new com.ssuai.domain.saint.dto.MeetingSlot(
                                         1, "월", 1, "09:00-09:50", "정보과학관 401")))))));
-        when(scheduleService.fetchSchedule("20221528", null, null)).thenReturn(stub);
+        when(scheduleService.fetchSchedule("20239999", null, null)).thenReturn(stub);
         FakeProvider provider = new FakeProvider("gemini")
                 .toolCall("gemini-model", new OpenAiToolCall(
                         "call-1",
@@ -594,10 +594,10 @@ class LlmChatServiceTests {
                 .reply("gemini-model", "이번 학기 월 1교시는 운영체제예요.");
         LlmChatService chatService = chatService(List.of(provider), List.of("gemini"), List.of(), 0);
 
-        ChatResponse response = chatService.reply("c-test", "내 시간표 알려줘", "20221528");
+        ChatResponse response = chatService.reply("c-test", "내 시간표 알려줘", "20239999");
 
         assertThat(response.reply()).contains("운영체제");
-        verify(scheduleService).fetchSchedule("20221528", null, null);
+        verify(scheduleService).fetchSchedule("20239999", null, null);
         verify(mcpClient, never()).callTool(argThat(named("get_my_schedule")));
         assertThat(provider.request(0).privacyMode()).isEqualTo(LlmPrivacyMode.PRIVATE);
         assertThat(provider.request(1).privacyMode()).isEqualTo(LlmPrivacyMode.PRIVATE);
@@ -749,7 +749,7 @@ class LlmChatServiceTests {
                         Map.of("2025-2학기", List.of(
                                 new com.ssuai.domain.saint.dto.CourseGrade(
                                         "95", "A0", "운영체제", "21500001", 3.0, "김교수", ""))));
-        when(gradesService.fetchGrades("20221528")).thenReturn(stub);
+        when(gradesService.fetchGrades("20239999")).thenReturn(stub);
         FakeProvider provider = new FakeProvider("gemini")
                 .toolCall("gemini-model", new OpenAiToolCall(
                         "call-1",
@@ -758,10 +758,10 @@ class LlmChatServiceTests {
                 .reply("gemini-model", "성적 페이지에서 1과목 확인 가능합니다.");
         LlmChatService chatService = chatService(List.of(provider), List.of("gemini"), List.of(), 0);
 
-        ChatResponse response = chatService.reply("c-test", "내 성적 알려줘", "20221528");
+        ChatResponse response = chatService.reply("c-test", "내 성적 알려줘", "20239999");
 
         assertThat(response.reply()).contains("성적 페이지");
-        verify(gradesService).fetchGrades("20221528");
+        verify(gradesService).fetchGrades("20239999");
         // tool content 가 LLM 으로 가는데, raw GPA/과목명/점수/등급/교수명 절대 X
         String toolContent = provider.request(1).messages().stream()
                 .filter(message -> "tool".equals(message.role()))
@@ -796,7 +796,7 @@ class LlmChatServiceTests {
                         Map.of("2025-2학기", List.of(
                                 new com.ssuai.domain.saint.dto.CourseGrade(
                                         "95", "A0", "운영체제", "21500001", 3.0, "김교수", ""))));
-        when(gradesService.fetchGrades("20221528")).thenReturn(stub);
+        when(gradesService.fetchGrades("20239999")).thenReturn(stub);
         FakeProvider provider = new FakeProvider("gemini")
                 .toolCall("gemini-model", new OpenAiToolCall(
                         "call-1",
@@ -813,9 +813,9 @@ class LlmChatServiceTests {
         logger.addAppender(appender);
 
         try {
-            chatService.reply("c-test", "내 성적 알려줘", "20221528");
+            chatService.reply("c-test", "내 성적 알려줘", "20239999");
 
-            String expectedFp = com.ssuai.domain.auth.saint.SaintSessionStore.fingerprint("20221528");
+            String expectedFp = com.ssuai.domain.auth.saint.SaintSessionStore.fingerprint("20239999");
             List<String> messages = appender.list.stream()
                     .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
                     .toList();
@@ -842,7 +842,7 @@ class LlmChatServiceTests {
                         .doesNotContain("21500001")
                         .doesNotContain("김교수")
                         .doesNotContain("50/100")
-                        .doesNotContain("20221528");
+                        .doesNotContain("20239999");
             }
         } finally {
             logger.detachAppender(appender);
@@ -851,7 +851,7 @@ class LlmChatServiceTests {
 
     @Test
     void privateGradesToolReturnsExpiredSessionGuidanceWhenSessionStoreLapsed() {
-        when(gradesService.fetchGrades("20221528"))
+        when(gradesService.fetchGrades("20239999"))
                 .thenThrow(new com.ssuai.global.exception.SaintSessionExpiredException());
         FakeProvider provider = new FakeProvider("gemini")
                 .toolCall("gemini-model", new OpenAiToolCall(
@@ -861,7 +861,7 @@ class LlmChatServiceTests {
                 .reply("gemini-model", "u-SAINT 세션이 만료됐어요.");
         LlmChatService chatService = chatService(List.of(provider), List.of("gemini"), List.of(), 0);
 
-        ChatResponse response = chatService.reply("c-test", "내 성적 알려줘", "20221528");
+        ChatResponse response = chatService.reply("c-test", "내 성적 알려줘", "20239999");
 
         assertThat(response.reply()).contains("만료");
         String toolContent = provider.request(1).messages().stream()

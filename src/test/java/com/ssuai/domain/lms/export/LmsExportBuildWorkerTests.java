@@ -59,7 +59,7 @@ class LmsExportBuildWorkerTests {
     private SimpleMeterRegistry meterRegistry;
     private LmsExportBuildWorker worker;
 
-    private static final String STUDENT_ID = "20221528";
+    private static final String STUDENT_ID = "20239999";
     private static final LmsCookies COOKIES = new LmsCookies("xn_api_token=xyz;");
 
     @TempDir

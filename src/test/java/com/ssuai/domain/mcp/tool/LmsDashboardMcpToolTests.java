@@ -69,21 +69,21 @@ class LmsDashboardMcpToolTests {
     void returnsOkWithDataWhenLinked() {
         LmsDashboardResponse stub = new LmsDashboardResponse(List.of(), List.of(), List.of(), "2026 1학기", "");
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(dashboardService.getDashboard("20221528", null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(dashboardService.getDashboard("20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.getLmsDashboard(SESSION_ID, null);
 
         assertThat(resp.status()).isEqualTo("OK");
         assertThat(resp.data()).isSameAs(stub);
-        verify(dashboardService).getDashboard("20221528", null);
+        verify(dashboardService).getDashboard("20239999", null);
     }
 
     @Test
     void returnsAuthRequiredWhenSessionExpired() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(dashboardService.getDashboard("20221528", null)).thenThrow(new LmsSessionExpiredException());
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(dashboardService.getDashboard("20239999", null)).thenThrow(new LmsSessionExpiredException());
 
         McpPrivateToolResponse<Object> stub =
                 McpPrivateToolResponse.authRequired(SESSION_ID, "LMS", "https://login.url", EXPIRES);
@@ -92,15 +92,15 @@ class LmsDashboardMcpToolTests {
         McpPrivateToolResponse<Object> resp = tool.getLmsDashboard(SESSION_ID, null);
 
         assertThat(resp.status()).isEqualTo("AUTH_REQUIRED");
-        verify(dashboardService).getDashboard("20221528", null);
+        verify(dashboardService).getDashboard("20239999", null);
     }
 
     @Test
     void mapsLmsApiFailureToStructuredUpstreamOutcome() {
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
                 .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal(
-                        "20221528", SESSION_ID)));
-        when(dashboardService.getDashboard("20221528", null))
+                        "20239999", SESSION_ID)));
+        when(dashboardService.getDashboard("20239999", null))
                 .thenThrow(new LmsApiException("private upstream response", 502));
 
         McpPrivateToolResponse<Object> response = tool.getLmsDashboard(SESSION_ID, null);
@@ -115,12 +115,12 @@ class LmsDashboardMcpToolTests {
     void responseDoesNotContainStudentId() {
         LmsDashboardResponse stub = new LmsDashboardResponse(List.of(), List.of(), List.of(), "2026 1학기", "");
         when(authHelper.resolvePrincipal(SESSION_ID, McpProviderType.LMS))
-                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20221528", SESSION_ID)));
-        when(dashboardService.getDashboard("20221528", null)).thenReturn(stub);
+                .thenReturn(Optional.of(new McpAuthHelper.ResolvedPrincipal("20239999", SESSION_ID)));
+        when(dashboardService.getDashboard("20239999", null)).thenReturn(stub);
 
         McpPrivateToolResponse<Object> resp = tool.getLmsDashboard(SESSION_ID, null);
 
-        assertThat(resp.toString()).doesNotContain("20221528");
+        assertThat(resp.toString()).doesNotContain("20239999");
         assertThat(resp.provider()).isEqualTo("LMS");
     }
 }

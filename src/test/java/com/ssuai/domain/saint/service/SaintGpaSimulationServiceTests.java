@@ -21,9 +21,9 @@ class SaintGpaSimulationServiceTests {
 
     @Test
     void projectsGpaUsingGpaCreditsNotEarnedCredits() {
-        when(gradesService.fetchGrades("20221528")).thenReturn(grades(89.0d, 20.0d, 229.2d, 3.3269d));
+        when(gradesService.fetchGrades("20239999")).thenReturn(grades(89.0d, 20.0d, 229.2d, 3.3269d));
 
-        GpaSimulationResponse response = service.simulate("20221528", 18.0d, 4.0d, 3.45d);
+        GpaSimulationResponse response = service.simulate("20239999", 18.0d, 4.0d, 3.45d);
 
         assertThat(response.currentGpaCredits()).isEqualTo(69.0d);
         assertThat(response.projectedGpa()).isEqualTo(3.4621d);
@@ -35,9 +35,9 @@ class SaintGpaSimulationServiceTests {
 
     @Test
     void reportsUnachievableWhenRequiredAverageExceedsMaxGradePoint() {
-        when(gradesService.fetchGrades("20221528")).thenReturn(grades(89.0d, 20.0d, 229.2d, 3.3269d));
+        when(gradesService.fetchGrades("20239999")).thenReturn(grades(89.0d, 20.0d, 229.2d, 3.3269d));
 
-        GpaSimulationResponse response = service.simulate("20221528", 3.0d, null, 4.0d);
+        GpaSimulationResponse response = service.simulate("20239999", 3.0d, null, 4.0d);
 
         assertThat(response.projectedGpa()).isNull();
         assertThat(response.requiredGradePointAverage()).isGreaterThan(4.5d);
@@ -48,11 +48,11 @@ class SaintGpaSimulationServiceTests {
 
     @Test
     void rejectsInvalidInputs() {
-        assertThatThrownBy(() -> service.simulate("20221528", 0.0d, 4.0d, null))
+        assertThatThrownBy(() -> service.simulate("20239999", 0.0d, 4.0d, null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.simulate("20221528", 18.0d, null, null))
+        assertThatThrownBy(() -> service.simulate("20239999", 18.0d, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.simulate("20221528", 18.0d, 4.6d, null))
+        assertThatThrownBy(() -> service.simulate("20239999", 18.0d, 4.6d, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

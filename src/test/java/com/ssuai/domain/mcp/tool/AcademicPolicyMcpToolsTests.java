@@ -32,7 +32,7 @@ import com.ssuai.domain.saint.service.SaintGraduationService;
 class AcademicPolicyMcpToolsTests {
 
     private static final String SESSION_ID = "test-session";
-    private static final String STUDENT_ID = "20221528";
+    private static final String STUDENT_ID = "20239999";
 
     private AcademicPolicyService policyService;
     private SaintGraduationService graduationService;

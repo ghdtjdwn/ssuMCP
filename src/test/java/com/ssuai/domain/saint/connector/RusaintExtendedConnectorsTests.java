@@ -24,10 +24,10 @@ class RusaintExtendedConnectorsTests {
         StubRusaintClient client = new StubRusaintClient();
 
         ChapelInfo response = new RusaintChapelConnector(client)
-                .fetchChapelInfo("20221528", cookies, 2025, "2학기");
+                .fetchChapelInfo("20239999", cookies, 2025, "2학기");
 
         assertThat(response.year()).isEqualTo(2025);
-        assertThat(client.studentId).isEqualTo("20221528");
+        assertThat(client.studentId).isEqualTo("20239999");
         assertThat(client.sessionJson).isEqualTo("{\"session\":\"json\"}");
         assertThat(client.year).isEqualTo(2025);
         assertThat(client.semester).isEqualTo("2학기");
@@ -38,9 +38,9 @@ class RusaintExtendedConnectorsTests {
         StubRusaintClient client = new StubRusaintClient();
 
         GraduationStatus graduation = new RusaintGraduationConnector(client)
-                .fetchGraduationRequirements("20221528", cookies);
+                .fetchGraduationRequirements("20239999", cookies);
         List<ScholarshipEntry> scholarships = new RusaintScholarshipConnector(client)
-                .fetchScholarships("20221528", cookies);
+                .fetchScholarships("20239999", cookies);
 
         assertThat(graduation.department()).isEqualTo("컴퓨터학부");
         assertThat(scholarships).hasSize(1);
@@ -52,13 +52,13 @@ class RusaintExtendedConnectorsTests {
         client.fail = true;
 
         assertThatThrownBy(() -> new RusaintChapelConnector(client)
-                .fetchChapelInfo("20221528", cookies, null, null))
+                .fetchChapelInfo("20239999", cookies, null, null))
                 .isInstanceOf(SaintSessionExpiredException.class);
         assertThatThrownBy(() -> new RusaintGraduationConnector(client)
-                .fetchGraduationRequirements("20221528", cookies))
+                .fetchGraduationRequirements("20239999", cookies))
                 .isInstanceOf(SaintSessionExpiredException.class);
         assertThatThrownBy(() -> new RusaintScholarshipConnector(client)
-                .fetchScholarships("20221528", cookies))
+                .fetchScholarships("20239999", cookies))
                 .isInstanceOf(SaintSessionExpiredException.class);
     }
 
