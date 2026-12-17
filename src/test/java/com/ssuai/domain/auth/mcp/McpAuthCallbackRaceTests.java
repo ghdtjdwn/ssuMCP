@@ -60,7 +60,7 @@ class McpAuthCallbackRaceTests {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             Future<ResponseEntity<String>> callback = executor.submit(() -> controller.callback(
-                    "synthetic-token", "upstream-user", state.state()));
+                    "synthetic-token", "upstream-user", state.state(), McpLinkCookie.hash(state.state())));
             assertThat(authenticationStarted.await(5, TimeUnit.SECONDS)).isTrue();
 
             revocationService.revokeProvider(

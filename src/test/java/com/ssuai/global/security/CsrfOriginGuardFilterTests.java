@@ -238,6 +238,73 @@ class CsrfOriginGuardFilterTests {
         assertThat(response.getStatus()).isEqualTo(HttpStatus.OK.value());
     }
 
+    // --- MCP sign-in warning page "continue" post ----------------------------
+
+    private static final String SELF = "https://ssumcp.example";
+
+    private final CsrfOriginGuardFilter selfAwareFilter =
+            new CsrfOriginGuardFilter(Set.of(ALLOWED), SELF, new ObjectMapper());
+
+    private int postStatus(String uri, String header, String value) throws Exception {
+        MockHttpServletRequest request = request("POST", uri);
+        request.addHeader(header, value);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        selfAwareFilter.doFilter(request, response, new MockFilterChain());
+        return response.getStatus();
+    }
+
+    @Test
+    void mcpSignInConfirmFromTheBackendsOwnPagePasses() throws Exception {
+        assertThat(postStatus("/api/mcp/auth/saint/start", HttpHeaders.ORIGIN, SELF)).isEqualTo(200);
+        assertThat(postStatus("/api/mcp/auth/lms/start", HttpHeaders.ORIGIN, SELF)).isEqualTo(200);
+        assertThat(postStatus("/api/mcp/auth/lms/start", HttpHeaders.REFERER, SELF + "/api/mcp/auth/lms/start?state=s"))
+                .isEqualTo(200);
+    }
+
+    @Test
+    void crossSiteAutoSubmittedMcpSignInConfirmIsForbidden() throws Exception {
+        assertThat(postStatus("/api/mcp/auth/saint/start", HttpHeaders.ORIGIN, "https://evil.example"))
+                .isEqualTo(403);
+        assertThat(postStatus("/api/mcp/auth/lms/start", HttpHeaders.ORIGIN, "https://evil.example"))
+                .isEqualTo(403);
+        // A no-referrer page makes the browser send the opaque origin.
+        assertThat(postStatus("/api/mcp/auth/saint/start", HttpHeaders.ORIGIN, "null")).isEqualTo(403);
+    }
+
+    // The edge answers with Referrer-Policy: no-referrer, so our own page's form may arrive
+    // with "Origin: null"; only the browser-set Sec-Fetch-Site tells it from a cross-site one.
+    @Test
+    void sameOriginConfirmWithOpaqueOriginPassesOnlyOnTheConfirmPaths() throws Exception {
+        assertThat(opaqueOriginStatus("/api/mcp/auth/saint/start", "same-origin")).isEqualTo(200);
+        assertThat(opaqueOriginStatus("/api/mcp/auth/lms/start", "same-origin")).isEqualTo(200);
+        assertThat(opaqueOriginStatus("/api/mcp/auth/saint/start", "cross-site")).isEqualTo(403);
+        assertThat(opaqueOriginStatus("/api/mcp/auth/saint/start", "same-site")).isEqualTo(403);
+        assertThat(opaqueOriginStatus("/api/auth/refresh", "same-origin")).isEqualTo(403);
+    }
+
+    @Test
+    void percentEncodedSpellingOfAnExemptPathIsStillTheSamePath() throws Exception {
+        // Handlers match the decoded path, so the guard must too.
+        assertThat(postStatus("/api/mcp/auth/saint/star%74", HttpHeaders.ORIGIN, SELF)).isEqualTo(200);
+        assertThat(postStatus("/api/auth/refres%68", HttpHeaders.ORIGIN, "https://evil.example")).isEqualTo(403);
+    }
+
+    private int opaqueOriginStatus(String uri, String fetchSite) throws Exception {
+        MockHttpServletRequest request = request("POST", uri);
+        request.addHeader(HttpHeaders.ORIGIN, "null");
+        request.addHeader("Sec-Fetch-Site", fetchSite);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        selfAwareFilter.doFilter(request, response, new MockFilterChain());
+        return response.getStatus();
+    }
+
+    @Test
+    void theBackendsOwnOriginIsAcceptedOnlyOnTheSignInConfirmPaths() throws Exception {
+        assertThat(postStatus("/api/auth/refresh", HttpHeaders.ORIGIN, SELF)).isEqualTo(403);
+        assertThat(postStatus("/api/mcp/auth/web-session", HttpHeaders.ORIGIN, SELF)).isEqualTo(403);
+        assertThat(postStatus("/api/mcp/auth/library/start", HttpHeaders.ORIGIN, SELF)).isEqualTo(403);
+    }
+
     // --- origin normalization ----------------------------------------------
 
     @Test

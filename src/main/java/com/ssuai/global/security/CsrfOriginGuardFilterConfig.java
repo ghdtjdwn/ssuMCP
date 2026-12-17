@@ -36,14 +36,20 @@ class CsrfOriginGuardFilterConfig {
     @Bean
     FilterRegistrationBean<CsrfOriginGuardFilter> csrfOriginGuardFilterRegistration(
             @Value("${ssuai.frontend.origin:}") String frontendOrigin,
+            @Value("${ssuai.auth.mcp-api-base-url:}") String mcpApiBaseUrl,
+            @Value("${ssuai.auth.api-base-url:}") String apiBaseUrl,
             Environment environment,
             ObjectMapper objectMapper) {
 
         Set<String> allowedOrigins = buildAllowedOrigins(frontendOrigin, environment);
-        log.info("CSRF Origin/Referer guard active on /api/* — allowed origins: {}", allowedOrigins);
+        // Where MCP sign-in links point (same fallback as AuthProperties#getMcpApiBaseUrl).
+        String selfOrigin = CsrfOriginGuardFilter.toOrigin(
+                mcpApiBaseUrl == null || mcpApiBaseUrl.isBlank() ? apiBaseUrl : mcpApiBaseUrl.strip());
+        log.info("CSRF Origin/Referer guard active on /api/* — allowed origins: {}, MCP sign-in origin: {}",
+                allowedOrigins, selfOrigin);
 
-        FilterRegistrationBean<CsrfOriginGuardFilter> registration =
-                new FilterRegistrationBean<>(new CsrfOriginGuardFilter(allowedOrigins, objectMapper));
+        FilterRegistrationBean<CsrfOriginGuardFilter> registration = new FilterRegistrationBean<>(
+                new CsrfOriginGuardFilter(allowedOrigins, selfOrigin, objectMapper));
         registration.addUrlPatterns("/api/*");
         // Run just after JwtAuthFilter (HIGHEST_PRECEDENCE + 100).
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 110);

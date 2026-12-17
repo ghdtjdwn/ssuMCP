@@ -16,6 +16,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import com.ssuai.global.response.ApiResponse;
 import com.ssuai.global.response.ErrorResponse;
@@ -84,21 +85,55 @@ public class CsrfOriginGuardFilter extends OncePerRequestFilter {
      * clients that omit {@code Origin}/{@code Referer} pass decision rule 3.
      * External MCP clients use the {@code start_auth} flow, not this endpoint.</p>
      *
-     * <p>The SAINT/LMS {@code start}/{@code callback} endpoints are {@code GET}
-     * and therefore already method-excluded.</p>
+     * <p>The SAINT/LMS {@code callback} endpoints and the {@code start} warning
+     * pages are {@code GET} and therefore already method-excluded. The
+     * {@code POST} to {@code start} (the warning page's "continue") is checked;
+     * see {@link #SELF_ORIGIN_PATHS}.</p>
      */
     private static final Set<String> CSRF_EXEMPT_PATHS =
             Set.of("/api/mcp/auth/library/callback");
+
+    /**
+     * The MCP sign-in warning pages are served by this backend and post their "continue" form back
+     * to it, so the browser's {@code Origin} is this backend's own public origin, not the frontend.
+     * Only these exact paths also accept that origin; a cross-site auto-submitting form still fails.
+     */
+    private static final Set<String> SELF_ORIGIN_PATHS =
+            Set.of("/api/mcp/auth/saint/start", "/api/mcp/auth/lms/start");
 
     private static final Set<String> STATE_CHANGING_METHODS =
             Set.of("POST", "PUT", "PATCH", "DELETE");
 
     private final Set<String> allowedOrigins;
+    private final String selfOrigin;
     private final ObjectMapper objectMapper;
 
     public CsrfOriginGuardFilter(Set<String> allowedOrigins, ObjectMapper objectMapper) {
+        this(allowedOrigins, null, objectMapper);
+    }
+
+    public CsrfOriginGuardFilter(Set<String> allowedOrigins, String selfOrigin, ObjectMapper objectMapper) {
         this.allowedOrigins = Set.copyOf(allowedOrigins);
+        this.selfOrigin = selfOrigin;
         this.objectMapper = objectMapper;
+    }
+
+    private boolean allowed(String origin, HttpServletRequest request) {
+        if (allowedOrigins.contains(origin)) {
+            return true;
+        }
+        if (!SELF_ORIGIN_PATHS.contains(path(request))) {
+            return false;
+        }
+        // Under Referrer-Policy: no-referrer a browser posts even a same-origin form with
+        // "Origin: null"; Sec-Fetch-Site is set by the browser and a page cannot forge it.
+        return (selfOrigin != null && selfOrigin.equals(origin))
+                || ("null".equals(origin) && "same-origin".equals(request.getHeader("Sec-Fetch-Site")));
+    }
+
+    /** The decoded path handlers are matched on: the raw URI lets "%2d"-style spellings slip past. */
+    private static String path(HttpServletRequest request) {
+        return UrlPathHelper.defaultInstance.getPathWithinApplication(request);
     }
 
     @Override
@@ -111,8 +146,7 @@ public class CsrfOriginGuardFilter extends OncePerRequestFilter {
         // the identity provider, not the frontend, so an Origin check would break
         // login). Exact paths, not a prefix, so a future write endpoint under
         // /api/mcp/auth/ is not silently exempted.
-        String path = request.getRequestURI();
-        return path != null && CSRF_EXEMPT_PATHS.contains(path);
+        return CSRF_EXEMPT_PATHS.contains(path(request));
     }
 
     @Override
@@ -123,7 +157,7 @@ public class CsrfOriginGuardFilter extends OncePerRequestFilter {
 
         String origin = request.getHeader(HttpHeaders.ORIGIN);
         if (origin != null && !origin.isBlank()) {
-            if (!allowedOrigins.contains(origin)) {
+            if (!allowed(origin, request)) {
                 reject(request, response, RejectedHeader.ORIGIN);
                 return;
             }
@@ -131,7 +165,7 @@ public class CsrfOriginGuardFilter extends OncePerRequestFilter {
             String referer = request.getHeader(HttpHeaders.REFERER);
             if (referer != null && !referer.isBlank()) {
                 String refererOrigin = toOrigin(referer);
-                if (refererOrigin == null || !allowedOrigins.contains(refererOrigin)) {
+                if (refererOrigin == null || !allowed(refererOrigin, request)) {
                     reject(request, response, RejectedHeader.REFERER);
                     return;
                 }

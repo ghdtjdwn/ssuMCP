@@ -3,9 +3,11 @@ package com.ssuai.domain.mcp.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +35,8 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
+import com.ssuai.domain.auth.mcp.McpAuthService;
+import com.ssuai.domain.auth.mcp.McpProviderType;
 import com.ssuai.domain.library.reservation.intent.KafkaLibraryIntentStatusBus;
 import com.ssuai.domain.library.reservation.intent.LibraryIntentStatusBus;
 import com.ssuai.domain.meal.connector.MealConnector;
@@ -120,16 +124,53 @@ class McpUsageMetricsIntegrationTests {
 
     @Test
     void loginStartIsCountedThroughTheRealController() throws Exception {
+        McpAuthService auth = context.getBean(McpAuthService.class);
+        String rawState = auth.generateState(auth.createSession().id(), McpProviderType.SAINT).state();
+        String state = URLEncoder.encode(rawState, StandardCharsets.UTF_8);
         double before = registry.counter("auth.start", "provider", "saint", "channel", "mcp").count();
+        HttpClient client = HttpClient.newHttpClient();
+        URI start = URI.create("http://localhost:" + port + "/api/mcp/auth/saint/start");
 
-        HttpResponse<Void> response = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/mcp/auth/saint/start?state=s"))
+        HttpResponse<String> warning = client.send(
+                HttpRequest.newBuilder(URI.create(start + "?state=" + state))
                         .timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(warning.statusCode()).isEqualTo(200);
+        assertThat(warning.body()).contains("내가 요청한 연결이 맞아요");
+
+        // A cross-site page auto-submitting the warning's form is refused by the CSRF Origin guard.
+        HttpResponse<Void> crossSite = client.send(
+                HttpRequest.newBuilder(start).timeout(Duration.ofSeconds(10))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .header("Origin", "https://evil.example")
+                        .POST(HttpRequest.BodyPublishers.ofString("state=" + state)).build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertThat(crossSite.statusCode()).isEqualTo(403);
+        assertThat(registry.counter("auth.start", "provider", "saint", "channel", "mcp").count())
+                .isEqualTo(before);
+
+        HttpResponse<Void> response = client.send(
+                HttpRequest.newBuilder(start).timeout(Duration.ofSeconds(10))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString("state=" + state)).build(),
                 HttpResponse.BodyHandlers.discarding());
 
         assertThat(response.statusCode()).isEqualTo(302);
         assertThat(registry.counter("auth.start", "provider", "saint", "channel", "mcp").count())
                 .isEqualTo(before + 1);
+        // The real filter chain keeps the proof cookie and the no-store on the redirect.
+        assertThat(response.headers().firstValue("Cache-Control")).hasValue("no-store");
+        assertThat(response.headers().allValues("Set-Cookie")).anySatisfy(cookie -> assertThat(cookie)
+                .startsWith("ssuai_mcp_link_saint=")
+                .contains("Path=/api/mcp/auth/saint/callback", "Max-Age=600", "HttpOnly", "SameSite=Lax"));
+
+        // A callback from a browser that never pressed "continue" is refused and leaves the state usable.
+        HttpResponse<String> unconfirmed = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port
+                        + "/api/mcp/auth/saint/callback?state=" + state)).timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(unconfirmed.body()).contains("확인 화면을 거치지 않은 연결입니다.");
+        assertThat(auth.peekState(rawState)).isPresent();
     }
 
     @Test

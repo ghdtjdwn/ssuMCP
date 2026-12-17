@@ -167,8 +167,9 @@ public class McpAuthMcpTools {
     // return to the same callback and the second fails with an already-consumed state.
     private static String smartIdNote(McpProviderType providerType) {
         return providerType == McpProviderType.LIBRARY ? ""
-                : " SAINT and LMS share the school SSO: finish this login before opening another SAINT or LMS"
-                        + " loginUrl in the same browser.";
+                : " Tell the user the link first shows a confirmation page; they continue there to the school"
+                        + " sign-in. SAINT and LMS share the school SSO: finish this login before opening another"
+                        + " SAINT or LMS loginUrl in the same browser.";
     }
 
     @Tool(

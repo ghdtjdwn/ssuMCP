@@ -6,9 +6,12 @@ import java.nio.charset.StandardCharsets;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,7 +27,8 @@ import com.ssuai.global.observability.AuthMetrics;
 /**
  * MCP auth flow for LMS (Task 18 Slice B). Same shape as {@link McpSaintAuthController}.
  *
- * <p>GET /api/mcp/auth/lms/start?state=...   → redirect to SmartID
+ * <p>GET /api/mcp/auth/lms/start?state=...   → warning page (state not consumed)
+ * <p>POST /api/mcp/auth/lms/start (form: state) → the page's "continue": redirect to SmartID
  * <p>GET /api/mcp/auth/lms/callback?sToken=...&sIdno=...&state=... → link LMS provider
  *
  * <p>sToken/sIdno/state raw values are never logged.
@@ -34,6 +38,7 @@ import com.ssuai.global.observability.AuthMetrics;
 public class McpLmsAuthController {
 
     private static final Logger log = LoggerFactory.getLogger(McpLmsAuthController.class);
+    private static final String INVALID_STATE = "인증 요청이 만료되었거나 유효하지 않습니다. start_auth를 다시 호출해주세요.";
 
     private final LmsSsoService lmsSsoService;
     private final McpAuthService mcpAuthService;
@@ -42,6 +47,7 @@ public class McpLmsAuthController {
     private final McpProviderCredentialService credentialService;
     private final AuthMetrics authMetrics;
     private final LmsLoginProfile loginProfile;
+    private final McpLinkCookie linkCookie;
 
     public McpLmsAuthController(
             LmsSsoService lmsSsoService,
@@ -50,7 +56,8 @@ public class McpLmsAuthController {
             AuthProperties authProperties,
             McpProviderCredentialService credentialService,
             AuthMetrics authMetrics,
-            LmsLoginProfile loginProfile) {
+            LmsLoginProfile loginProfile,
+            McpLinkCookie linkCookie) {
         this.lmsSsoService = lmsSsoService;
         this.mcpAuthService = mcpAuthService;
         this.urlFactory = urlFactory;
@@ -58,25 +65,54 @@ public class McpLmsAuthController {
         this.credentialService = credentialService;
         this.authMetrics = authMetrics;
         this.loginProfile = loginProfile;
+        this.linkCookie = linkCookie;
     }
 
+    /** Shows the "did you ask for this?" warning; never redirects and never consumes the state. */
     @GetMapping("/start")
-    public ResponseEntity<Void> start(@RequestParam String state) {
+    public ResponseEntity<String> start(@RequestParam String state) {
+        if (!pendingLmsState(state)) {
+            return McpCallbackPages.completion(false, INVALID_STATE);
+        }
+        return McpCallbackPages.confirm("LMS", "/api/mcp/auth/lms/start", state);
+    }
+
+    /** The warning page's "continue" form post: leaves for SmartID as GET /start did before. */
+    @PostMapping("/start")
+    public ResponseEntity<String> confirm(@RequestParam String state) {
+        if (!pendingLmsState(state)) {
+            return McpCallbackPages.completion(false, INVALID_STATE);
+        }
         authMetrics.start(McpProviderType.LMS, AuthMetrics.Channel.MCP);
         String callbackUrl = urlFactory.buildCallbackUrl(McpProviderType.LMS, state);
         String encoded = URLEncoder.encode(callbackUrl, StandardCharsets.UTF_8);
         URI smartIdUrl = URI.create(
                 authProperties.getSmartidSsoUrl() + "?apiReturnUrl=" + encoded);
-        return ResponseEntity.status(HttpStatus.FOUND).location(smartIdUrl).build();
+        return ResponseEntity.status(HttpStatus.FOUND).location(smartIdUrl)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, linkCookie.issue(McpProviderType.LMS, state).toString())
+                .build();
+    }
+
+    // Read-only: the callback still consumes the state and checks provider, owner session and revision.
+    private boolean pendingLmsState(String state) {
+        boolean pending = mcpAuthService.peekState(state)
+                .filter(entry -> entry.provider() == McpProviderType.LMS)
+                .isPresent();
+        if (!pending) {
+            log.warn("mcp lms start: state invalid or expired");
+        }
+        return pending;
     }
 
     @GetMapping("/callback")
     public ResponseEntity<String> callback(
             @RequestParam(required = false) String sToken,
             @RequestParam(required = false) String sIdno,
-            @RequestParam(required = false) String state) {
+            @RequestParam(required = false) String state,
+            @CookieValue(name = McpLinkCookie.LMS, required = false) String link) {
         try {
-            return complete(sToken, sIdno, state);
+            return complete(sToken, sIdno, state, link);
         } catch (RuntimeException exception) {
             // Every normal exit is counted in completionPage; an exception is still a failed login.
             authMetrics.result(McpProviderType.LMS, AuthMetrics.Channel.MCP, false);
@@ -84,7 +120,7 @@ public class McpLmsAuthController {
         }
     }
 
-    private ResponseEntity<String> complete(String sToken, String sIdno, String state) {
+    private ResponseEntity<String> complete(String sToken, String sIdno, String state, String link) {
 
         // Same SmartID double-? quirk as McpSaintAuthController.
         if (state != null && state.contains("?")) {
@@ -104,6 +140,13 @@ public class McpLmsAuthController {
             }
         }
 
+        // Before the state is consumed or an earlier outcome shown: only the browser that confirmed it may use it.
+        String refusal = McpLinkCookie.refusal(link, state);
+        if (refusal != null) {
+            log.warn("mcp lms callback: warning page not confirmed in this browser reason={}", refusal);
+            return completionPage(false, McpCallbackPages.UNCONFIRMED);
+        }
+
         McpAuthStateEntry entry = mcpAuthService.consumeState(state).orElse(null);
         if (entry == null) {
             McpAuthStateStore.Use previous = mcpAuthService.previousCallback(state).orElse(null);
@@ -112,7 +155,7 @@ public class McpLmsAuthController {
                 return McpCallbackPages.repeated(previous);
             }
             log.warn("mcp lms callback: state invalid or expired");
-            return completionPage(false, "인증 요청이 만료되었거나 유효하지 않습니다. start_auth를 다시 호출해주세요.");
+            return completionPage(false, INVALID_STATE);
         }
         try {
             return linkConsumed(entry, sToken, sIdno);
