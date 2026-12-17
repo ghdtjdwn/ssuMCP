@@ -89,7 +89,7 @@ public class McpSaintAuthController {
 
     /** The warning page's "continue" form post: leaves for SmartID as GET /start did before. */
     @PostMapping("/start")
-    public ResponseEntity<String> confirm(@RequestParam String state) {
+    public ResponseEntity<?> confirm(@RequestParam String state) {
         if (!pendingSaintState(state)) {
             return McpCallbackPages.completion(false, INVALID_STATE);
         }

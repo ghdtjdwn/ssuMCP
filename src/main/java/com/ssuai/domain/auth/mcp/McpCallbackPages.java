@@ -3,6 +3,7 @@ package com.ssuai.domain.auth.mcp;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.util.HtmlUtils;
 
 /** The browser page the SmartID (SAINT, LMS) MCP login callbacks end on. */
 final class McpCallbackPages {
@@ -39,7 +40,7 @@ final class McpCallbackPages {
      * Cancelling only reveals a "nothing was connected" note (CSS {@code :target}, no script).
      */
     static ResponseEntity<String> confirm(String providerLabel, String action, String state) {
-        String provider = escapeHtml(providerLabel);
+        String provider = HtmlUtils.htmlEscape(providerLabel);
         String html = "<!DOCTYPE html><html lang=\"ko\"><head>"
                 + "<meta charset=\"UTF-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -61,8 +62,8 @@ final class McpCallbackPages {
                 + "<p><strong>방금 내가 직접 AI 도구와의 대화에서 연결을 요청한 경우에만 계속하세요.</strong></p>"
                 + "<p class=\"err\">다른 사람이 보내준 링크라면 계속하지 말고 이 창을 닫으세요. "
                 + "계속하면 그 사람이 내 학교 계정 정보를 볼 수 있습니다.</p>"
-                + "<form method=\"post\" action=\"" + escapeHtml(action) + "\">"
-                + "<input type=\"hidden\" name=\"state\" value=\"" + escapeHtml(state) + "\">"
+                + "<form method=\"post\" action=\"" + HtmlUtils.htmlEscape(action) + "\">"
+                + "<input type=\"hidden\" name=\"state\" value=\"" + HtmlUtils.htmlEscape(state) + "\">"
                 + "<button type=\"submit\">내가 요청한 연결이 맞아요 — 계속</button></form>"
                 + "<p><a href=\"#cancel\">취소</a></p></div>"
                 + "</body></html>";
@@ -80,17 +81,12 @@ final class McpCallbackPages {
                 + ".ok{color:#2563eb}.err{color:#dc2626}</style>"
                 + "</head><body>"
                 + "<h2 class=\"" + (ok ? "ok" : "err") + "\">" + title + "</h2>"
-                + "<p>" + escapeHtml(message) + "</p>"
+                + "<p>" + HtmlUtils.htmlEscape(message) + "</p>"
                 + (credentialNotice ? "<p style=\"color:#059669;font-weight:600;margin-top:20px\">"
                         + "🔒 비밀번호는 이 서버에 저장되지 않습니다.</p>" : "")
                 + "</body></html>";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_HTML_VALUE + "; charset=UTF-8")
                 .body(html);
-    }
-
-    private static String escapeHtml(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace("\"", "&quot;");
     }
 }
