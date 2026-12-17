@@ -419,6 +419,9 @@ API 한도를 쓸 수 있는 곳"과 "남의 학교 계정을 자기 AI 도구�
     찾았고 테스트는 Origin을 직접 넣어서 놓쳤다. 확인 화면에 `<meta name="referrer" content="same-origin">`을 넣고,
     두 경로에 한해 `Origin: null`이면서 `Sec-Fetch-Site: same-origin`인 요청도 받는다. 이 헤더는 브라우저가 붙이며
     페이지가 바꿀 수 없다.
+  - 로컬에서 Chromium으로 잰 값(2026-12-17, `Referrer-Policy: no-referrer` 응답의 같은 출처 form POST): meta가
+    없으면 `Origin: null`·`Sec-Fetch-Site: same-origin`, meta가 있으면 실제 origin이 온다. 두 보완 모두 Chromium에서
+    통한다. Safari(WebKit)는 재지 않았다.
   - 확인 화면만으로는 부족하다. callback은 state만 보므로, 공격자가 SmartID 주소를 직접 만들어 보내면 확인 화면을
     건너뛴다. 그래서 「계속」을 누른 브라우저에 state 해시를 쿠키로 심고(HttpOnly, SameSite=Lax, 10분, callback
     경로 한정), callback은 state를 소비하기 전에 그 쿠키를 확인한다. 쿠키가 없거나 다르면 학교에 요청하지 않고
