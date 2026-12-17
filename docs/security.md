@@ -328,9 +328,9 @@ action 도구는 공유 `action_audit` 테이블로 감사한다(출시 완료).
   | prod (`ssuai.vercel.app` ↔ `ssumcp.duckdns.org`) | `None` | 등록 가능한 도메인이 다름 → 크로스 사이트. `/api/auth/refresh`에서 쿠키가 흐르려면 `None`이 필수; `Secure`는 `None`의 요구사항. |
 
   오버라이드는 `application-prod.yml`에 있다 (`ssuai.auth.refresh-cookie.same-site: None`). 전체 크로스 사이트 쿠키 인증 설계는 ADR 0014 Addendum과 ADR 0095를 참조.
-- **ssuAI 측 비밀번호 없음.** ssuAI는 사용자가 선택한 비밀번호를 저장하지 않는다. u-SAINT SmartID가 자체 로그인 페이지에서 사용자의 학교 비밀번호를 처리한다. 우리는 SSO 콜백을 통해 일회용 `sToken`·`sIdno` 쿼리 파라미터만 받아, `SaintSsoService.authenticate` 내부에서 신원으로 교환하고 즉시 폐기한다. 롤링할 `BCryptPasswordEncoder`는 없다.
+- **ssuAI 측 비밀번호 없음.** ssuAI는 사용자가 선택한 비밀번호를 저장하지 않는다. u-SAINT·LMS 로그인은 SmartID가 자체 로그인 페이지에서 사용자의 학교 비밀번호를 처리한다. 예외는 도서관 연결이다. 도서관에는 SSO가 없어 학번과 비밀번호를 우리 화면에서 받아 도서관 로그인에 한 번 쓰고 버리며, 저장하는 것은 암호화한 도서관 세션뿐이다. 우리는 SSO 콜백을 통해 일회용 `sToken`·`sIdno` 쿼리 파라미터만 받아, `SaintSsoService.authenticate` 내부에서 신원으로 교환하고 즉시 폐기한다. 롤링할 `BCryptPasswordEncoder`는 없다.
 - **SSO 콜백 code exchange** — u-SAINT 콜백은 refresh 쿠키를 직접 발급하지 않는다. Redis 1회용 code를 발급하고 프론트가 same-origin `POST /api/auth/exchange`로 교환하면, 그 순수 200 응답에서 access JWT와 refresh 쿠키를 받는다(ADR 0095).
-- **요청 횟수 제한** — `POST /api/library/login` 10/min, `POST /api/chat` 30/min(로그인 사용자 전용, 비로그인 요청은 401),
+- **요청 횟수 제한** — `POST /api/library/login` 10/min, `POST /api/chat` 30/min(로그인 사용자 전용, 비로그인 요청은 401. 운영에서는 이 경로가 꺼져 있다, ADR 0111),
   `/mcp` 600/min을 신뢰한 proxy hop에서 해석한 client IP별로 제한한다. 카운터는 Redis에 두어 인스턴스가
   늘어도 공유되고, MCP in-flight 요청(listening GET 포함)은 인스턴스별 per-IP 16/global 160으로, 오래 열리는
   listening GET은 따로 per-IP 4로 추가 제한한다(초과 시 429+Retry-After). 한 IP가 여러 학생을 실어 나르는
