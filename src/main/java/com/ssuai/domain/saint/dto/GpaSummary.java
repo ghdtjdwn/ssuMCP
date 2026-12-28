@@ -36,6 +36,11 @@ public record GpaSummary(
      */
     @JsonProperty("gpaCredits")
     public double gpaCredits() {
+        return gpaCredits(requestedCredits, earnedCredits, passFailCredits, gpaSum, gpa);
+    }
+
+    static double gpaCredits(
+            double requestedCredits, double earnedCredits, double passFailCredits, double gpaSum, double gpa) {
         if (gpa <= 0.0d || gpaSum <= 0.0d) {
             // No graded course yet: requested credits may be courses still in progress.
             return Math.max(0.0d, earnedCredits - passFailCredits);

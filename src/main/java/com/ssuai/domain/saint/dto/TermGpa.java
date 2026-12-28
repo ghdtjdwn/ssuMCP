@@ -58,6 +58,7 @@ public record TermGpa(
      */
     @JsonProperty("gpaCredits")
     public double gpaCredits() {
-        return Math.max(0.0d, earnedCredits - passFailCredits);
+        return GpaSummary.gpaCredits(
+                requestedCredits, earnedCredits, passFailCredits, gpaSum, gpa == null ? 0.0d : gpa);
     }
 }

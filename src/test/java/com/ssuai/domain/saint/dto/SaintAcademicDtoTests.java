@@ -72,6 +72,15 @@ class SaintAcademicDtoTests {
     }
 
     @Test
+    void termGpaCreditsIncludeAFailedCourse() {
+        // 15 graded credits at 3.50 plus a 3-credit F: 52.5 / 18 = 2.92.
+        TermGpa term = new TermGpa(2026, "1", 18.0d, 15.0d, 0.0d, 2.92d, 52.5d, 0.0d,
+                null, null, false, false, false);
+
+        assertThat(term.gpaCredits()).isEqualTo(18.0d);
+    }
+
+    @Test
     void passFailOnlyTermNullsGpaEvenWhenUpstreamSendsZero() {
         TermGpa term = new TermGpa(2026, "summer", 3.0d, 3.0d, 3.0d, 0.0d, 0.0d, 0.0d,
                 "0/0", "0/0", false, false, false);
