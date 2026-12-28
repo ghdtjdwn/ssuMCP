@@ -366,15 +366,7 @@ public class LibraryReservationWebController {
         try {
             LibraryReservationResult result = reservationConnector.reserve(
                     token, new LibraryReservationRequest(request.newSeatId()));
-            actionService.completeAction(claimed, ActionService.OUTCOME_SUCCESS,
-                    result.roomName() + " " + result.seatCode() + " reserved.");
-            seatEventPublisher.swapReserve(
-                    result.roomId(),
-                    result.seatId() == null ? request.newSeatId() : result.seatId());
-            return new LibraryReservationConfirmResponse(
-                    "SUCCESS",
-                    null,
-                    result.roomName() + " " + result.seatCode() + " reserved.");
+            return swapSucceeded(claimed, request, result);
         } catch (LibrarySeatNotAvailableException exception) {
             // Old seat already released, new seat taken by a racer. The upstream has no atomic
             // swap, so compensate by re-reserving the original seat (mirrors
@@ -385,8 +377,56 @@ public class LibraryReservationWebController {
         } catch (RuntimeException exception) {
             log.warn("confirm reservation swap: discharge succeeded but reserve failed seat={}",
                     request.newSeatId(), exception);
+            return resolveUnconfirmedSwap(claimed, token, request);
+        }
+    }
+
+    private LibraryReservationConfirmResponse swapSucceeded(
+            ActionAudit claimed, LibrarySwapRequest request, LibraryReservationResult result) {
+        actionService.completeAction(claimed, ActionService.OUTCOME_SUCCESS,
+                result.roomName() + " " + result.seatCode() + " reserved.");
+        seatEventPublisher.swapReserve(
+                result.roomId(),
+                result.seatId() == null ? request.newSeatId() : result.seatId());
+        return new LibraryReservationConfirmResponse(
+                "SUCCESS",
+                null,
+                result.roomName() + " " + result.seatCode() + " reserved.");
+    }
+
+    /**
+     * The new-seat reserve ended without a clear answer (timeout, 5xx), so the library may have
+     * applied it. Read the current charge before writing again: compensate only when the user
+     * verifiably holds no seat, and never claim "no seat" when that could not be confirmed.
+     */
+    private LibraryReservationConfirmResponse resolveUnconfirmedSwap(
+            ActionAudit claimed, String token, LibrarySwapRequest request) {
+        Optional<LibraryReservationResult> current;
+        try {
+            current = reservationConnector.getCurrentCharge(token);
+        } catch (RuntimeException exception) {
+            log.warn("confirm reservation swap: current charge check failed newSeat={}",
+                    request.newSeatId(), exception);
+            return swapUnconfirmed(claimed);
+        }
+        if (current.isEmpty()) {
             return compensateSwap(claimed, token, request, "Swap reserve failed.");
         }
+        if (Long.valueOf(request.newSeatId()).equals(current.get().seatId())) {
+            return swapSucceeded(claimed, request, current.get());
+        }
+        log.warn("confirm reservation swap: unexpected current seat={} newSeat={}",
+                current.get().seatId(), request.newSeatId());
+        return swapUnconfirmed(claimed);
+    }
+
+    private LibraryReservationConfirmResponse swapUnconfirmed(ActionAudit claimed) {
+        actionService.completeAction(claimed, ActionService.OUTCOME_TIMEOUT,
+                "Swap discharge succeeded but the new-seat reserve outcome could not be confirmed.");
+        return new LibraryReservationConfirmResponse(
+                "TIMEOUT",
+                null,
+                "자리 변경 결과를 확인하지 못했어요. 현재 예약된 좌석을 확인한 뒤 필요하면 다시 예약해 주세요.");
     }
 
     /**

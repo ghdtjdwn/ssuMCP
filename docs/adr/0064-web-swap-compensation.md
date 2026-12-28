@@ -18,6 +18,7 @@
 웹 `executeSwap`에 MCP와 **동일한 보상 로직**을 이식한다(중복이지만 두 경로가 같은 안전 보장을 갖도록; 공용 executor 추출은 호출 컨텍스트/응답타입이 달라 후속).
 
 - ② reserve(new) 실패(`LibrarySeatNotAvailableException`·`RuntimeException` 양쪽) → `compensateSwap`: 기존 좌석(`oldSeatId`) **재예약 시도**.
+- (2026-12-28 변경, [ADR 0099](0099-crash-reconciled-library-actions.md) 6항에 맞춤) ②가 `LibrarySeatNotAvailableException`이 아닌 이유로 실패하면 이미 반영됐을 수 있으므로 보상 전에 현재 좌석을 조회한다. 새 좌석이면 성공, 예약이 없으면 보상한다. 조회에 실패하거나 다른 좌석이면 다시 쓰지 않고 감사 `OUTCOME_TIMEOUT` + "결과를 확인하지 못했다" 안내(status `TIMEOUT`)로 끝낸다.
 - 보상 성공 → 감사 `OUTCOME_FAILURE_RACE` + `swapReserve(old)` 이벤트 재발행(discharge가 이미 좌석맵에서 비웠으므로) + 사용자에게 "기존 좌석 유지됨" 안내(status `FAILED_RACE`).
 - 보상 실패 → 감사 `OUTCOME_PARTIAL_FAILURE` + "현재 보유 좌석 없음, 재예약 필요" 안내(status `FAILED_UPSTREAM`), warn 로깅(운영 가시성).
 - `oldSeatId`이 null인 방어 케이스 → 곧장 partial-failure.
