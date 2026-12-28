@@ -42,6 +42,7 @@ public class AcademicPolicyService {
     private static final Pattern TOKEN_SPLIT = Pattern.compile("[\\s,.;:!?()\\[\\]{}<>\"'`/|]+");
     private static final Pattern ARTICLE_HEADING = Pattern.compile(
             "제\\s*\\d+\\s*조(?:의\\s*\\d+)?(?:\\s*\\([^)]{1,80}\\))?");
+    private static final int SNIPPET_LENGTH = 360;
     private static final Pattern KOREAN_TERM = Pattern.compile("[가-힣]{2,}");
     private static final Pattern NUMERIC_TERM = Pattern.compile("\\d+(?:\\.\\d+)?");
     private final AcademicPolicyCorpusCache corpusCache;
@@ -227,6 +228,7 @@ public class AcademicPolicyService {
                 internationalStudent);
         return scholarshipPolicyEvaluator.evaluate(
                 combinedQuery,
+                query,
                 facts,
                 brief.evidence(),
                 brief.cautions(),
@@ -439,32 +441,41 @@ public class AcademicPolicyService {
     private static String heading(
             String chunk, AcademicPolicySource source, List<String> tokens, String documentText) {
         String text = chunk == null ? "" : chunk;
-        List<MatchResult> headings = ARTICLE_HEADING.matcher(text).results().toList();
+        // Titled matches only: a bare "제46조" in the body is usually a reference.
+        List<MatchResult> headings = ARTICLE_HEADING.matcher(text).results()
+                .filter(article -> article.group().endsWith(")"))
+                .toList();
         for (MatchResult article : headings) {
-            String normalized = normalize(article.group());
-            if (tokens.stream().anyMatch(normalized::contains)) {
-                return cleanHeading(article.group());
+            String compact = normalize(article.group()).replaceAll("\\s+", "");
+            if (tokens.stream().anyMatch(token -> compact.startsWith(token + "("))) {
+                return cleanHeading(article.group()); // the query names this article by number
             }
         }
-        // A chunk often starts mid-article and runs into the next one. The first heading
-        // inside it then names the *following* article (제27조 ⑥ was cited as 제28조,
-        // prod 2026-12-10), so use the article the matched text actually sits under.
-        String lowered = text.toLowerCase(Locale.ROOT);
-        int matchAt = tokens.stream()
-                .mapToInt(lowered::indexOf)
-                .filter(index -> index >= 0)
-                .min()
-                .orElse(0);
+        // A chunk often starts mid-article and runs into the next one, so a heading inside it
+        // can name the *following* article (제27조 ⑥ was cited as 제28조, prod 2026-12-10).
+        // Cite the article with the most query terms inside the quoted snippet; the text before
+        // the first heading competes too and belongs to an article that starts before the chunk.
+        int from = snippetStart(text, tokens);
+        int to = Math.min(text.length(), from + SNIPPET_LENGTH);
+        int leadEnd = headings.isEmpty() ? to : Math.min(to, headings.getFirst().start());
+        String lead = from < leadEnd ? text.substring(from, leadEnd) : "";
+        int bestHits = lead.isBlank() ? -1 : tokenHits(lead, tokens);
         String governing = null;
-        for (MatchResult article : headings) {
-            if (article.start() <= matchAt) {
-                governing = cleanHeading(article.group());
+        for (int index = 0; index < headings.size(); index++) {
+            int start = Math.max(from, headings.get(index).start());
+            int end = Math.min(to, index + 1 < headings.size() ? headings.get(index + 1).start() : to);
+            if (start >= end) {
+                continue;
+            }
+            int hits = tokenHits(text.substring(start, end), tokens);
+            if (hits > bestHits) {
+                bestHits = hits;
+                governing = cleanHeading(headings.get(index).group());
             }
         }
         if (governing == null && documentText != null) {
             int chunkAt = documentText.indexOf(text);
             if (chunkAt > 0) {
-                // Titled matches only: a bare "제27조" before the chunk is usually a reference.
                 governing = ARTICLE_HEADING.matcher(documentText.substring(0, chunkAt)).results()
                         .map(MatchResult::group)
                         .filter(article -> article.endsWith(")"))
@@ -477,6 +488,11 @@ public class AcademicPolicyService {
             return governing;
         }
         return headings.isEmpty() ? source.title() : cleanHeading(headings.getFirst().group());
+    }
+
+    private static int tokenHits(String text, List<String> tokens) {
+        String normalized = normalize(text);
+        return tokens.stream().mapToInt(token -> countOccurrences(normalized, token)).sum();
     }
 
     private static String cleanHeading(String article) {
@@ -568,21 +584,28 @@ public class AcademicPolicyService {
     }
 
     private static String snippet(String chunk, List<String> matchedTerms) {
-        if (chunk.length() <= 360) {
+        if (chunk.length() <= SNIPPET_LENGTH) {
             return chunk;
         }
-        int start = 0;
-        for (String term : matchedTerms) {
-            int index = normalize(chunk).indexOf(term);
-            if (index >= 0) {
-                start = Math.max(0, index - 120);
-                break;
-            }
-        }
-        int end = Math.min(chunk.length(), start + 360);
+        int start = snippetStart(chunk, matchedTerms);
+        int end = Math.min(chunk.length(), start + SNIPPET_LENGTH);
         String prefix = start > 0 ? "..." : "";
         String suffix = end < chunk.length() ? "..." : "";
         return prefix + chunk.substring(start, end).trim() + suffix;
+    }
+
+    private static int snippetStart(String chunk, List<String> terms) {
+        if (chunk.length() <= SNIPPET_LENGTH) {
+            return 0;
+        }
+        String normalized = normalize(chunk);
+        for (String term : terms) {
+            int index = normalized.indexOf(term);
+            if (index >= 0) {
+                return Math.max(0, index - 120);
+            }
+        }
+        return 0;
     }
 
     private static List<String> tokens(String query) {

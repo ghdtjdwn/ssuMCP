@@ -102,6 +102,14 @@ class GraduationPolicyMismatchDetectorTests {
     }
 
     @Test
+    void emptyChapelRowProducesNoWarning() {
+        // u-SAINT can return the chapel row as 0/0, which becomes required=null.
+        var emptyChapel = new GraduationRequirementItem("채플이수", "이수", 0f, 0f, 0f, false);
+
+        assertThat(detector.detect(status(130f, emptyChapel), brief("채플", "채플은 4개 학기 이수하여야 한다."))).isEmpty();
+    }
+
+    @Test
     void noEvidenceProducesNoWarning() {
         var brief = new AcademicPolicyBriefResponse("졸업", "graduation", "요약", List.of(), List.of());
 

@@ -28,10 +28,10 @@ MCP server 는 REST API 와 같은 Spring Boot 프로세스 안에서 실행된�
 | --- | --- | --- | --- |
 | `get_today_meal` | 오늘 숭실대 캠퍼스 식당 메뉴 | `restaurant` (선택) | `MealResponse` |
 | `get_meal_by_date` | 지정 날짜 캠퍼스 식당 메뉴 | `date` (yyyy-MM-dd), `restaurant` (선택) | `MealResponse` |
-| `get_meal_weekly` | 캠퍼스 식당 주간 메뉴 | `restaurant` (선택) | `WeeklyMealResponse` |
+| `get_meal_weekly` | 캠퍼스 식당 주간 메뉴 | `weekOffset` (선택) | `WeeklyMealResponse` |
 | `get_dorm_weekly_meal` | 레지던스홀 기숙사 이번 주 메뉴 | 없음 | `WeeklyMealResponse` |
 | `search_campus_facilities` | 캠퍼스 시설 검색 | `query` (선택) | `CampusFacilityListResponse` |
-| `get_library_seat_catalog` | 도서관 정적 좌석·열람실 카탈로그. 내부 수집 노트(captureNotes)는 `debug=true`일 때만 포함 | `floor_code`, `room_code`, `include_layout`, `debug` (선택) | `LibrarySeatRoomCatalogResponse` |
+| `get_library_seat_catalog` | 도서관 정적 좌석·열람실 카탈로그 | `floor_code`, `room_code`, `include_layout` (선택) | `LibrarySeatRoomCatalogResponse` |
 | `search_library_book` | 도서관 소장 도서 검색 | `query`, `page`, `size` (선택) | `LibraryBookSearchResponse` |
 
 도서 검색 응답의 `hasNext`/`totalPages`는 새 record 컴포넌트가 아니라 `@JsonProperty` 파생 메서드로 노출한다.
@@ -257,14 +257,14 @@ fallback하지 않는다. 값이 없을 때만 현재 MCP transport에 안전하
 | `confirm_lms_material_export` | 내보내기 최종 승인 및 다운로드 링크 발급 (기본 20분, `SSUAI_LMS_EXPORT_DOWNLOAD_TTL` 설정 가능) | LMS | `mcp_session_id` |
 | `get_library_seat_status` | 도서관 층별 공개 좌석 현황 (room-level) | 불필요 | `floor` (-1=지하 1층 스터디존/2/5/6), `compact` (선택) |
 | `get_library_available_seats` | 전체 7개 열람실 live per-seat 가용 좌석 요약. externalSeatId 목록 포함 | LIBRARY | `mcp_session_id` |
-| `get_room_available_seats` | 특정 열람실 per-seat 상태 목록 (available/occupied/away/inactive, remainingTime) | LIBRARY | `room_id`, `mcp_session_id` |
+| `get_room_available_seats` | 특정 열람실 per-seat 상태 목록 (available/occupied/away/inactive, remainingTime) | LIBRARY | `roomId`, `mcp_session_id` |
 | `recommend_library_seats` | 선호도 기반 좌석 추천. live availability와 정적 좌석 카탈로그를 결합. 대학원 전용 열람실은 기본 제외(`excludedRooms`로 보고), `include_graduate_only=true`로 포함 가능(경고 동반) | LIBRARY | `floor`, `window`, `outlet`, `standing`, `edge`, `quiet`, `near_entrance`, `include_graduate_only`, `limit`, `mcp_session_id` |
 | `prepare_reserve_library_seat` | 좌석 예약 준비. 실제 예약은 `confirm_action`이 immediate intent를 만들어 worker가 실행. 좌석 ID를 실시간 좌석 목록에서 확인해 방·번호를 안내하며, 없으면 `SEAT_NOT_FOUND`, 지금 예약 불가면 `SEAT_UNAVAILABLE`(pending action 미생성) | LIBRARY | `mcp_session_id`, `seat_id` |
-| `wait_for_library_seat` | 조건에 맞는 좌석이 열릴 때까지 intent queue에 등록. 등록 호출 자체가 동의이며, worker가 이후 자율 예약 가능. 닫힌 열람실(`isChargeable=false`)은 고르지 않고, 고른 좌석을 잃으면 만료(최대 1440분)까지 다른 좌석을 찾는다. 도서관이 예약을 세 번 거절하거나 같은 이유로 두 번 연속 거절하면 대기를 끝낸다(ADR 0108) | LIBRARY | `mcp_session_id`, `floor`, `room_ids`, `seat_attributes`, `target_seat_id`, `expires_in_minutes` (선택) |
+| `wait_for_library_seat` | 조건에 맞는 좌석이 열릴 때까지 intent queue에 등록. 등록 호출 자체가 동의이며, worker가 이후 자율 예약 가능. 닫힌 열람실(`isChargeable=false`)은 고르지 않는다. 대학원열람실(58)은 `room_ids`에 넣거나 `target_seat_id`로 그 방의 좌석을 지정할 때만 고른다. 고른 좌석을 잃으면 만료(최대 1440분)까지 다른 좌석을 찾는다. 도서관이 예약을 세 번 거절하거나 같은 이유로 두 번 연속 거절하면 대기를 끝낸다(ADR 0108) | LIBRARY | `mcp_session_id`, `floor`, `room_ids`, `seat_attributes`, `target_seat_id`, `expires_in_minutes` (선택) |
 | `get_library_wait_status` | 최신(또는 `intent_id`) 좌석 대기·예약 intent 상태와 다음 행동 조회. 확정한 예약이 `FAILED_RACE`면 같은 좌석을 다시 시도하지 말고 다른 좌석을 고르라고 안내 | LIBRARY | `mcp_session_id`, `intent_id` (선택) |
 | `cancel_library_wait` | 아직 예약 실행 전인 활성 좌석 대기 intent 취소 | LIBRARY | `mcp_session_id` |
 | `get_my_library_seat` | 현재 예약 좌석 조회 (chargeId·roomName·seatCode·시간 반환) | LIBRARY | `mcp_session_id` |
-| `prepare_swap_library_seat` | 기존 예약에서 새 좌석으로 이석 준비. 실제 이석은 `confirm_action` 필요. 새 좌석도 같은 방식으로 실시간 확인(`SEAT_NOT_FOUND`/`SEAT_UNAVAILABLE`) | LIBRARY | `mcp_session_id`, `seat_id` |
+| `prepare_swap_library_seat` | 기존 예약에서 새 좌석으로 이석 준비. 실제 이석은 `confirm_action` 필요. 새 좌석도 같은 방식으로 실시간 확인(`SEAT_NOT_FOUND`/`SEAT_UNAVAILABLE`) | LIBRARY | `mcp_session_id`, `new_seat_id` |
 | `prepare_cancel_library_seat` | 현재 예약 반납 준비. 실제 반납은 `confirm_action` 필요 | LIBRARY | `mcp_session_id` |
 | `get_my_library_loans` | 도서관 대출 현황 (반납 기한 포함). 대출이 없으면 `message`로 안내 | LIBRARY | `mcp_session_id` |
 

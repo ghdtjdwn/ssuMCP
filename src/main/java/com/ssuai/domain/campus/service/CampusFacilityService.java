@@ -57,8 +57,8 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("유인 운영: 08:00~17:00", "무인 운영: 24시간"),
-                    List.of("유인 운영: 09:00~14:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 08:00~19:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 09:00~14:30 (토요일)", "무인 운영: 24시간"),
                     List.of(),
                     List.of("학생회관 편의점", "쿱스켓")
             ),
@@ -83,8 +83,8 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("08:30~18:00"),
-                    List.of("08:30~14:00"),
+                    List.of("08:00~18:00"),
+                    List.of("08:00~14:00"),
                     List.of(),
                     List.of("조만식 카페", "조만식기념관 카페")
             ),
@@ -109,8 +109,8 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("유인 운영: 08:00~17:00", "무인 운영: 24시간"),
-                    List.of("유인 운영: 09:00~14:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 08:00~19:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 09:00~14:30 (토요일)", "무인 운영: 24시간"),
                     List.of(),
                     List.of("신양관 편의점", "쿱스켓")
             ),
@@ -123,7 +123,7 @@ public class CampusFacilityService {
                     null,
                     null,
                     List.of("08:30~18:00"),
-                    List.of("08:30~13:30"),
+                    List.of("08:30~14:00"),
                     List.of(),
                     List.of("숭덕경상관 카페", "숭덕 카페")
             ),
@@ -135,7 +135,7 @@ public class CampusFacilityService {
                     "820-0892",
                     null,
                     null,
-                    List.of("11:00~15:30"),
+                    List.of("11:00~16:00 (라스트오더 15:30)", "14:30~15:00 (브레이크 타임)"),
                     List.of("휴무"),
                     List.of(),
                     List.of("스넥코너", "학생회관 스낵")
@@ -148,8 +148,8 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("유인 운영: 08:00~17:00", "무인 운영: 24시간"),
-                    List.of("유인 운영: 09:00~12:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 08:30~16:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 09:00~14:30 (토요일)", "무인 운영: 24시간"),
                     List.of(),
                     List.of("조만식 편의점", "쿱스켓")
             ),
@@ -163,7 +163,7 @@ public class CampusFacilityService {
                     null,
                     List.of("11:00~17:30"),
                     List.of("휴무"),
-                    List.of(),
+                    List.of("도서관 휴관 시 휴무"),
                     List.of("숭실마루", "도서관 카페")
             ),
             facility(
@@ -187,8 +187,8 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("유인 운영: 08:00~16:00", "무인 운영: 24시간"),
-                    List.of("유인 운영: 09:00~12:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 08:30~16:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 09:00~12:00 (토요일)", "무인 운영: 24시간"),
                     List.of(),
                     List.of("형남 편의점", "쿱스켓")
             ),
@@ -213,7 +213,7 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("10:00~17:00"),
+                    List.of("10:00~18:00"),
                     List.of("휴무"),
                     List.of(),
                     List.of("안익태 카페", "안익태기념관 카페")
@@ -226,8 +226,8 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("유인 운영: 08:00~16:00", "무인 운영: 24시간"),
-                    List.of("유인 운영: 09:00~12:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 08:30~16:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 09:00~14:30 (토요일)", "무인 운영: 24시간"),
                     List.of(),
                     List.of("숭덕경상관 편의점", "쿱스켓")
             ),
@@ -239,7 +239,7 @@ public class CampusFacilityService {
                     null,
                     null,
                     null,
-                    List.of("유인 운영: 08:00~16:00", "무인 운영: 24시간"),
+                    List.of("유인 운영: 08:30~16:00", "무인 운영: 24시간"),
                     List.of("유인 운영: 09:00~12:00", "무인 운영: 24시간"),
                     List.of(),
                     List.of("전산관 편의점", "쿱스켓")
