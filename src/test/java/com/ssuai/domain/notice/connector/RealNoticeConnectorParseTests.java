@@ -125,7 +125,19 @@ class RealNoticeConnectorParseTests {
 
         int totalPages = RealNoticeConnector.parseTotalPages(doc);
 
-        assertThat(totalPages).isGreaterThanOrEqualTo(1);
+        // The numbered links stop at 10; the last-page arrow links to /page/838/.
+        assertThat(totalPages).isEqualTo(838);
+    }
+
+    @Test
+    void parseTotalPagesKeepsTheNumberedMaxWhenTheLastArrowHasNoPage() {
+        Document doc = Jsoup.parse("""
+                <nav class="board-pagination">
+                  <a class="page-numbers" href="/page/2/">2</a>
+                  <a class="page-link next-btn-last" href="#"></a>
+                </nav>""");
+
+        assertThat(RealNoticeConnector.parseTotalPages(doc)).isEqualTo(2);
     }
 
     @Test

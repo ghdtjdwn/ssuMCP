@@ -4,14 +4,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +31,9 @@ class NoticeIndexRepositoryTests {
 
     @Autowired
     private NoticeIndexRepository repository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @BeforeEach
     void seed() {
@@ -99,6 +107,40 @@ class NoticeIndexRepositoryTests {
     @Test
     void countReflectsSeededEntries() {
         assertThat(repository.count()).isEqualTo(4);
+    }
+
+    @Test
+    void pagedLinkMigrationKeepsTheNewestRowOfEachNotice() {
+        assertPagedLinkMigrationKeepsTheNewestRow(jdbcTemplate, "h2");
+    }
+
+    /** Runs the vendor's V20 script on duplicated rows; the unique link constraint is in place. */
+    static void assertPagedLinkMigrationKeepsTheNewestRow(JdbcTemplate jdbc, String vendor) {
+        String board = "https://scatch.ssu.ac.kr/notice/?f&category=paged-test";
+        insertPaged(jdbc, board + "&paged=1&slug=moved", "진행", "2026-08-11T00:00:00Z");
+        insertPaged(jdbc, board + "&paged=12&slug=moved", "완료", "2026-09-01T00:00:00Z");
+        insertPaged(jdbc, board + "&paged=2&slug=moved", "진행", "2026-08-20T00:00:00Z");
+        insertPaged(jdbc, board + "&slug=already-clean", "완료", "2026-09-01T00:00:00Z");
+        insertPaged(jdbc, board + "&paged=1&slug=already-clean", "진행", "2026-08-11T00:00:00Z");
+        insertPaged(jdbc, board + "&paged=3&slug=single", "진행", "2026-08-11T00:00:00Z");
+
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource(
+                    "db/migration/" + vendor + "/V20__merge_paged_notice_links.sql"));
+            return null;
+        });
+
+        assertThat(jdbc.queryForList(
+                "SELECT link || ' ' || status FROM notice_index WHERE link LIKE ?", String.class, board + "%"))
+                .containsExactlyInAnyOrder(
+                        board + "&slug=moved 완료",
+                        board + "&slug=already-clean 완료",
+                        board + "&slug=single 진행");
+    }
+
+    private static void insertPaged(JdbcTemplate jdbc, String link, String status, String indexedAt) {
+        jdbc.update("INSERT INTO notice_index (link, status, indexed_at) VALUES (?, ?, ?)",
+                link, status, OffsetDateTime.parse(indexedAt));
     }
 
     private static NoticeIndexEntry entry(

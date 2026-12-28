@@ -24,7 +24,7 @@ import com.ssuai.global.exception.ConnectorException;
  * Runs only when the real connector is active (production environment).
  *
  * <p>Crawls the most recent pages of each notice category and upserts rows
- * into {@code notice_index} keyed by URL. The {@link NoticeIndexRepository}
+ * into {@code notice_index} keyed by URL without its listing page number. The {@link NoticeIndexRepository}
  * is then used by {@link NoticeService#searchNotices} to return results
  * sorted by posting date rather than the scatch search engine's heuristic.
  */
@@ -92,9 +92,11 @@ public class NoticeIndexingService {
         LocalDate postedDate = parseDate(notice.date());
         Instant now = Instant.now();
 
-        NoticeIndexEntry entry = repository.findByLink(notice.link()).orElse(null);
+        // The site puts the listing page in the link, so it changes as newer notices push this one down.
+        String link = notice.link().replaceAll("&paged=\\d+", "");
+        NoticeIndexEntry entry = repository.findByLink(link).orElse(null);
         if (entry == null) {
-            entry = new NoticeIndexEntry(effectiveCategory, notice.title(), notice.link(),
+            entry = new NoticeIndexEntry(effectiveCategory, notice.title(), link,
                     postedDate, notice.department(), notice.status(), now);
         } else {
             entry.setCategory(effectiveCategory);

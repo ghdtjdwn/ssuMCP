@@ -17,7 +17,7 @@ public enum BookStatus {
         }
         return switch (pyxisCode.trim().toUpperCase()) {
             case "READY" -> AVAILABLE;
-            case "LOAN", "CHECKED_OUT" -> CHECKED_OUT;
+            case "CHARGE", "LOAN", "CHECKED_OUT" -> CHECKED_OUT;
             default -> {
                 log.warn("unknown Pyxis cStateCode: {}", pyxisCode);
                 yield UNKNOWN;

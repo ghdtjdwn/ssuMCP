@@ -398,7 +398,7 @@
     },
     {
       "name": "get_academic_calendar",
-      "description": "숭실대학교 학사일정(수강신청·시험·방학 등)을 [{date, event, category}] 형태로 조회합니다. year 생략 시 현재 연도.",
+      "description": "숭실대학교 학사일정(수강신청·개강·기말시험 등)을 [{date, event, category}] 형태로 조회합니다. year 생략 시 현재 연도.",
       "inputSchema": {
         "type": "object",
         "properties": {

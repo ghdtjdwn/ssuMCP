@@ -110,7 +110,7 @@ class RealMealConnector implements MealConnector {
                     .get();
 
             List<MealItem> meals = parseMealItems(displayName, document, false);
-            List<MealClosure> closures = parseClosures(displayName, document);
+            List<MealClosure> closures = parseClosures(displayName, document, !meals.isEmpty());
 
             if (meals.isEmpty() && closures.isEmpty()) {
                 throw new ConnectorParseException();
@@ -187,19 +187,24 @@ class RealMealConnector implements MealConnector {
     private static final List<String> OFFICIAL_CLOSURE_KEYWORDS = List.of(
             "휴무", "어린이날", "공휴일", "운영하지", "운영 안");
 
-    private static List<MealClosure> parseClosures(String restaurant, Document document) {
-        Set<String> reasons = new LinkedHashSet<>();
+    /** While the restaurant serves meals, a closed corner is reported by name and not as a closure. */
+    private static List<MealClosure> parseClosures(String restaurant, Document document, boolean serving) {
+        Set<MealClosure> closures = new LinkedHashSet<>();
         for (Element cell : document.select("tr > td[colspan=2], td.menu_list")) {
             String reason = normalizeWhitespace(cell.text());
-            if (isClosureReason(reason)) {
-                reasons.add(reason);
-            } else if (cell.is(MENU_LIST_SELECTOR) && isHolidayNotice(cell)) {
-                reasons.add(holidayReason(reason));
+            if (!isClosureReason(reason)) {
+                if (!cell.is(MENU_LIST_SELECTOR) || !isHolidayNotice(cell)) {
+                    continue;
+                }
+                reason = holidayReason(reason);
             }
+            Element corner = cell.previousElementSibling();
+            closures.add(serving && corner != null && corner.is(MENU_NAME_SELECTOR)
+                    ? new MealClosure(restaurant, normalizeWhitespace(corner.text()) + ": " + reason,
+                            MealClosureType.NO_MENU)
+                    : new MealClosure(restaurant, reason, closureType(reason)));
         }
-        return reasons.stream()
-                .map(reason -> new MealClosure(restaurant, reason, closureType(reason)))
-                .toList();
+        return List.copyOf(closures);
     }
 
     private static MealClosureType closureType(String reason) {

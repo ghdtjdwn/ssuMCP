@@ -54,6 +54,8 @@ MCP server 는 REST API 와 같은 Spring Boot 프로세스 안에서 실행된�
 2019–2027이다. 실제 페이지는 일정마다 카테고리 라벨이 없으므로 real 데이터의 `category`는 항상 빈
 문자열이다. 기간 일정("MM.DD ~ MM.DD" 행)은 `date`(시작)와 `endDate`(포함 종료)를 함께 제공하고,
 하루짜리 일정은 `endDate=null`이다(연말을 넘는 범위는 종료 연도가 +1로 보정된다 — ADR 0075).
+`month` 필터는 그 달에 걸친 기간 일정도 포함한다. 단 전년도 12월에 시작한 일정은 다음 해 1월 조회에
+나오지 않는다. 학교는 기말고사를 "기말시험"으로 적으므로 `keyword`의 "고사"와 "시험"은 같은 말로 찾는다.
 기본 개발 profile은 미설정 시 mock 표본을 사용한다. prod profile은
 `ssuai.connector.academic-calendar=real`을 고정하고 모든 blank/mock connector를 기동 단계에서 거부한다.
 자세한 근거는 ADR 0054·0075.

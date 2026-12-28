@@ -83,6 +83,31 @@ class CampusMcpToolsTests {
     }
 
     @Test
+    void findAcademicCalendarEventsKeepsARangeThatRunsIntoTheMonth() {
+        AcademicCalendarEvent evaluation =
+                new AcademicCalendarEvent("2026-11-24", "2026-12-07", "2학기 기말 강의 평가", "");
+        AcademicCalendarEvent acrossNewYear =
+                new AcademicCalendarEvent("2026-12-28", "2027-01-03", "성적 이의 신청 처리", "");
+        when(academicCalendarService.getCalendar(2026)).thenReturn(List.of(evaluation, acrossNewYear));
+
+        assertThat(tools.findAcademicCalendarEvents(2026, 10, null, null)).isEmpty();
+        assertThat(tools.findAcademicCalendarEvents(2026, 11, null, null)).containsExactly(evaluation);
+        assertThat(tools.findAcademicCalendarEvents(2026, 12, null, null))
+                .containsExactly(evaluation, acrossNewYear);
+        assertThat(tools.findAcademicCalendarEvents(2026, 1, null, null)).isEmpty();
+    }
+
+    @Test
+    void findAcademicCalendarEventsFindsFinalsByEitherName() {
+        AcademicCalendarEvent finals =
+                new AcademicCalendarEvent("2026-12-08", "2026-12-14", "2026학년도 2학기 기말시험기간(15주)", "");
+        when(academicCalendarService.getCalendar(2026)).thenReturn(List.of(finals));
+
+        assertThat(tools.findAcademicCalendarEvents(2026, null, "기말고사", null)).containsExactly(finals);
+        assertThat(tools.findAcademicCalendarEvents(2026, null, "기말시험", null)).containsExactly(finals);
+    }
+
+    @Test
     void findAcademicCalendarEventsRejectsInvalidMonth() {
         assertThatThrownBy(() -> tools.findAcademicCalendarEvents(2026, 13, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
