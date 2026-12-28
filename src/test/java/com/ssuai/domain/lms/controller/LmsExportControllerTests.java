@@ -36,6 +36,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.DelegatingServletOutputStream;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -44,6 +46,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+
+import jakarta.servlet.ServletOutputStream;
 
 import com.ssuai.domain.lms.export.LmsExportJob;
 import com.ssuai.domain.lms.export.LmsExportJobRepository;
@@ -117,10 +121,10 @@ class LmsExportControllerTests {
     }
 
     @Test
-    void malformedJobIdIsRejectedBeforeRepositoryLookup() {
+    void malformedJobIdIsRejectedBeforeRepositoryLookup() throws Exception {
         ResponseEntity<StreamingResponseBody> response = controller.download(
                 "00000000-0000-0000-0000-000000000000\r\nforged=true",
-                "token", null, null, null);
+                "token", null, null, null, new MockHttpServletResponse());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         verifyNoInteractions(jobRepository, properties, mcpAuthService);
@@ -208,12 +212,9 @@ class LmsExportControllerTests {
         when(properties.getTempDir()).thenReturn(tempDir.getAbsolutePath());
         simulateDownloadedTransition(job);
 
-        MvcResult result = mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
+        mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
                         .param("token", token))
-                .andExpect(request().asyncStarted())
-                .andReturn();
-
-        mockMvc.perform(asyncDispatch(result))
+                .andExpect(request().asyncNotStarted())
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"lms-materials-" + job.getId() + ".zip\""))
                 .andExpect(content().contentType(MediaType.parseMediaType("application/zip")))
@@ -285,16 +286,14 @@ class LmsExportControllerTests {
         when(properties.getTempDir()).thenReturn(tempDir.getAbsolutePath());
         simulateDownloadedTransition(job);
 
-        MvcResult result = mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
+        mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
                         .param("token", token))
-                .andExpect(request().asyncStarted())
-                .andReturn();
-
-        mockMvc.perform(asyncDispatch(result))
+                .andExpect(request().asyncNotStarted())
                 .andExpect(status().isOk())
                 .andExpect(header().string("Referrer-Policy", "no-referrer"))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
-                .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"));
+                .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
+                .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, "mock-zip-content".length()));
     }
 
     @Test
@@ -338,12 +337,9 @@ class LmsExportControllerTests {
         when(properties.getTempDir()).thenReturn(exportBase.getAbsolutePath());
         simulateDownloadedTransition(job);
 
-        MvcResult result = mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
+        mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
                         .param("token", token))
-                .andExpect(request().asyncStarted())
-                .andReturn();
-
-        mockMvc.perform(asyncDispatch(result))
+                .andExpect(request().asyncNotStarted())
                 .andExpect(status().isOk())
                 .andExpect(content().string("legit-content"));
     }
@@ -393,12 +389,9 @@ class LmsExportControllerTests {
 
         simulateDownloadedTransition(job);
 
-        MvcResult result = mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
+        mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
                         .param("token", token))
-                .andExpect(request().asyncStarted())
-                .andReturn();
-
-        mockMvc.perform(asyncDispatch(result))
+                .andExpect(request().asyncNotStarted())
                 .andExpect(status().isOk())
                 .andExpect(content().string("zip-bytes"));
 
@@ -422,14 +415,11 @@ class LmsExportControllerTests {
         when(properties.getTempDir()).thenReturn(tempDir.getAbsolutePath());
         simulateDownloadedTransition(job);
 
-        MvcResult result = mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
+        mockMvc.perform(get("/api/lms/exports/" + job.getId() + "/download")
                         .param("token", token)
                         .param("dl", "1")
                         .accept(MediaType.TEXT_HTML))
-                .andExpect(request().asyncStarted())
-                .andReturn();
-
-        mockMvc.perform(asyncDispatch(result))
+                .andExpect(request().asyncNotStarted())
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"lms-materials-" + job.getId() + ".zip\""))
                 .andExpect(content().contentType(MediaType.parseMediaType("application/zip")))
@@ -451,27 +441,23 @@ class LmsExportControllerTests {
         when(properties.getTempDir()).thenReturn(tempDir.getAbsolutePath());
         simulateDownloadedTransition(job);
 
-        ResponseEntity<?> response = controller.download(job.getId(), token, null, null, null);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).isInstanceOf(StreamingResponseBody.class);
-        verify(jobRepository).claimReadyForDownload(eq(job.getId()), any(Instant.class));
-
-        StreamingResponseBody body = (StreamingResponseBody) response.getBody();
-        OutputStream failingOutputStream = new OutputStream() {
+        MockHttpServletResponse disconnected = new MockHttpServletResponse() {
             @Override
-            public void write(int b) throws IOException {
-                throw new IOException("client disconnected");
-            }
-
-            @Override
-            public void write(byte[] b, int off, int len) throws IOException {
-                throw new IOException("client disconnected");
+            public ServletOutputStream getOutputStream() {
+                return new DelegatingServletOutputStream(new OutputStream() {
+                    @Override
+                    public void write(int b) throws IOException {
+                        throw new IOException("client disconnected");
+                    }
+                });
             }
         };
 
-        assertThatThrownBy(() -> body.writeTo(failingOutputStream))
+        assertThatThrownBy(() -> controller.download(job.getId(), token, null, null, null, disconnected))
                 .isInstanceOf(IOException.class)
                 .hasMessage("client disconnected");
+        verify(jobRepository).claimReadyForDownload(eq(job.getId()), any(Instant.class));
+        // The capability stays consumed, and the archive is left to the retention sweep.
+        assertThat(zipFile).exists();
     }
 }

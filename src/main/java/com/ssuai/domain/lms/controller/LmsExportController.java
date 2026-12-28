@@ -26,6 +26,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ssuai.domain.auth.mcp.McpAuthService;
@@ -168,8 +170,9 @@ public class LmsExportController {
             @RequestParam("token") String token,
             @RequestParam(value = "format", required = false) String format,
             @RequestParam(value = "dl", required = false) String dl,
-            @RequestHeader(value = HttpHeaders.ACCEPT, required = false) String accept
-    ) {
+            @RequestHeader(value = HttpHeaders.ACCEPT, required = false) String accept,
+            HttpServletResponse response
+    ) throws IOException {
         String resolvedJobId = canonicalJobId(jobId);
         if (resolvedJobId == null) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
@@ -286,30 +289,28 @@ public class LmsExportController {
             }
 
             String contentDisposition = "attachment; filename=\"lms-materials-" + persistedJobId + ".zip\"";
-            StreamingResponseBody stream = outputStream -> {
-                try {
-                    Files.copy(file.toPath(), outputStream);
-                    outputStream.flush();
-                } catch (IOException exception) {
-                    log.warn("event=lms_export_stream_failed jobId={} errorType={}",
-                            persistedJobId, exception.getClass().getSimpleName());
-                    throw exception;
-                }
-            };
-
             // The capability token rides in the URL query string (browser-download constraint).
             //  - Referrer-Policy: no-referrer → the token URL is never sent as a Referer to any
             //    third-party resource the download might touch.
             //  - Cache-Control: no-store + Pragma: no-cache → the tokenised response is never cached
             //    by browsers/proxies, so the token can't be replayed from a cache.
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
-                    .header("Referrer-Policy", "no-referrer")
-                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                    .header(HttpHeaders.PRAGMA, "no-cache")
-                    .contentType(MediaType.parseMediaType("application/zip"))
-                    .contentLength(file.length())
-                    .body(stream);
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION, contentDisposition);
+            response.setHeader("Referrer-Policy", "no-referrer");
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            response.setHeader(HttpHeaders.PRAGMA, "no-cache");
+            response.setContentType("application/zip");
+            response.setContentLengthLong(file.length());
+            // Written on the request thread: an async body is cut off at the container's 30s async
+            // timeout, after the one-shot link has already been consumed.
+            try {
+                Files.copy(file.toPath(), response.getOutputStream());
+                response.flushBuffer();
+            } catch (IOException exception) {
+                log.warn("event=lms_export_stream_failed jobId={} errorType={}",
+                        persistedJobId, exception.getClass().getSimpleName());
+                throw exception;
+            }
+            return null;
         }
 
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
