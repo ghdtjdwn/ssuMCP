@@ -11,6 +11,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -100,7 +101,7 @@ class SaintSsoServiceTests {
 
     @Test
     void rusaintFailureFailsAuthAndDoesNotStoreSession() {
-        rusaintClient.fail = true;
+        rusaintClient.failure = new RuntimeException("upstream");
 
         assertThatThrownBy(() -> service.authenticate("bad", "20231234"))
                 .isInstanceOf(SaintAuthFailedException.class)
@@ -108,9 +109,17 @@ class SaintSsoServiceTests {
         assertThat(sessionStore.cookies("20231234")).isEmpty();
     }
 
+    @Test
+    void portalTimeoutDuringSignInIsReportedAsUnavailable() {
+        rusaintClient.failure = new TimeoutException("Timed out waiting for 90000 ms");
+
+        assertThatThrownBy(() -> service.authenticate("sToken-one-shot", "20231234"))
+                .isInstanceOf(SaintPortalUnavailableException.class);
+    }
+
     private static final class StubRusaintClient implements RusaintClient {
         private int callCount;
-        private boolean fail;
+        private Exception failure;
         private String lastStudentId;
         private String lastToken;
         private volatile CountDownLatch entered;
@@ -129,8 +138,8 @@ class SaintSsoServiceTests {
                     Thread.currentThread().interrupt();
                 }
             }
-            if (fail) {
-                throw new RusaintClientException("stub failure", new RuntimeException("upstream"));
+            if (failure != null) {
+                throw new RusaintClientException("stub failure", failure);
             }
             return new RusaintAuthenticatedSession(
                     studentId,

@@ -360,6 +360,18 @@ class McpAuthSessionStoreTests {
     }
 
     @Test
+    void bindTransportId_replacesAnExpiredHolder() {
+        McpAuthSessionStore store = store(T0, Duration.ofSeconds(1));
+        store.bindTransportId(store.create().id(), "transport-abc");
+
+        McpAuthSessionStore later = store(T0.plus(Duration.ofSeconds(10)), Duration.ofHours(4));
+        McpAuthSession fresh = later.create();
+
+        assertThat(later.bindTransportId(fresh.id(), "transport-abc")).isTrue();
+        assertThat(later.findByTransportId("transport-abc").orElseThrow().id()).isEqualTo(fresh.id());
+    }
+
+    @Test
     void bindTransportId_rebindsSameSessionToLatestTransport() {
         McpAuthSessionStore store = store(T0, Duration.ofHours(4));
         McpAuthSession session = store.create();

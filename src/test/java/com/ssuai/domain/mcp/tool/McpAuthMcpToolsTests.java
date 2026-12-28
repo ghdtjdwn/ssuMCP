@@ -3,6 +3,7 @@ package com.ssuai.domain.mcp.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import com.ssuai.domain.auth.mcp.McpAuthService;
 import com.ssuai.domain.auth.mcp.McpAuthSession;
@@ -29,6 +31,7 @@ import com.ssuai.domain.auth.mcp.McpSessionRevocationService;
 import com.ssuai.domain.auth.mcp.dto.McpAuthLogoutResponse;
 import com.ssuai.domain.auth.mcp.dto.McpAuthStartResponse;
 import com.ssuai.domain.auth.mcp.dto.McpAuthStatusResponse;
+import com.ssuai.global.access.AccessIdentity;
 
 class McpAuthMcpToolsTests {
 
@@ -37,6 +40,7 @@ class McpAuthMcpToolsTests {
     private McpAuthHelper mcpAuthHelper;
     private McpProviderCredentialService credentialService;
     private McpSessionRevocationService revocationService;
+    private AccessIdentity accessIdentity;
     private McpAuthMcpTools tools;
 
     private static final McpAuthSessionId SESSION_ID = new McpAuthSessionId("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
@@ -49,8 +53,10 @@ class McpAuthMcpToolsTests {
         mcpAuthHelper = mock(McpAuthHelper.class);
         credentialService = mock(McpProviderCredentialService.class);
         revocationService = mock(McpSessionRevocationService.class);
+        accessIdentity = mock(AccessIdentity.class);
         tools = new McpAuthMcpTools(
-                mcpAuthService, urlFactory, mcpAuthHelper, credentialService, revocationService);
+                mcpAuthService, urlFactory, mcpAuthHelper, credentialService, revocationService,
+                accessIdentity);
         // Default: the transport is not bound to any session yet.
         when(mcpAuthHelper.resolveDetailed(null))
                 .thenReturn(Resolution.failure(Code.NO_SESSION, Source.NONE));
@@ -227,7 +233,9 @@ class McpAuthMcpToolsTests {
 
         assertThat(resp.status()).isEqualTo("OK");
         assertThat(resp.provider()).isEqualTo("SAINT");
-        verify(revocationService).revokeProvider(session, McpProviderType.SAINT);
+        InOrder order = inOrder(accessIdentity, revocationService);
+        order.verify(accessIdentity).mcpStudentId(SESSION_ID.value(), null);
+        order.verify(revocationService).revokeProvider(session, McpProviderType.SAINT);
     }
 
     @Test
@@ -273,7 +281,9 @@ class McpAuthMcpToolsTests {
 
         assertThat(resp.status()).isEqualTo("OK");
         assertThat(resp.provider()).isNull();
-        verify(revocationService).revokeAll(session);
+        InOrder order = inOrder(accessIdentity, revocationService);
+        order.verify(accessIdentity).mcpStudentId(SESSION_ID.value(), null);
+        order.verify(revocationService).revokeAll(session);
     }
 
     @Test

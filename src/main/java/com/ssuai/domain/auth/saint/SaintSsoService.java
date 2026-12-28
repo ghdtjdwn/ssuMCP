@@ -8,7 +8,9 @@ import com.ssuai.domain.auth.SchoolSignInGate;
 import com.ssuai.domain.saint.connector.RusaintAuthenticatedSession;
 import com.ssuai.domain.saint.connector.RusaintClient;
 import com.ssuai.domain.saint.connector.RusaintClientException;
+import com.ssuai.domain.saint.connector.RusaintFailureClassifier;
 import com.ssuai.global.exception.ConnectorRateLimitedException;
+import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.SaintAuthFailedException;
 import com.ssuai.global.exception.SaintPortalUnavailableException;
 
@@ -77,6 +79,9 @@ public class SaintSsoService {
                     session.major(),
                     session.enrollmentStatus());
         } catch (RusaintClientException exception) {
+            if (RusaintFailureClassifier.classify(exception, "sign-in") instanceof ConnectorUnavailableException) {
+                throw new SaintPortalUnavailableException("u-SAINT unavailable during sign-in", exception);
+            }
             throw new SaintAuthFailedException("rusaint token authentication failed", exception);
         } catch (ConnectorRateLimitedException busy) {
             // Both callbacks answer this with their "try again later" page.

@@ -9,12 +9,12 @@ import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.SaintSessionExpiredException;
 
 /** Maps rusaint/native failures without treating every unexpected response as expiry. */
-final class RusaintFailureClassifier {
+public final class RusaintFailureClassifier {
 
     private RusaintFailureClassifier() {
     }
 
-    static RuntimeException classify(RusaintClientException exception, String endpoint) {
+    public static RuntimeException classify(RusaintClientException exception, String endpoint) {
         Throwable cursor = exception;
         while (cursor != null) {
             String type = cursor.getClass().getSimpleName().toLowerCase(Locale.ROOT);

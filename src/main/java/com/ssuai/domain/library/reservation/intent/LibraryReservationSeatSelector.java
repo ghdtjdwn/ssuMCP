@@ -84,6 +84,11 @@ public class LibraryReservationSeatSelector {
             if (!roomIds.isEmpty() && !roomIds.contains(room.roomId())) {
                 continue;
             }
+            // Only a wait that names the graduate room or a seat may take a seat there.
+            if (room.roomId() == LibraryAvailableSeatsService.GRADUATE_ROOM_ID
+                    && roomIds.isEmpty() && targetSeatId == null) {
+                continue;
+            }
             // A closed room lists every seat as available; reserving there only fails. A room the
             // list does not mention (e.g. a room the catalog knows but the list omits) stays a candidate.
             if (closed.get().contains(room.roomId()) || excludedRoomIds.contains(room.roomId())) {
