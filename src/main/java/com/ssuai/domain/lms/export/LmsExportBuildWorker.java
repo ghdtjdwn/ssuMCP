@@ -197,6 +197,7 @@ public class LmsExportBuildWorker {
             zipFile = new File(tempDir, job.getId() + ".zip");
             int actualFileCount = 0;
             long actualBytes = 0;
+            long discardedBytes = 0;
             Set<String> addedPaths = new HashSet<>();
             List<SkippedExportItem> skippedItems = new ArrayList<>();
 
@@ -239,7 +240,7 @@ public class LmsExportBuildWorker {
                         // the remote file crosses the limit, so a hostile/oversized upstream can never
                         // fill the export disk (the old post-download length() check only fired after
                         // the whole file had already landed). The remaining total cap stays below.
-                        long remainingTotal = properties.getMaxBytesPerExport() - actualBytes;
+                        long remainingTotal = properties.getMaxBytesPerExport() - actualBytes - discardedBytes;
                         long perFileCap = Math.min(properties.getMaxBytesPerFile(), Math.max(remainingTotal, 0));
                         try {
                             downloadWithRetry(
@@ -248,6 +249,13 @@ public class LmsExportBuildWorker {
                                     singleTemp,
                                     perFileCap);
                         } catch (ExportLimitExceededException limit) {
+                            if (remainingTotal > properties.getMaxBytesPerFile()) {
+                                // LMS gave no size up front. Leave this file out, but count its
+                                // transfer so many such files still stop at the export limit.
+                                discardedBytes += perFileCap;
+                                skipItem(skippedItems, selection, SkipReason.FILE_TOO_LARGE);
+                                continue;
+                            }
                             log.error("Export byte limit blown mid-stream: jobId={} cap={}", job.getId(), perFileCap);
                             throw limit;
                         } catch (LmsSessionExpiredException | ConnectorRateLimitedException terminal) {
@@ -657,7 +665,8 @@ public class LmsExportBuildWorker {
 enum SkipReason {
     CAPABILITY_MISSING("capability_missing", "다운로드 링크가 제공되지 않음"),
     METADATA_UNAVAILABLE("metadata_unavailable", "다운로드 정보 응답 오류"),
-    DOWNLOAD_UNAVAILABLE("download_unavailable", "파일 다운로드 응답 오류");
+    DOWNLOAD_UNAVAILABLE("download_unavailable", "파일 다운로드 응답 오류"),
+    FILE_TOO_LARGE("file_too_large", "파일 하나의 크기 한도 초과");
 
     private final String metricReason;
     private final String userMessage;

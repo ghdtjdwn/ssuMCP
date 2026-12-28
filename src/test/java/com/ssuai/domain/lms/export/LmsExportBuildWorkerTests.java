@@ -231,13 +231,14 @@ class LmsExportBuildWorkerTests {
     }
 
     @Test
-    void exceedsMaxBytesPerFileAbortsMidStreamAndCleansUp() throws Exception {
+    void fileOverThePerFileLimitIsAbortedMidStreamAndLeftOut() throws Exception {
         // A single oversized remote file must be aborted MID-STREAM by the bounded stream,
         // before the whole file lands on disk — the hard per-file cap.
         properties.setMaxBytesPerFile(10L);   // per-file cap
         properties.setMaxBytesPerExport(1_000_000L); // total is generous; per-file is the limiter
         SelectionPayload payload = new SelectionPayload(List.of(
-                new LmsExportSelectionItem("c1", 1L, "Math", "big.pdf")
+                new LmsExportSelectionItem("c1", 1L, "Math", "big.pdf"),
+                new LmsExportSelectionItem("c2", 1L, "Math", "small.pdf")
         ), 0L);
         String payloadJson = objectMapper.writeValueAsString(payload);
         LmsExportJob job = LmsExportJob.createQueued(STUDENT_ID, "hash", payloadJson, Instant.now(), Instant.now().plusSeconds(600));
@@ -246,6 +247,12 @@ class LmsExportBuildWorkerTests {
         when(claimer.claimNextJob()).thenReturn(Optional.of(job));
         when(connector.resolveDownload(COOKIES, "c1")).thenReturn(Optional.of(new ContentDownloadInfo("c1", "a", "https://url/1")));
 
+        when(connector.resolveDownload(COOKIES, "c2"))
+                .thenReturn(Optional.of(new ContentDownloadInfo("c2", "b", "https://url/2")));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            invocation.<OutputStream>getArgument(2).write('s');
+            return null;
+        }).when(connector).download(eq(COOKIES), eq("https://url/2"), any(OutputStream.class));
         org.mockito.Mockito.doAnswer(invocation -> {
             OutputStream out = invocation.getArgument(2);
             // 50 bytes written one-by-one; the bounded stream must throw after 10.
@@ -255,15 +262,20 @@ class LmsExportBuildWorkerTests {
             return null;
         }).when(connector).download(eq(COOKIES), eq("https://url/1"), any(OutputStream.class));
 
+        when(repository.findAllById(any())).thenReturn(List.of(job));
         worker.poll();
 
         verify(claimer).saveJob(job);
-        assertThat(job.getStatus()).isEqualTo(LmsExportStatus.FAILED);
-        // failureReason is the generic, user-safe limit message (NOT raw exception/stack text).
-        assertThat(job.getFailureReason()).isEqualTo("내보내기 한도가 초과되었습니다.");
-
-        File partialZip = new File(tempDir, job.getId() + ".zip");
-        assertThat(partialZip.exists()).isFalse();
+        assertThat(job.getStatus()).isEqualTo(LmsExportStatus.READY);
+        assertThat(job.getFailureReason()).isNull();
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(job.getFilePath())) {
+            assertThat(zip.stream().map(java.util.zip.ZipEntry::getName))
+                    .hasSize(2).anyMatch(name -> name.endsWith("small.pdf")).noneMatch(name -> name.endsWith("big.pdf"));
+            var report = zip.stream().filter(entry -> !entry.getName().endsWith(".pdf")).findFirst().orElseThrow();
+            assertThat(new String(zip.getInputStream(report).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
+                    .contains("big.pdf", "크기 한도 초과");
+        }
+        assertThat(tempDir.listFiles((dir, name) -> name.startsWith("lms-dl-"))).isEmpty();
     }
 
     @Test
