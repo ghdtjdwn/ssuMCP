@@ -118,6 +118,16 @@ class PyxisResilienceRedisIT {
     }
 
     @Test
+    void sameUserSecondWriteWaitsForItsPermitInsteadOfBeingRefused() {
+        // A seat swap is discharge + reserve by one user; both must go through with the default caps.
+        PyxisResilience pod = PyxisResilience.forTestingWithRedis(
+                new SimpleMeterRegistry(), redisson, new PyxisResilienceProperties());
+
+        assertThat(pod.write("swapping-user", () -> "discharged")).isEqualTo("discharged");
+        assertThat(pod.write("swapping-user", () -> "reserved")).isEqualTo("reserved");
+    }
+
+    @Test
     void clusterCapIsSharedAcrossTwoSimulatedPods() {
         // cluster budget = 2/s, per-user budget generous (10/s) so only the cluster cap binds.
         PyxisResilienceProperties properties = propertiesWithClusterLimit(2, 10);

@@ -85,7 +85,7 @@ public class RealLibraryReservationConnector implements LibraryReservationConnec
         // A charge the user has not checked in to cannot be "returned"; the library web app releases it
         // with a separate reservation-cancel call (verified in its client code, 2026-12-02). Both calls
         // run under ONE write permit: releasing a seat is a single user action, and a second permit
-        // inside the same second is refused by the per-user write limit.
+        // inside the same second has to wait for the per-user write limit.
         String[] responses = pyxisResilience.write(PyxisResilience.principalOf(pyxisAuthToken), () -> {
             String discharged = exchange(HttpMethod.POST, pyxisAuthToken, DISCHARGE_PATH,
                     properties.getDischargeReferer(), body);
