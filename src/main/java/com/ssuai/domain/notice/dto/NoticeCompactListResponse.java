@@ -1,11 +1,13 @@
 package com.ssuai.domain.notice.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 public record NoticeCompactListResponse(
         List<NoticeCompactItem> items,
         int currentPage,
-        int totalPages
+        int totalPages,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String note
 ) {
 
     public NoticeCompactListResponse {
@@ -20,7 +22,8 @@ public record NoticeCompactListResponse(
                                 .map(NoticeCompactItem::from)
                                 .toList(),
                 response.currentPage(),
-                response.totalPages()
+                response.totalPages(),
+                response.note()
         );
     }
 

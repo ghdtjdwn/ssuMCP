@@ -49,7 +49,7 @@ public class NoticeMcpTools {
     @Tool(
             name = "search_notices",
             description = "숭실대 공지사항을 키워드로 검색합니다. "
-                    + "제목·본문에 키워드가 포함된 공지를 반환합니다. "
+                    + "제목에 키워드가 포함된 공지를 반환합니다. 본문은 검색하지 않습니다. "
                     + "category 를 함께 지정하면 해당 카테고리 내에서만 검색합니다. "
                     + "compact=true 지원."
     )
