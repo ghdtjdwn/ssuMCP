@@ -103,7 +103,7 @@ import io.micrometer.core.instrument.MeterRegistry;
  * <p>Both use {@code RRateLimiter.tryAcquire(1, timeout)} — a bounded
  * <em>wait</em> for a free slot, not an instant reject — with the exact same
  * {@code timeoutDuration} the local resilience4j {@link RateLimiter} already used
- * (500ms read / 200ms write). This preserves the existing failure mode: on denial we
+ * (500ms read / 1200ms write). This preserves the existing failure mode: on denial we
  * throw the exact same {@link RequestNotPermitted} exception the local limiter would
  * have thrown, which is not specifically caught by {@code GlobalExceptionHandler} and
  * therefore surfaces as the same generic-500 path as before — only the counter's scope
