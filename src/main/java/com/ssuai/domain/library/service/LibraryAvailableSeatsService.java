@@ -34,6 +34,9 @@ public class LibraryAvailableSeatsService {
 
     static final List<Integer> ALL_ROOM_IDS = List.of(62, 53, 54, 57, 58, 59, 60);
 
+    /** 대학원열람실(6F), for graduate students only. */
+    public static final int GRADUATE_ROOM_ID = 58;
+
     private static final Map<Integer, String> ROOM_NAMES;
     static {
         Map<Integer, String> m = new LinkedHashMap<>();
@@ -41,7 +44,7 @@ public class LibraryAvailableSeatsService {
         m.put(53, "숭실스퀘어ON(2F)");
         m.put(54, "오픈열람실(2F)");
         m.put(57, "마루열람실(6F)");
-        m.put(58, "대학원열람실(6F)");
+        m.put(GRADUATE_ROOM_ID, "대학원열람실(6F)");
         m.put(59, "리클라이너(5F)");
         m.put(60, "숭실멀티라운지(5F)");
         ROOM_NAMES = Collections.unmodifiableMap(m);

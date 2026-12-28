@@ -51,7 +51,8 @@ public class LibraryWaitMcpTool {
             String mcp_session_id,
             @ToolParam(required = false, description = "선호 층: B1, 2, 5, 6, 2F, 5F, 6F 중 하나.")
             String floor,
-            @ToolParam(required = false, description = "선호 Pyxis room ID. JSON 배열 또는 CSV 형식, 예: [57,58] 또는 57,58.")
+            @ToolParam(required = false, description = "선호 Pyxis room ID. JSON 배열 또는 CSV 형식, 예: [57,58] 또는 57,58. "
+                    + "대학원열람실(58)은 대학원생 전용이라 여기에 넣지 않으면 제외됩니다.")
             String room_ids,
             @ToolParam(required = false, description = "필수 속성. JSON 객체/배열 또는 CSV 형식: window,outlet,standing,edge,quiet,nearEntrance.")
             String seat_attributes,

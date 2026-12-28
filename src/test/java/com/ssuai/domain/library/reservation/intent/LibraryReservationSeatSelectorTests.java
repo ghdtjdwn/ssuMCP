@@ -99,6 +99,19 @@ class LibraryReservationSeatSelectorTests {
         assertThat(selector.findAvailableSeat(broadIntent())).isEmpty();
     }
 
+    @Test
+    void waitTakesTheGraduateRoomOnlyWhenTheWaitNamesItOrASeatInIt() {
+        int graduateRoom = 58;
+        when(availableSeatsService.getAllAvailableSeats(SESSION_KEY))
+                .thenReturn(availability(room(graduateRoom, 5801)));
+        LibraryReservationSeatSelection graduateSeat = new LibraryReservationSeatSelection(5801, graduateRoom);
+
+        assertThat(selector.findAvailableSeat(broadIntent())).isEmpty();
+        assertThat(selector.findAvailableSeat(intent("6", null, null))).isEmpty();
+        assertThat(selector.findAvailableSeat(intent("6", "57,58", null))).contains(graduateSeat);
+        assertThat(selector.findAvailableSeat(intent(null, null, 5801L))).contains(graduateSeat);
+    }
+
     private static LibraryAllAvailableSeatsResponse availability(LibraryAllAvailableSeatsRoomSummary... rooms) {
         return new LibraryAllAvailableSeatsResponse(rooms.length, 0, NOW, List.of(rooms));
     }
@@ -182,25 +195,21 @@ class LibraryReservationSeatSelectorTests {
     }
 
     private static LibraryReservationIntent broadIntent() {
-        return LibraryReservationIntent.requested(
-                SESSION_KEY,
-                SESSION_KEY,
-                null,
-                null,
-                null,
-                null,
-                NOW,
-                NOW.plus(Duration.ofHours(2)));
+        return intent(null, null, null);
     }
 
     private static LibraryReservationIntent targetIntent() {
+        return intent(null, null, STALE_SEAT_ID);
+    }
+
+    private static LibraryReservationIntent intent(String floor, String roomIds, Long targetSeatId) {
         return LibraryReservationIntent.requested(
                 SESSION_KEY,
                 SESSION_KEY,
+                floor,
+                roomIds,
                 null,
-                null,
-                null,
-                STALE_SEAT_ID,
+                targetSeatId,
                 NOW,
                 NOW.plus(Duration.ofHours(2)));
     }

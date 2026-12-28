@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
@@ -13,10 +14,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import com.ssuai.domain.library.connector.LibrarySeatConnector;
 import com.ssuai.domain.library.dto.PyxisSeatInfo;
 import com.ssuai.domain.library.recommendation.LibrarySeatRoomCatalogEntry;
 import com.ssuai.domain.library.recommendation.LibrarySeatRoomCatalogService;
 import com.ssuai.domain.library.redis.LibrarySchedulerLeadership;
+import com.ssuai.domain.library.service.LibraryAvailableSeatsService;
 import com.ssuai.domain.library.service.LibraryRoomSeatCache;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
 
@@ -28,6 +31,7 @@ public class LibrarySeatSampleSampler {
     private final AtomicBoolean credentialsWarningLogged = new AtomicBoolean();
     private final LibrarySeatRoomCatalogService roomCatalogService;
     private final LibraryRoomSeatCache roomSeatCache;
+    private final LibrarySeatConnector seatConnector;
     private final LibrarySeatSampleRepository sampleRepository;
     private final LibrarySeatSampleProperties properties;
     private final LibrarySamplerSessionManager sessionManager;
@@ -38,6 +42,7 @@ public class LibrarySeatSampleSampler {
     public LibrarySeatSampleSampler(
             LibrarySeatRoomCatalogService roomCatalogService,
             LibraryRoomSeatCache roomSeatCache,
+            LibrarySeatConnector seatConnector,
             LibrarySeatSampleRepository sampleRepository,
             LibrarySeatSampleProperties properties,
             LibrarySamplerSessionManager sessionManager,
@@ -45,6 +50,7 @@ public class LibrarySeatSampleSampler {
             Clock clock) {
         this.roomCatalogService = roomCatalogService;
         this.roomSeatCache = roomSeatCache;
+        this.seatConnector = seatConnector;
         this.sampleRepository = sampleRepository;
         this.properties = properties;
         this.sessionManager = sessionManager;
@@ -55,6 +61,7 @@ public class LibrarySeatSampleSampler {
     LibrarySeatSampleSampler(
             LibrarySeatRoomCatalogService roomCatalogService,
             LibraryRoomSeatCache roomSeatCache,
+            LibrarySeatConnector seatConnector,
             LibrarySeatSampleRepository sampleRepository,
             LibrarySeatSampleProperties properties,
             LibrarySamplerSessionManager sessionManager,
@@ -62,6 +69,7 @@ public class LibrarySeatSampleSampler {
         this(
                 roomCatalogService,
                 roomSeatCache,
+                seatConnector,
                 sampleRepository,
                 properties,
                 sessionManager,
@@ -142,17 +150,22 @@ public class LibrarySeatSampleSampler {
 
     private int sampleAt(Instant sampledAt, String token) {
         Instant createdAt = clock.instant();
+        // A closed room lists every seat as available. If the list cannot be read the run is skipped.
+        Set<Integer> closedRoomIds = seatConnector.fetchClosedRoomIds(null);
         List<LibrarySeatSample> samples = new ArrayList<>();
         for (int roomId : roomIdsToSample()) {
             List<PyxisSeatInfo> seats = roomSeatCache.get(roomId, token);
             for (PyxisSeatInfo seat : seats) {
+                String status = closedRoomIds.contains(roomId) && "available".equals(seat.status())
+                        ? LibraryAvailableSeatsService.CLOSED_STATUS
+                        : seat.status();
                 samples.add(new LibrarySeatSample(
                         sampledAt,
                         roomId,
                         seat.externalSeatId(),
                         seat.label(),
                         seat.seatType(),
-                        LibrarySeatSampleStatus.codeFor(seat.status()),
+                        LibrarySeatSampleStatus.codeFor(status),
                         seat.remainingTime(),
                         seat.chargeTime(),
                         createdAt));

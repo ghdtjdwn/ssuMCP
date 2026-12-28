@@ -46,6 +46,11 @@ public interface McpSessionRepository extends JpaRepository<McpSessionEntity, St
 
     int deleteByExpiresAtBefore(Instant now);
 
+    /** One statement, so binds that overlap cannot fail on a row the other one already removed. */
+    @Modifying
+    @Query("delete from McpSessionEntity e where e.transportSessionId = :transportId and e.expiresAt <= :now")
+    int deleteExpiredByTransportId(@Param("transportId") String transportId, @Param("now") Instant now);
+
     /** Student id confirmed by the login that linked the session (ADR 0107); touches no other column. */
     @Modifying
     @Transactional

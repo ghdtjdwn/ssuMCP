@@ -7,14 +7,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 import com.ssuai.domain.library.auth.dto.LibraryCredentialLoginRequest;
+import com.ssuai.global.exception.ConnectorRateLimitedException;
+import com.ssuai.global.exception.ConnectorTimeoutException;
+import com.ssuai.global.exception.ConnectorUnavailableException;
 import com.ssuai.global.exception.LibraryAuthRequiredException;
+import com.ssuai.global.exception.RetryAfter;
 
 /**
  * Authenticates against oasis.ssu.ac.kr/pyxis-api/api/login using
@@ -53,7 +60,8 @@ public class LibraryCredentialLoginService {
 
     /**
      * Calls pyxis-api login, stores the resulting accessToken under {@code sessionKey}.
-     * Throws {@link LibraryAuthRequiredException} on invalid credentials.
+     * Throws {@link LibraryAuthRequiredException} on invalid credentials and a
+     * {@code ConnectorException} when the library server cannot answer.
      */
     public void login(String sessionKey, LibraryCredentialLoginRequest request) {
         login(sessionKey, request.loginId(), request.password());
@@ -104,17 +112,33 @@ public class LibraryCredentialLoginService {
                     .retrieve()
                     .body(String.class);
         } catch (RestClientResponseException ex) {
-            log.info("library credential login rejected: status={}", ex.getStatusCode().value());
-            throw new LibraryAuthRequiredException();
+            HttpStatusCode status = ex.getStatusCode();
+            log.info("library credential login rejected: status={}", status.value());
+            if (status.value() == 429) {
+                Duration retryAfter = RetryAfter.parse(ex.getResponseHeaders() != null
+                        ? ex.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER) : null).orElse(null);
+                throw new ConnectorRateLimitedException(retryAfter, ex);
+            }
+            if (status.is4xxClientError()) {
+                throw new LibraryAuthRequiredException();
+            }
+            throw new ConnectorUnavailableException(ex);
+        } catch (ResourceAccessException ex) {
+            log.warn("library credential login timeout/io", ex);
+            throw new ConnectorTimeoutException(ex);
         } catch (Exception ex) {
             log.warn("library credential login network error", ex);
-            throw new LibraryAuthRequiredException();
+            throw new ConnectorUnavailableException(ex);
         }
     }
 
     private String extractAccessToken(String responseBody) {
         try {
             JsonNode root = objectMapper.readTree(responseBody);
+            if (!root.hasNonNull("success")) {
+                log.warn("library credential login: unexpected response body");
+                throw new ConnectorUnavailableException();
+            }
             if (!root.path("success").asBoolean(false)) {
                 log.info("library credential login: success=false code={}",
                         root.path("code").asText());
@@ -123,14 +147,14 @@ public class LibraryCredentialLoginService {
             String token = root.path("data").path("accessToken").asText(null);
             if (token == null || token.isBlank()) {
                 log.warn("library credential login: accessToken missing in response");
-                throw new LibraryAuthRequiredException();
+                throw new ConnectorUnavailableException();
             }
             return token;
-        } catch (LibraryAuthRequiredException ex) {
+        } catch (LibraryAuthRequiredException | ConnectorUnavailableException ex) {
             throw ex;
         } catch (Exception ex) {
             log.warn("library credential login: response parse error", ex);
-            throw new LibraryAuthRequiredException();
+            throw new ConnectorUnavailableException(ex);
         }
     }
 }

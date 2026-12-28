@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -24,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.ssuai.domain.library.connector.LibrarySeatConnector;
 import com.ssuai.domain.library.dto.PyxisSeatInfo;
 import com.ssuai.domain.library.recommendation.LibrarySeatRoomCatalogEntry;
 import com.ssuai.domain.library.recommendation.LibrarySeatRoomCatalogService;
@@ -41,7 +43,7 @@ class LibrarySeatSampleSamplerTests {
         LibrarySamplerSessionManager sessionManager = mock(LibrarySamplerSessionManager.class);
         Clock clock = Clock.fixed(Instant.parse("2026-06-12T10:15:30Z"), ZoneOffset.UTC);
         LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
-                roomCatalogService, roomSeatCache, repository, properties, sessionManager, clock);
+                roomCatalogService, roomSeatCache, mock(LibrarySeatConnector.class), repository, properties, sessionManager, clock);
 
         when(sessionManager.hasCredentials()).thenReturn(false);
         when(roomCatalogService.rooms()).thenReturn(List.of(
@@ -84,6 +86,40 @@ class LibrarySeatSampleSamplerTests {
     }
 
     @Test
+    void closedRoomSeatsAreNotStoredAsAvailable() {
+        LibrarySeatRoomCatalogService roomCatalogService = mock(LibrarySeatRoomCatalogService.class);
+        LibraryRoomSeatCache roomSeatCache = mock(LibraryRoomSeatCache.class);
+        LibrarySeatConnector seatConnector = mock(LibrarySeatConnector.class);
+        LibrarySeatSampleRepository repository = mock(LibrarySeatSampleRepository.class);
+        LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
+                roomCatalogService,
+                roomSeatCache,
+                seatConnector,
+                repository,
+                new LibrarySeatSampleProperties(),
+                mock(LibrarySamplerSessionManager.class),
+                Clock.fixed(Instant.parse("2026-06-12T10:15:30Z"), ZoneOffset.UTC));
+
+        when(roomCatalogService.rooms()).thenReturn(List.of(
+                room("2F", 2, 53, "soongsil-square-on", true),
+                room("6F", 6, 57, "maru-reading", true)));
+        when(roomSeatCache.get(eq(53), isNull())).thenReturn(List.of(seat(5301, "1", "available")));
+        when(roomSeatCache.get(eq(57), isNull())).thenReturn(List.of(
+                seat(5701, "1", "available"),
+                seat(5702, "2", "occupied")));
+        when(seatConnector.fetchClosedRoomIds(null)).thenReturn(Set.of(57));
+
+        sampler.sampleAt(Instant.parse("2026-06-12T10:15:00Z"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LibrarySeatSample>> samples = ArgumentCaptor.forClass((Class) List.class);
+        verify(repository).insertBatch(samples.capture());
+        assertThat(samples.getValue())
+                .extracting(LibrarySeatSample::statusCode)
+                .containsExactly("A", "U", "O");
+    }
+
+    @Test
     void reLogsInOnceAndRetriesRunWhenExistingTokenIsRejected() {
         LibrarySeatRoomCatalogService roomCatalogService = mock(LibrarySeatRoomCatalogService.class);
         LibraryRoomSeatCache roomSeatCache = mock(LibraryRoomSeatCache.class);
@@ -92,6 +128,7 @@ class LibrarySeatSampleSamplerTests {
         LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
                 roomCatalogService,
                 roomSeatCache,
+                mock(LibrarySeatConnector.class),
                 repository,
                 new LibrarySeatSampleProperties(),
                 sessionManager,
@@ -124,6 +161,7 @@ class LibrarySeatSampleSamplerTests {
         LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
                 roomCatalogService,
                 roomSeatCache,
+                mock(LibrarySeatConnector.class),
                 repository,
                 new LibrarySeatSampleProperties(),
                 sessionManager,
@@ -149,6 +187,7 @@ class LibrarySeatSampleSamplerTests {
         LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
                 roomCatalogService,
                 roomSeatCache,
+                mock(LibrarySeatConnector.class),
                 repository,
                 new LibrarySeatSampleProperties(),
                 sessionManager,
@@ -201,7 +240,8 @@ class LibrarySeatSampleSamplerTests {
         LibraryRoomSeatCache roomSeatCache = mock(LibraryRoomSeatCache.class);
         LibrarySamplerSessionManager sessionManager = mock(LibrarySamplerSessionManager.class);
         LibrarySeatSampleSampler sampler = new LibrarySeatSampleSampler(
-                roomCatalogService, roomSeatCache, mock(LibrarySeatSampleRepository.class),
+                roomCatalogService, roomSeatCache, mock(LibrarySeatConnector.class),
+                mock(LibrarySeatSampleRepository.class),
                 new LibrarySeatSampleProperties(), sessionManager,
                 Clock.fixed(Instant.parse("2026-06-12T10:15:30Z"), ZoneOffset.UTC));
         when(sessionManager.hasCredentials()).thenReturn(false);

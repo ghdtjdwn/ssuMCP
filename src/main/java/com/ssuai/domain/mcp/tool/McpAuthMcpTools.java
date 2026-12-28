@@ -23,6 +23,7 @@ import com.ssuai.domain.auth.mcp.dto.McpAuthLogoutResponse;
 import com.ssuai.domain.auth.mcp.dto.McpAuthStartResponse;
 import com.ssuai.domain.auth.mcp.dto.McpAuthStatusResponse;
 import com.ssuai.domain.auth.mcp.dto.McpProviderStatusEntry;
+import com.ssuai.global.access.AccessIdentity;
 
 /**
  * MCP tools for the auth session lifecycle (Task 18 Slice B).
@@ -43,19 +44,22 @@ public class McpAuthMcpTools {
     private final McpAuthHelper mcpAuthHelper;
     private final McpProviderCredentialService credentialService;
     private final McpSessionRevocationService revocationService;
+    private final AccessIdentity accessIdentity;
 
     public McpAuthMcpTools(
             McpAuthService mcpAuthService,
             McpAuthUrlFactory urlFactory,
             McpAuthHelper mcpAuthHelper,
             McpProviderCredentialService credentialService,
-            McpSessionRevocationService revocationService
+            McpSessionRevocationService revocationService,
+            AccessIdentity accessIdentity
     ) {
         this.mcpAuthService = mcpAuthService;
         this.urlFactory = urlFactory;
         this.mcpAuthHelper = mcpAuthHelper;
         this.credentialService = credentialService;
         this.revocationService = revocationService;
+        this.accessIdentity = accessIdentity;
     }
 
     @Tool(
@@ -194,6 +198,7 @@ public class McpAuthMcpTools {
         }
         McpAuthSession session = resolution.session();
 
+        cacheStudentForLogoutEvent(session);
         revocationService.revokeProvider(session, providerType);
         log.debug("logout_provider session={} provider={}", session.id().fingerprint(), providerType);
         return McpAuthLogoutResponse.providerLogout(session.id().value(), providerType.name());
@@ -214,9 +219,15 @@ public class McpAuthMcpTools {
         }
         McpAuthSession session = resolution.session();
 
+        cacheStudentForLogoutEvent(session);
         revocationService.revokeAll(session);
         log.debug("logout_all session={}", session.id().fingerprint());
         return McpAuthLogoutResponse.allLogout(session.id().value());
+    }
+
+    /** The access events are written after the tool returns, when the revoked session no longer names its student. */
+    private void cacheStudentForLogoutEvent(McpAuthSession session) {
+        accessIdentity.mcpStudentId(session.id().value(), null);
     }
 
     private static McpProviderType parseProvider(String provider) {

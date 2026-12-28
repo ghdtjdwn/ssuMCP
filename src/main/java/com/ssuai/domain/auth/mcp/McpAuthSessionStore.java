@@ -139,6 +139,8 @@ public class McpAuthSessionStore {
             return false;
         }
         Instant now = clock.instant();
+        // An expired row still holds its transport id in the unique index.
+        repository.deleteExpiredByTransportId(transportId, now);
         Optional<McpSessionEntity> target = repository.findActiveByIdForUpdate(id.value(), now);
         if (target.isEmpty()) {
             return false;

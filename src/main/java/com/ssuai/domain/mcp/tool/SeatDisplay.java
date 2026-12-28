@@ -16,8 +16,6 @@ import com.ssuai.domain.library.service.LibraryAvailableSeatsService.LiveSeatLoc
  */
 final class SeatDisplay {
 
-    private static final int GRADUATE_ROOM_ID = 58;
-
     private SeatDisplay() {
     }
 
@@ -64,7 +62,7 @@ final class SeatDisplay {
     }
 
     static String graduateOnlyWarning(LiveSeatLocation seat) {
-        if (seat.roomId() != GRADUATE_ROOM_ID) {
+        if (seat.roomId() != LibraryAvailableSeatsService.GRADUATE_ROOM_ID) {
             return "";
         }
         return " 주의: 이 좌석은 대학원 전용 열람실입니다. 학부생은 이용 자격이 없을 수 있으니 확인 후 진행하세요.";
