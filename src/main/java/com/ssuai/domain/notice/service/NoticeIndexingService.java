@@ -1,5 +1,6 @@
 package com.ssuai.domain.notice.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -38,6 +39,7 @@ public class NoticeIndexingService {
             "학사", "장학", "국제교류", "외국인유학생",
             "채용", "비교과·행사", "교원채용", "교직", "봉사", "기타");
     private static final int MAX_PAGES_PER_CATEGORY = 3;
+    private static final Duration OPEN_STATUS_MAX_AGE = Duration.ofDays(1);
     private static final int PAGE_SIZE = 20;
 
     private final NoticeConnector connector;
@@ -64,7 +66,12 @@ public class NoticeIndexingService {
 
     private int crawlCategory(String category) {
         int count = 0;
-        for (int page = 1; page <= MAX_PAGES_PER_CATEGORY; page++) {
+        // Notices still marked open below the first pages are re-read once a day, or they would
+        // stay open in search results forever.
+        Instant staleBefore = Instant.now().minus(OPEN_STATUS_MAX_AGE);
+        LocalDate oldestStale = repository.findOldestUnrefreshedOpenDate(category, staleBefore).orElse(null);
+        boolean passedStale = false;
+        for (int page = 1; page <= (oldestStale == null ? MAX_PAGES_PER_CATEGORY : NoticeService.MAX_LIVE_PAGE); page++) {
             NoticeListResponse response;
             try {
                 response = connector.fetchNotices(category, page);
@@ -77,9 +84,19 @@ public class NoticeIndexingService {
                     count++;
                 }
             }
-            if (page >= response.totalPages() || response.items().isEmpty()) {
+            if (response.items().isEmpty()) {
                 break;
             }
+            // Pinned notices sit on top, so the last row is the oldest one in listing order.
+            LocalDate lastDate = parseDate(response.items().getLast().date());
+            passedStale = oldestStale != null && lastDate != null && lastDate.isBefore(oldestStale);
+            if (page >= response.totalPages() || (passedStale && page >= MAX_PAGES_PER_CATEGORY)) {
+                break;
+            }
+        }
+        if (passedStale) {
+            // The crawl went past these notices without meeting them, so their status is unknown now.
+            repository.clearUnrefreshedOpenStatus(category, staleBefore);
         }
         return count;
     }

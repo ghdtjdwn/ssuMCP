@@ -55,6 +55,18 @@ class NoticeIndexRepositoryTests {
     }
 
     @Test
+    void onlyOpenNoticesOfTheCategoryThatNoCrawlRefreshedLoseTheirStatus() {
+        assertThat(repository.findOldestUnrefreshedOpenDate("장학", Instant.EPOCH)).isEmpty();
+        Instant later = Instant.now().plusSeconds(60);
+        assertThat(repository.findOldestUnrefreshedOpenDate("장학", later)).contains(LocalDate.of(2026, 5, 20));
+
+        assertThat(repository.clearUnrefreshedOpenStatus("장학", later)).isEqualTo(1);
+
+        assertThat(repository.findOldestUnrefreshedOpenDate("장학", later)).isEmpty();
+        assertThat(repository.findOldestUnrefreshedOpenDate("학사", later)).contains(LocalDate.of(2026, 5, 18));
+    }
+
+    @Test
     void searchByKeywordReturnsMatches() {
         Page<NoticeIndexEntry> result = repository.search("장학금", "", PageRequest.of(0, 20));
 

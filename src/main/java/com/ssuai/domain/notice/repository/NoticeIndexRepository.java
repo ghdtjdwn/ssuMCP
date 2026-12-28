@@ -1,7 +1,11 @@
 package com.ssuai.domain.notice.repository;
 
+import java.time.LocalDate;
+import java.time.Instant;
 import java.util.Optional;
 
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -30,4 +34,16 @@ public interface NoticeIndexRepository extends JpaRepository<NoticeIndexEntry, L
             @Param("keyword") String keyword,
             @Param("category") String category,
             Pageable pageable);
+
+    /** Posting date of the oldest notice still marked open that no crawl has refreshed since {@code before}. */
+    @Query("SELECT MIN(n.postedDate) FROM NoticeIndexEntry n WHERE n.category = :category "
+            + "AND n.status = '진행' AND n.indexedAt < :before")
+    Optional<LocalDate> findOldestUnrefreshedOpenDate(
+            @Param("category") String category, @Param("before") Instant before);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE NoticeIndexEntry n SET n.status = '' WHERE n.category = :category "
+            + "AND n.status = '진행' AND n.postedDate IS NOT NULL AND n.indexedAt < :before")
+    int clearUnrefreshedOpenStatus(@Param("category") String category, @Param("before") Instant before);
 }
