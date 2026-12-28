@@ -62,7 +62,7 @@ public class LmsDashboardService {
                         .toList();
 
         // 3. Running and upcoming academic calendar events (next 60 days)
-        List<AcademicCalendarEvent> calendarEvents = fetchUpcomingCalendarEvents();
+        List<AcademicCalendarEvent> calendarEvents = fetchUpcomingCalendarEvents(LocalDate.now(ZoneId.of("Asia/Seoul")));
 
         // 4. Active notices
         var noticeResponse = noticeService.getActiveNotices(null, null);
@@ -81,26 +81,17 @@ public class LmsDashboardService {
     }
 
     // Helper — fetches academic calendar events running now or starting in the next 60 days
-    private List<AcademicCalendarEvent> fetchUpcomingCalendarEvents() {
-        ZoneId seoulZone = ZoneId.of("Asia/Seoul");
-        LocalDate today = LocalDate.now(seoulZone);
+    List<AcademicCalendarEvent> fetchUpcomingCalendarEvents(LocalDate today) {
         LocalDate sixtyDaysLater = today.plusDays(60);
 
         List<AcademicCalendarEvent> events = new ArrayList<>();
-        try {
-            List<AcademicCalendarEvent> currentYearEvents = academicCalendarService.getCalendar(today.getYear());
-            if (currentYearEvents != null) {
-                events.addAll(currentYearEvents);
-            }
-        } catch (Exception e) {
-            // Ignore connector failure for resilience
-        }
-
-        if (sixtyDaysLater.getYear() > today.getYear()) {
+        // Each year's calendar holds the events that start in it, so early in the year the last one
+        // still has ranges that are running, such as the grade appeal period of the second semester.
+        for (int year = today.minusDays(60).getYear(); year <= sixtyDaysLater.getYear(); year++) {
             try {
-                List<AcademicCalendarEvent> nextYearEvents = academicCalendarService.getCalendar(sixtyDaysLater.getYear());
-                if (nextYearEvents != null) {
-                    events.addAll(nextYearEvents);
+                List<AcademicCalendarEvent> yearEvents = academicCalendarService.getCalendar(year);
+                if (yearEvents != null) {
+                    events.addAll(yearEvents);
                 }
             } catch (Exception e) {
                 // Ignore connector failure for resilience
@@ -108,6 +99,7 @@ public class LmsDashboardService {
         }
 
         return events.stream()
+                .distinct()
                 .filter(event -> {
                     if (event.date() == null || event.date().isBlank()) {
                         return false;

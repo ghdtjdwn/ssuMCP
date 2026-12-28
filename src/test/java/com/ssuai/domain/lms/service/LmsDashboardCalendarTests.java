@@ -39,6 +39,24 @@ class LmsDashboardCalendarTests {
                 .containsExactly("진행 중", "내일");
     }
 
+    @Test
+    void rangeThatStartedLastYearStaysInJanuary() {
+        AcademicCalendarService yearly = mock(AcademicCalendarService.class);
+        AcademicCalendarEvent appeals =
+                event(LocalDate.of(2026, 12, 28), LocalDate.of(2027, 1, 3), "성적 이의 신청 처리 기간");
+        when(yearly.getCalendar(2026)).thenReturn(List.of(appeals));
+        when(yearly.getCalendar(2027)).thenReturn(List.of(event(LocalDate.of(2027, 1, 5), null, "새해 일정")));
+        var service = new LmsDashboardService(
+                mock(LmsAssignmentsService.class), yearly, mock(NoticeService.class));
+
+        assertThat(service.fetchUpcomingCalendarEvents(LocalDate.of(2027, 1, 1)))
+                .extracting(AcademicCalendarEvent::event)
+                .containsExactly("성적 이의 신청 처리 기간", "새해 일정");
+        assertThat(service.fetchUpcomingCalendarEvents(LocalDate.of(2027, 1, 4)))
+                .extracting(AcademicCalendarEvent::event)
+                .containsExactly("새해 일정");
+    }
+
     private static AcademicCalendarEvent event(LocalDate start, LocalDate end, String name) {
         return new AcademicCalendarEvent(start.toString(), end == null ? null : end.toString(), name, "");
     }
