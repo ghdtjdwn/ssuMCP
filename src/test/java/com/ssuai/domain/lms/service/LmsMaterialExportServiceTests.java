@@ -271,6 +271,29 @@ class LmsMaterialExportServiceTests {
     }
 
     @Test
+    void exportAll_leavesOutAFileOverThePerFileCapAndKeepsTheRest() {
+        LmsCourse course = new LmsCourse(1L, "Math", "MATH101", 100L);
+        when(assignmentsService.fetchTerms(STUDENT_ID))
+                .thenReturn(List.of(new LmsTermItem(100L, "Term Label", null, null, true)));
+        when(connector.fetchCourses(STUDENT_ID, COOKIES, 100L)).thenReturn(List.of(course));
+        when(connector.fetchMaterials(
+                eq(STUDENT_ID), eq(COOKIES), eq(course), any(LmsMaterialEnrichmentBudget.class)))
+                .thenReturn(List.of(
+                        new LmsMaterial("big", 1L, "Math", "big.pdf", "pdf", 31L, "Week 1", "Lecture 1"),
+                        new LmsMaterial("limit", 1L, "Math", "limit.pdf", "pdf", 30L, "Week 1", "Lecture 2")));
+        properties.setMaxBytesPerFile(30L);
+
+        LmsExportPrepareResponse resp = service.exportAll(STUDENT_ID, 100L);
+
+        assertThat(resp.fileCount()).isEqualTo(1);
+        assertThat(resp.totalBytes()).isEqualTo(30L);
+        assertThat(resp.excluded()).singleElement().satisfies(excluded -> {
+            assertThat(excluded.contentId()).isEqualTo("big");
+            assertThat(excluded.reason()).isEqualTo("한도 초과");
+        });
+    }
+
+    @Test
     void exportAll_createsPendingActionWithCorrectType() {
         // Given
         LmsCourse course1 = new LmsCourse(1L, "Math", "MATH101", 100L);
