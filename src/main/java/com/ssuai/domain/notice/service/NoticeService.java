@@ -27,6 +27,8 @@ import com.ssuai.domain.notice.repository.NoticeIndexRepository;
 import com.ssuai.global.cache.SingleFlightCache;
 import com.ssuai.global.exception.ConnectorException;
 import com.ssuai.global.exception.ConnectorRateLimitedException;
+import com.ssuai.global.exception.ConnectorTimeoutException;
+import com.ssuai.global.exception.ConnectorUnavailableException;
 
 @Service
 public class NoticeService {
@@ -35,6 +37,8 @@ public class NoticeService {
 
     static final int MAX_KEYWORD_LENGTH = 64;
     private static final int INDEX_PAGE_SIZE = 20;
+    static final String SAVED_LIST_NOTE =
+            "학교 공지 사이트가 응답하지 않아 저장해 둔 목록을 보여드려요. 가장 최근 공지는 빠져 있을 수 있어요.";
     private static final List<String> ALLOWED_CATEGORIES = List.of(
             "학사", "장학", "국제교류", "외국인유학생", "채용", "비교과·행사",
             "교원채용", "교직", "봉사", "기타");
@@ -89,9 +93,19 @@ public class NoticeService {
     public NoticeListResponse getRecentNotices(String category, Integer page) {
         int effectivePage = requireLivePage(page);
         String cat = normalizeCategory(category);
-        return cache.get(
-                NoticeListCache.Key.forList(cat, effectivePage),
-                () -> live(() -> connector.fetchNotices(cat, effectivePage)));
+        try {
+            return cache.get(
+                    NoticeListCache.Key.forList(cat, effectivePage),
+                    () -> live(() -> connector.fetchNotices(cat, effectivePage)));
+        } catch (ConnectorTimeoutException | ConnectorUnavailableException siteDown) {
+            NoticeListResponse saved = searchFromIndex("", cat, effectivePage);
+            if (saved.empty()) {
+                throw siteDown;
+            }
+            log.info("event=notice_list_from_index page={}", effectivePage);
+            return new NoticeListResponse(
+                    saved.items(), saved.currentPage(), saved.totalPages(), false, SAVED_LIST_NOTE);
+        }
     }
 
     public NoticeListResponse searchNotices(String keyword, String category, Integer page) {
@@ -203,7 +217,9 @@ public class NoticeService {
         List<Notice> active = all.items().stream()
                 .filter(notice -> "진행".equals(notice.status()))
                 .toList();
-        return NoticeListResponse.of(active, all.currentPage(), all.totalPages());
+        NoticeListResponse response = NoticeListResponse.of(active, all.currentPage(), all.totalPages());
+        return all.note() == null ? response : new NoticeListResponse(
+                active, all.currentPage(), all.totalPages(), active.isEmpty(), all.note());
     }
 
     public NoticeListResponse getDepartmentNotices(String department, Integer page) {

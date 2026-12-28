@@ -37,8 +37,10 @@ import com.ssuai.domain.notice.dto.NoticeCategoriesResponse;
 import com.ssuai.domain.notice.dto.NoticeDetailResponse;
 import com.ssuai.domain.notice.dto.Notice;
 import com.ssuai.domain.notice.dto.NoticeListResponse;
+import com.ssuai.domain.notice.entity.NoticeIndexEntry;
 import com.ssuai.domain.notice.repository.NoticeIndexRepository;
 import com.ssuai.global.exception.ConnectorParseException;
+import com.ssuai.global.exception.ConnectorTimeoutException;
 import com.ssuai.global.exception.ConnectorUnavailableException;
 
 @ExtendWith(MockitoExtension.class)
@@ -427,5 +429,26 @@ class NoticeServiceTests {
         public Instant instant() {
             return now;
         }
+    }
+
+    @Test
+    void recentNoticesComeFromTheSavedIndexWhileTheSchoolSiteIsDown() {
+        NoticeConnector down = mock(NoticeConnector.class);
+        when(down.fetchNotices(any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenThrow(new ConnectorTimeoutException(new java.net.SocketTimeoutException()));
+        NoticeService outage = new NoticeService(down, new MockDepartmentNoticeConnector(),
+                new NoticeListCache(Duration.ofMinutes(5), Clock.systemUTC(), 500), noticeIndexRepository);
+        NoticeIndexEntry saved = new NoticeIndexEntry("학사", "저장된 공지", "https://scatch.ssu.ac.kr/a",
+                java.time.LocalDate.of(2026, 12, 18), "학사팀", "완료", Instant.EPOCH);
+        when(noticeIndexRepository.search(any(), any(), any())).thenReturn(new PageImpl<>(List.of(saved)));
+
+        NoticeListResponse recent = outage.getRecentNotices(null, 1);
+        assertThat(recent.items()).extracting(Notice::title).containsExactly("저장된 공지");
+        assertThat(recent.note()).isEqualTo(NoticeService.SAVED_LIST_NOTE);
+        // No matching saved notice must not read as "there are none".
+        assertThat(outage.getActiveNotices(null, 1).note()).isEqualTo(NoticeService.SAVED_LIST_NOTE);
+
+        when(noticeIndexRepository.search(any(), any(), any())).thenReturn(new PageImpl<>(List.of()));
+        assertThatThrownBy(() -> outage.getRecentNotices(null, 1)).isInstanceOf(ConnectorTimeoutException.class);
     }
 }
