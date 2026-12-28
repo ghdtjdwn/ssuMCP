@@ -83,7 +83,7 @@
             "name": "중앙도서관",
             "volume": "005.133P9 천6921파생",
             "cState": "대출중",
-            "cStateCode": "LOAN",
+            "cStateCode": "CHARGE",
             "hasItem": true
           }
         ],

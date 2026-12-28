@@ -125,7 +125,7 @@ class RealLibraryBookConnectorTests {
 
         LibraryBookSearchResponse response = connector.search("파이썬", 0, 4);
 
-        // (새내기) 파이썬 — cStateCode = LOAN
+        // (새내기) 파이썬 — cStateCode = CHARGE
         assertThat(response.items().get(2).status()).isEqualTo(BookStatus.CHECKED_OUT);
     }
 
