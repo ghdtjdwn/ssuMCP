@@ -1,5 +1,7 @@
 package com.ssuai.domain.lms.connector;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +23,7 @@ public class RealLmsCanvasConnector implements LmsCanvasConnector {
 
     private static final int PAGE_SIZE = 50;
     private static final int MAX_PAGES = 2;
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final LmsSsoProperties properties;
     private final ObjectMapper objectMapper;
@@ -63,6 +66,8 @@ public class RealLmsCanvasConnector implements LmsCanvasConnector {
             url.append("&context_codes[]=course_").append(courseId);
         }
         url.append("&start_date=").append(startDate);
+        // Without end_date Canvas stops at start_date + 28 days and silently drops the newest announcements.
+        url.append("&end_date=").append(LocalDate.now(KST).plusDays(1));
         JsonNode body = http(cookies, url.toString()).getCanvasJson(url.toString(), MAX_RESPONSE_BYTES).body();
         List<CanvasAnnouncement> result = new ArrayList<>();
         if (body.isArray()) {

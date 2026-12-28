@@ -340,6 +340,19 @@ public class LibraryReservationIntentTransactions {
     public LibraryReservationIntentView failRace(Long intentId, Long seatId, String message) {
         LibraryReservationIntent intent = lock(intentId);
         intent.failRace(clock.instant(), message);
+        return recordRaceLost(intent, seatId, message);
+    }
+
+    /** Same outcome as {@link #failRace} for the user and the audit, but never blocks the seat itself. */
+    @Transactional
+    public LibraryReservationIntentView failSuppressed(Long intentId, Long seatId, String message) {
+        LibraryReservationIntent intent = lock(intentId);
+        intent.failSuppressed(clock.instant(), message);
+        return recordRaceLost(intent, seatId, message);
+    }
+
+    private LibraryReservationIntentView recordRaceLost(
+            LibraryReservationIntent intent, Long seatId, String message) {
         append(intent, LibraryReservationIntentEventType.SEAT_FOUND, "Seat " + seatId + " was claimable.");
         append(intent, LibraryReservationIntentEventType.RESERVATION_FAILED, message);
         metrics.countTransition(intent.getStatus(), intent.getOutcomeCode());

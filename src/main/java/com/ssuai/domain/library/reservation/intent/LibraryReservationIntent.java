@@ -257,6 +257,11 @@ public class LibraryReservationIntent {
         complete(LibraryReservationIntentStatus.FAILED_RACE, "FAILED_RACE", message, now);
     }
 
+    /** Refused locally without a library call; the distinct code keeps it from suppressing later attempts. */
+    public void failSuppressed(Instant now, String message) {
+        complete(LibraryReservationIntentStatus.FAILED_RACE, "FAILED_RACE_LOCAL", message, now);
+    }
+
     public void failAuth(Instant now, String message) {
         complete(LibraryReservationIntentStatus.FAILED_AUTH, "FAILED_AUTH", message, now);
     }

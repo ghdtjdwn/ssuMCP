@@ -51,6 +51,8 @@ import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentStatu
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentTransactions;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationIntentView;
 import com.ssuai.domain.library.reservation.intent.LibraryReservationRegistrationResult;
+import com.ssuai.global.exception.ConnectorTimeoutException;
+import com.ssuai.global.exception.LibrarySeatNotAvailableException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @ActiveProfiles("test")
@@ -320,6 +322,72 @@ class LibraryReservationWebControllerTests {
                 .andExpect(jsonPath("$.data.status").value("FAILED_UPSTREAM"));
 
         verify(actionService).completeAction(eq(claimed), eq(ActionService.OUTCOME_PARTIAL_FAILURE), anyString());
+    }
+
+    @Test
+    void confirmSwap_newSeatReserveLostItsAnswerButWasApplied_returnsSuccessWithoutCompensating() throws Exception {
+        ActionAudit claimed = confirmedSwapWhoseNewSeatReserveFails(new ConnectorTimeoutException());
+        when(reservationConnector.getCurrentCharge(TOKEN)).thenReturn(Optional.of(
+                new LibraryReservationResult(222L, "6F", "B2", "10:00", "18:00", 57, 3179L)));
+
+        mockMvc.perform(post("/api/library/reservations/confirm").cookie(LIBRARY_COOKIE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCESS"));
+
+        verify(reservationConnector, never()).reserve(TOKEN, new LibraryReservationRequest(3000L));
+        verify(actionService).completeAction(eq(claimed), eq(ActionService.OUTCOME_SUCCESS), anyString());
+    }
+
+    @Test
+    void confirmSwap_currentSeatCannotBeRead_reportsUnconfirmedInsteadOfNoSeat() throws Exception {
+        ActionAudit claimed = confirmedSwapWhoseNewSeatReserveFails(new ConnectorTimeoutException());
+        when(reservationConnector.getCurrentCharge(TOKEN)).thenThrow(new ConnectorTimeoutException());
+
+        assertSwapUnconfirmed(claimed);
+    }
+
+    @Test
+    void confirmSwap_anotherSeatIsHeld_reportsUnconfirmedWithoutWritingAgain() throws Exception {
+        ActionAudit claimed = confirmedSwapWhoseNewSeatReserveFails(new ConnectorTimeoutException());
+        when(reservationConnector.getCurrentCharge(TOKEN)).thenReturn(Optional.of(
+                new LibraryReservationResult(333L, "6F", "C3", "10:00", "18:00", 57, 4000L)));
+
+        assertSwapUnconfirmed(claimed);
+    }
+
+    @Test
+    void confirmSwap_newSeatTaken_compensatesWithoutReadingTheCurrentSeat() throws Exception {
+        ActionAudit claimed = confirmedSwapWhoseNewSeatReserveFails(new LibrarySeatNotAvailableException("occupied"));
+        when(reservationConnector.reserve(TOKEN, new LibraryReservationRequest(3000L)))
+                .thenReturn(new LibraryReservationResult(111L, "6F", "A1", "10:00", "18:00", 57, 3000L));
+
+        mockMvc.perform(post("/api/library/reservations/confirm").cookie(LIBRARY_COOKIE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED_RACE"));
+
+        verify(reservationConnector, never()).getCurrentCharge(anyString());
+        verify(actionService).completeAction(eq(claimed), eq(ActionService.OUTCOME_FAILURE_RACE), anyString());
+    }
+
+    private ActionAudit confirmedSwapWhoseNewSeatReserveFails(RuntimeException failure) {
+        ActionAudit pending = pendingAction("LIBRARY_SEAT_SWAP");
+        ActionAudit claimed = pendingAction("LIBRARY_SEAT_SWAP");
+        when(actionService.findPendingAction(anyString())).thenReturn(Optional.of(pending));
+        when(actionService.isExpired(pending)).thenReturn(false);
+        when(actionService.claimPendingAction(anyString())).thenReturn(claimed);
+        when(actionService.payload(claimed, LibrarySwapRequest.class))
+                .thenReturn(new LibrarySwapRequest(999L, 3179L, 57, 3000L));
+        when(reservationConnector.reserve(TOKEN, new LibraryReservationRequest(3179L))).thenThrow(failure);
+        return claimed;
+    }
+
+    private void assertSwapUnconfirmed(ActionAudit claimed) throws Exception {
+        mockMvc.perform(post("/api/library/reservations/confirm").cookie(LIBRARY_COOKIE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("TIMEOUT"));
+
+        verify(reservationConnector, never()).reserve(TOKEN, new LibraryReservationRequest(3000L));
+        verify(actionService).completeAction(eq(claimed), eq(ActionService.OUTCOME_TIMEOUT), anyString());
     }
 
     @Test

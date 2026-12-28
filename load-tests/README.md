@@ -91,7 +91,8 @@ docker exec -it ssumcp-loadtest-postgres-1 psql -U ssuai -d ssuai -c `
 
 기대값 (same-seat 모드, SESSIONS=100): `SUCCESS/SUCCESS` 1건, `FAILED/FAILURE_RACE` 99건,
 중간 상태(EXECUTING/PENDING, REQUESTED/RESERVING) 잔류 0건. intent 테이블도
-`SUCCEEDED/SUCCESS` 1건, `FAILED_RACE/FAILED_RACE` 99건이어야 한다.
+`SUCCEEDED/SUCCESS` 1건, `FAILED_RACE` 99건이어야 한다. 이 99건의 `outcome_code`는 `FAILED_RACE` 또는
+`FAILED_RACE_LOCAL`(최근 같은 좌석 시도 때문에 도서관 호출 없이 거절)이다.
 
 ### 6. Grafana
 

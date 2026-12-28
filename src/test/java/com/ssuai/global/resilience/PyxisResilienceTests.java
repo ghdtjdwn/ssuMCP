@@ -55,6 +55,23 @@ class PyxisResilienceTests {
     }
 
     @Test
+    void writePermitWaitOutlastsTheOneSecondWindowSoASwapCanReserveAfterItsDischarge() throws Exception {
+        assertThat(new PyxisResilienceProperties().getWriteTimeout()).isGreaterThan(Duration.ofSeconds(1));
+        assertThat(java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/application.yml")))
+                .contains("write-timeout: ${SSUAI_PYXIS_WRITE_TIMEOUT:1200ms}");
+    }
+
+    @Test
+    void consecutiveWritesWaitForTheNextWindowInsteadOfBeingRefused() {
+        // Local limiter only (no Redis): 2 writes/s, so the third and fourth need the next window.
+        PyxisResilience resilience = newResilience();
+
+        for (int i = 0; i < 4; i++) {
+            assertThat(resilience.write("user", () -> "ok")).isEqualTo("ok");
+        }
+    }
+
+    @Test
     void readRetriesTransientFailuresThenSucceeds() {
         PyxisResilience resilience = newResilience();
         AtomicInteger calls = new AtomicInteger();

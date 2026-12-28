@@ -124,7 +124,8 @@ class RealLmsCanvasConnectorTests {
             assertThat(a.toString()).doesNotContain("홍교수");
         });
         assertThat(server.takeRequest().getPath())
-                .contains("context_codes[]=course_7").contains("context_codes[]=course_8").contains("start_date=2026-11-01");
+                .contains("context_codes[]=course_7").contains("context_codes[]=course_8").contains("start_date=2026-11-01")
+                .contains("end_date=" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).plusDays(1));
     }
 
     @Test

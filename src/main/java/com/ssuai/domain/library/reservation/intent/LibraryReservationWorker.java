@@ -205,8 +205,14 @@ public class LibraryReservationWorker {
 
     private void processSeatGroup(Long seatId, List<ReadyIntent> intents) {
         if (transactions.hasActiveCompletedImmediateAttemptForSeat(seatId)) {
-            intents.forEach(intent -> seatLost(intent, seatId,
-                    "Another recent immediate reservation intent already resolved this seat."));
+            String reason = "Another recent immediate reservation intent already resolved this seat.";
+            for (ReadyIntent intent : intents) {
+                if (intent.intent().isImmediateReservation()) {
+                    transactions.failSuppressed(intent.intentId(), seatId, reason);
+                } else {
+                    seatLost(intent, seatId, reason);
+                }
+            }
             return;
         }
         ReadyIntent winner = intents.get(0);

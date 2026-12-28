@@ -58,7 +58,7 @@ Proxy Protocol(TCP 레벨에서 원본 클라이언트 IP를 전달)도 검토�
 
 **확인 순서 자체가 설계 결정이다 — per-user를 반드시 먼저 본다.** 반대로 cluster permit을 먼저 획득하면, fairness cap에 걸려 거부될 사용자의 매 시도가 이미 공유 budget에서 permit 하나를 소모한 뒤다 — 즉 탐욕적인 사용자 1명이 "거부당하면서도" 초당 요청을 퍼붓는 것만으로 학교 보호 예산 전체를 고갈시켜, fairness cap의 존재 이유가 무력화된다. per-user를 먼저 보면 fairness 거부는 그 사용자 자신의 예산만 낭비하고 cluster budget은 다른 사용자를 위해 온전히 남는다. 반대 방향의 낭비(per-user permit을 소모한 뒤 cluster가 거부)는 그 낭비가 해당 사용자 본인에게만 돌아가므로 수용 가능하다 — 두 낭비 방향 중 "공유 자원을 지키는" 쪽을 택한 것이다. 회귀 방지 테스트: `perUserFairnessCapDeniesEvenWhenClusterCapHasRoom`이 fairness 거부 시 cluster 리미터의 `tryAcquire`가 **한 번도 호출되지 않음**을 Mockito verify로 고정한다.
 
-두 캡 모두 `RRateLimiter.tryAcquire(1, timeout)`을 쓰고, `timeout`은 기존 Resilience4j 설정과 동일한 값(read 500ms/write 200ms)이다. 거부되면 기존 로컬 리미터가 던지던 것과 **동일한 클래스**(`RequestNotPermitted.createRequestNotPermitted(...)`)를 던진다 — `GlobalExceptionHandler`에 이 예외 전용 핸들러가 없어 그대로 generic 500 경로로 떨어지는 것도 기존과 동일하다. 요구사항대로 "무엇이 실패했을 때 벌어지는 일"은 손대지 않고 카운터의 범위(scope)만 바꿨다.
+두 캡 모두 `RRateLimiter.tryAcquire(1, timeout)`을 쓰고, `timeout`은 기존 Resilience4j 설정과 동일한 값(read 500ms/write 200ms)이다(2026-12-28부터 write는 1200ms. 좌석 변경은 반납 직후 예약하므로, 대기가 사용자당 1초 창보다 짧으면 두 번째 쓰기가 거절되어 좌석을 잃는다). 거부되면 기존 로컬 리미터가 던지던 것과 **동일한 클래스**(`RequestNotPermitted.createRequestNotPermitted(...)`)를 던진다 — `GlobalExceptionHandler`에 이 예외 전용 핸들러가 없어 그대로 generic 500 경로로 떨어지는 것도 기존과 동일하다. 요구사항대로 "무엇이 실패했을 때 벌어지는 일"은 손대지 않고 카운터의 범위(scope)만 바꿨다.
 
 **`ClientIpResolver`**: `trustedProxyCount`(기본 1, `ssuai.ratelimit.trusted-proxy-count`)만큼 우측에서 위치를 계산해 사용. Vercel이 앞단에 추가되는 라우트는 2로 설정.
 

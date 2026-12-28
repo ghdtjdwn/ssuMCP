@@ -226,13 +226,15 @@ public class LmsMaterialExportService {
         List<LmsMaterial> acceptedSelections = new ArrayList<>();
         int maxFiles = properties.getMaxFilesPerExport();
         long maxBytes = properties.getMaxBytesPerExport();
+        long maxFileBytes = properties.getMaxBytesPerFile();
 
         int accumulatedCount = 0;
         long accumulatedBytes = 0;
 
         for (LmsMaterial material : sortedSelections) {
             long size = material.sizeBytes() != null ? material.sizeBytes() : 0;
-            if (accumulatedCount + 1 <= maxFiles && accumulatedBytes + size <= maxBytes) {
+            // The build worker fails the whole job on a file over the per-file cap, so leave it out here.
+            if (size <= maxFileBytes && accumulatedCount + 1 <= maxFiles && accumulatedBytes + size <= maxBytes) {
                 acceptedSelections.add(material);
                 accumulatedCount++;
                 accumulatedBytes += size;

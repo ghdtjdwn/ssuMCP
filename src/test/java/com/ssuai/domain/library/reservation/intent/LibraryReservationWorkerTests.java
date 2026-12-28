@@ -570,9 +570,9 @@ class LibraryReservationWorkerTests {
         worker.poll();
 
         verify(connector, never()).reserve(any(), any());
-        verify(transactions).failRace(
+        verify(transactions).failSuppressed(
                 1L, SEAT_ID, "Another recent immediate reservation intent already resolved this seat.");
-        verify(transactions).failRace(
+        verify(transactions).failSuppressed(
                 2L, SEAT_ID, "Another recent immediate reservation intent already resolved this seat.");
     }
 

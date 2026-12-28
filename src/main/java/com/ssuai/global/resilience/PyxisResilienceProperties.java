@@ -36,7 +36,8 @@ public class PyxisResilienceProperties {
     private int readClusterLimitPerSecond = 20;
     private Duration readTimeout = Duration.ofMillis(500);
     private int writeClusterLimitPerSecond = 2;
-    private Duration writeTimeout = Duration.ofMillis(200);
+    /** Longer than the 1s write window, so the reserve that follows a swap's discharge waits instead of failing. */
+    private Duration writeTimeout = Duration.ofMillis(1_200);
     private int perUserReadLimitPerSecond = 8;
     private int perUserWriteLimitPerSecond = 1;
     private long retryAfterCapMs = 2_000;

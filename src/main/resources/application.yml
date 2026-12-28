@@ -275,7 +275,9 @@ ssuai:
       read-cluster-limit-per-second: ${SSUAI_PYXIS_READ_CLUSTER_LIMIT_PER_SECOND:20}
       read-timeout: ${SSUAI_PYXIS_READ_TIMEOUT:500ms}
       write-cluster-limit-per-second: ${SSUAI_PYXIS_WRITE_CLUSTER_LIMIT_PER_SECOND:2}
-      write-timeout: ${SSUAI_PYXIS_WRITE_TIMEOUT:200ms}
+      # Must exceed the 1s per-user write window: a seat swap reserves right after its
+      # discharge, and a refusal there would leave the user without a seat.
+      write-timeout: ${SSUAI_PYXIS_WRITE_TIMEOUT:1200ms}
       per-user-read-limit-per-second: ${SSUAI_PYXIS_PER_USER_READ_LIMIT_PER_SECOND:8}
       per-user-write-limit-per-second: ${SSUAI_PYXIS_PER_USER_WRITE_LIMIT_PER_SECOND:1}
       retry-after-cap-ms: ${SSUAI_PYXIS_RETRY_AFTER_CAP_MS:2000}
