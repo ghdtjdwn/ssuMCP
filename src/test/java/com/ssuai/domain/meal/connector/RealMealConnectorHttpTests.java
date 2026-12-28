@@ -268,8 +268,8 @@ class RealMealConnectorHttpTests {
                                 <td class="menu_list">쌀밥<br>미역국</td>
                             </tr>
                             <tr>
-                                <td class="menu_nm">석식1</td>
-                                <td class="menu_list">오늘은 쉽니다.</td>
+                                <td class="menu_nm">중식4</td>
+                                <td class="menu_list">방학 기간에는 웰빙코너를 운영하지 않습니다.</td>
                             </tr>
                         </table>
                         """)
@@ -288,7 +288,8 @@ class RealMealConnectorHttpTests {
                 .singleElement()
                 .satisfies(closure -> {
                     assertThat(closure.restaurant()).isEqualTo("학생식당");
-                    assertThat(closure.reason()).isEqualTo("오늘은 쉽니다.");
+                    assertThat(closure.reason()).isEqualTo("중식4: 방학 기간에는 웰빙코너를 운영하지 않습니다.");
+                    assertThat(closure.type()).isEqualTo(MealClosureType.NO_MENU);
                 });
     }
 
