@@ -62,6 +62,7 @@ class RealNoticeConnector implements NoticeConnector {
     static final String CATEGORY_LABEL_SELECTOR = "span.label";
     static final String DEPARTMENT_SELECTOR = "div.notice_col4";
     static final String PAGINATION_SELECTOR = "nav.board-pagination a.page-numbers";
+    private static final Pattern PAGE_PATH = Pattern.compile("/page/(\\d{1,9})/");
     static final String DETAIL_BODY_SELECTOR = "div.bg-white > hr + div";
     static final String DETAIL_TITLE_SELECTOR = "div.bg-white.p-4.mb-5 > h1";
     static final String DETAIL_DATE_SELECTOR =
@@ -317,6 +318,14 @@ class RealNoticeConnector implements NoticeConnector {
                 }
             } catch (NumberFormatException ignored) {
                 // skip
+            }
+        }
+        // Only ten page numbers are shown at a time; the real last page is in the "last" arrow's link.
+        Element lastPage = doc.selectFirst("a.next-btn-last");
+        if (lastPage != null) {
+            Matcher path = PAGE_PATH.matcher(lastPage.attr("href"));
+            if (path.find()) {
+                maxPage = Math.max(maxPage, Integer.parseInt(path.group(1)));
             }
         }
         return maxPage;

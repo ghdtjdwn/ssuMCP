@@ -131,6 +131,21 @@ class NoticeServiceTests {
     }
 
     @Test
+    void liveTotalPagesStopsAtTheLastPageTheServiceAccepts() {
+        NoticeConnector connector = mock(NoticeConnector.class);
+        when(connector.fetchNotices(null, 1)).thenReturn(NoticeListResponse.of(List.of(), 1, 882));
+        when(connector.searchNotices("장학", null, 1)).thenReturn(NoticeListResponse.of(List.of(), 1, 163));
+        NoticeService capped = new NoticeService(
+                connector,
+                new MockDepartmentNoticeConnector(),
+                new NoticeListCache(Duration.ofMinutes(5), Clock.systemUTC(), 500),
+                noticeIndexRepository);
+
+        assertThat(capped.getRecentNotices(null, 1).totalPages()).isEqualTo(NoticeService.MAX_LIVE_PAGE);
+        assertThat(capped.searchNotices("장학", null, 1).totalPages()).isEqualTo(NoticeService.MAX_LIVE_PAGE);
+    }
+
+    @Test
     void liveFetchesPastTheConcurrentBoundAreRefusedAsBusy() throws Exception {
         NoticeConnector connector = mock(NoticeConnector.class);
         java.util.concurrent.CountDownLatch entered =

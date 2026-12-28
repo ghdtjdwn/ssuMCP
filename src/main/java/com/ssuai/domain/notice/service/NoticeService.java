@@ -96,7 +96,7 @@ public class NoticeService {
         try {
             return cache.get(
                     NoticeListCache.Key.forList(cat, effectivePage),
-                    () -> live(() -> connector.fetchNotices(cat, effectivePage)));
+                    () -> reachable(live(() -> connector.fetchNotices(cat, effectivePage))));
         } catch (ConnectorTimeoutException | ConnectorUnavailableException siteDown) {
             NoticeListResponse saved = searchFromIndex("", cat, effectivePage);
             if (saved.empty()) {
@@ -127,7 +127,13 @@ public class NoticeService {
         }
         return cache.get(
                 NoticeListCache.Key.forSearch(trimmed, cat, effectivePage),
-                () -> live(() -> connector.searchNotices(trimmed, cat, effectivePage)));
+                () -> reachable(live(() -> connector.searchNotices(trimmed, cat, effectivePage))));
+    }
+
+    /** The board is deeper than {@link #MAX_LIVE_PAGE}; report only the pages this service will fetch. */
+    private static NoticeListResponse reachable(NoticeListResponse list) {
+        return list.totalPages() <= MAX_LIVE_PAGE ? list : new NoticeListResponse(
+                list.items(), list.currentPage(), MAX_LIVE_PAGE, list.empty(), list.note());
     }
 
     private NoticeListResponse searchFromIndex(String keyword, String category, int page) {
