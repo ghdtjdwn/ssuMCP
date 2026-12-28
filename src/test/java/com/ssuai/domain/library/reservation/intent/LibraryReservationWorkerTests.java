@@ -577,6 +577,29 @@ class LibraryReservationWorkerTests {
     }
 
     @Test
+    void recentImmediateSeatAttemptDoesNotStopAWaitInTheSameGroup() {
+        LibraryReservationIntent immediate = claimedImmediateIntent(1L, "session-1");
+        LibraryReservationIntent wait = claimedIntent(2L, "session-2");
+        when(transactions.claimWaitingBatch()).thenReturn(List.of(immediate, wait));
+        when(sessionStore.token("session-1")).thenReturn(Optional.of(TOKEN));
+        when(sessionStore.token("session-2")).thenReturn(Optional.of(TOKEN));
+        when(connector.getCurrentCharge(TOKEN)).thenReturn(Optional.empty());
+        when(seatSelector.findAvailableSeat(eq(wait), anySet())).thenReturn(Optional.of(selection(SEAT_ID)));
+        when(seatSelector.findFreshAvailableSeat(eq(wait), eq(selection(SEAT_ID)), eq(TOKEN), anySet()))
+                .thenReturn(Optional.of(selection(SEAT_ID)));
+        when(connector.reserve(eq(TOKEN), any(LibraryReservationRequest.class)))
+                .thenReturn(new LibraryReservationResult(100L, "room", "74", "09:00", "13:00"));
+        when(transactions.hasActiveCompletedImmediateAttemptForSeat(SEAT_ID)).thenReturn(true);
+
+        worker.poll();
+
+        verify(transactions).failSuppressed(
+                1L, SEAT_ID, "Another recent immediate reservation intent already resolved this seat.");
+        verify(transactions).succeed(eq(2L), eq(SEAT_ID), any());
+        verify(connector, times(1)).reserve(any(), any());
+    }
+
+    @Test
     void reaperVerifiesCurrentChargeForExpiredLease() {
         LibraryReservationIntent intent = claimedIntent(7L, "session-7");
         when(transactions.claimWaitingBatch()).thenReturn(List.of());

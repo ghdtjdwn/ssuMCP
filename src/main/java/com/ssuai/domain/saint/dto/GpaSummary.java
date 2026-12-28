@@ -28,12 +28,25 @@ public record GpaSummary(
     }
 
     /**
-     * Credits included in GPA calculation. P/F credits are earned credits,
-     * but they do not belong in the GPA denominator.
+     * Credits included in GPA calculation. P/F credits do not belong in the
+     * GPA denominator, but an F does, although it earns no credits. A failed
+     * P/F course stays in {@code requestedCredits} without showing up in
+     * {@code passFailCredits}, so the denominator is then read back from
+     * u-SAINT's own sum and average, in half-credit steps.
      */
     @JsonProperty("gpaCredits")
     public double gpaCredits() {
-        return Math.max(0.0d, earnedCredits - passFailCredits);
+        if (gpa <= 0.0d || gpaSum <= 0.0d) {
+            // No graded course yet: requested credits may be courses still in progress.
+            return Math.max(0.0d, earnedCredits - passFailCredits);
+        }
+        double attempted = Math.max(0.0d, requestedCredits - passFailCredits);
+        // The average has two decimals, so the read-back value can be 0.5 off when it is low and
+        // credits are many. Attempted credits are exact: keep them when they give the same average.
+        if (round2(gpaSum / attempted) == gpa) {
+            return attempted;
+        }
+        return Math.round(gpaSum / gpa * 2.0d) / 2.0d;
     }
 
     private static double round2(double value) {

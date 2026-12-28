@@ -162,7 +162,10 @@ public class LibraryReservationIntentTransactions {
 
     @Transactional(readOnly = true)
     public Optional<LibraryReservationIntentView> latestForSession(String sessionKey) {
-        return intentRepository.findTopByStudentIdOrderByCreatedAtDesc(sessionKey)
+        // A finished one-off reservation must not hide an older wait that can still reserve a seat.
+        return intentRepository.findTopByStudentIdAndStatusInOrderByCreatedAtDesc(
+                        sessionKey, LibraryReservationIntentMetrics.ACTIVE_STATUSES)
+                .or(() -> intentRepository.findTopByStudentIdOrderByCreatedAtDesc(sessionKey))
                 .map(LibraryReservationIntentView::from);
     }
 

@@ -47,6 +47,21 @@ class SaintGpaSimulationServiceTests {
     }
 
     @Test
+    void countsFailedCreditsInTheGpaDenominator() {
+        // 63 attempted, one 3-credit F: 210 / 63 = 3.33
+        GpaSummary summary = new GpaSummary(63.0d, 60.0d, 210.0d, 3.33d, 0.0d, 0.0d);
+        when(gradesService.fetchGrades("20239999"))
+                .thenReturn(new GradesResponse(List.of(), summary, summary, Map.of()));
+
+        GpaSimulationResponse response = service.simulate("20239999", 3.0d, 4.5d, 3.5d);
+
+        assertThat(response.currentGpaCredits()).isEqualTo(63.0d);
+        assertThat(response.projectedGpa()).isEqualTo(3.3864d);
+        assertThat(response.requiredGradePointAverage()).isEqualTo(7.0d);
+        assertThat(response.achievable()).isFalse();
+    }
+
+    @Test
     void rejectsInvalidInputs() {
         assertThatThrownBy(() -> service.simulate("20239999", 0.0d, 4.0d, null))
                 .isInstanceOf(IllegalArgumentException.class);
