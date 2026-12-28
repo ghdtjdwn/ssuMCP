@@ -37,6 +37,7 @@ public interface LibraryReservationIntentRepository extends JpaRepository<Librar
                and i.actionAuditId is not null
                and i.status in :statuses
                and i.completedAt is not null
+               and i.outcomeCode <> 'FAILED_RACE_LOCAL'
                and i.expiresAt > :now
             """)
     boolean existsActiveCompletedImmediateAttemptForSeat(

@@ -238,6 +238,18 @@ class LibraryReservationIntentTransactionsTests {
     }
 
     @Test
+    void failSuppressedKeepsTheRaceStatusAndAuditButRecordsALocalOutcomeCode() {
+        LibraryReservationIntent intent = claimedImmediateIntent(7L, "session", 99L);
+        when(intentRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(intent));
+
+        LibraryReservationIntentView view = transactions.failSuppressed(7L, 3179L, "suppressed");
+
+        assertThat(view.status()).isEqualTo(LibraryReservationIntentStatus.FAILED_RACE);
+        assertThat(view.outcomeCode()).isEqualTo("FAILED_RACE_LOCAL");
+        verify(actionService).finalizeFromIntent(99L, ActionService.OUTCOME_FAILURE_RACE, "suppressed");
+    }
+
+    @Test
     void succeedOnNonImmediateWaitIntentPassesNullAuditIdSoFinalizeIsNoOp() {
         // A non-immediate wait intent has no linked audit; finalizeFromIntent(null, ...) no-ops.
         LibraryReservationIntent intent = waitingIntent(8L, "session");

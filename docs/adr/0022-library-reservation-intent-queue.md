@@ -123,7 +123,10 @@ confirm suppress rule: if a same-seat immediate intent has already reached
 `SUCCEEDED` or `FAILED_RACE` and its intent expiry has not passed, later claimed
 same-seat groups fail locally as `FAILED_RACE` without another Pyxis write. The
 rule is intentionally scoped to `action_audit_id is not null` immediate confirms
-and expires with the action TTL. Redisson seat locks remain the longer-term
+and expires with the action TTL. An intent refused by this rule itself keeps the
+`FAILED_RACE` status but records outcome code `FAILED_RACE_LOCAL` and is not
+counted by the rule, so a refusal cannot extend the block (2026-12-28).
+Redisson seat locks remain the longer-term
 cross-instance coordination story in EPIC 4.
 
 ### D4. Recover expired leases by reading current charge, not by retrying writes

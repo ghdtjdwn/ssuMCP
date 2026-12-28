@@ -75,6 +75,27 @@ class LibraryReservationIntentRepositoryTests {
         assertThat(expired).isFalse();
     }
 
+    @Test
+    void locallySuppressedAttemptDoesNotSuppressTheNextOne() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            LibraryReservationIntent suppressed = immediateIntent(7777L, NOW.plus(Duration.ofMinutes(5)));
+            suppressed.claimForReservation(NOW.plusSeconds(1), Duration.ofSeconds(30));
+            suppressed.failSuppressed(NOW.plusSeconds(2), "suppressed");
+            repository.save(suppressed);
+            LibraryReservationIntent attempted = immediateIntent(8888L, NOW.plus(Duration.ofMinutes(5)));
+            attempted.claimForReservation(NOW.plusSeconds(1), Duration.ofSeconds(30));
+            attempted.failRace(NOW.plusSeconds(2), "taken upstream");
+            repository.save(attempted);
+        });
+        List<LibraryReservationIntentStatus> statuses =
+                List.of(LibraryReservationIntentStatus.SUCCEEDED, LibraryReservationIntentStatus.FAILED_RACE);
+
+        assertThat(repository.existsActiveCompletedImmediateAttemptForSeat(
+                7777L, statuses, NOW.plus(Duration.ofMinutes(1)))).isFalse();
+        assertThat(repository.existsActiveCompletedImmediateAttemptForSeat(
+                8888L, statuses, NOW.plus(Duration.ofMinutes(1)))).isTrue();
+    }
+
     private static LibraryReservationIntent immediateIntent(Long seatId, Instant expiresAt) {
         return LibraryReservationIntent.immediateReservation(
                 "student-" + seatId,
