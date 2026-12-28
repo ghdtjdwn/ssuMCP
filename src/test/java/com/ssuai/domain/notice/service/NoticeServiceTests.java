@@ -334,6 +334,7 @@ class NoticeServiceTests {
     @Test
     void departmentPagesAreServedFromOneFetch() {
         DepartmentNoticeConnector departmentConnector = mock(DepartmentNoticeConnector.class);
+        when(departmentConnector.resolveDepartment(anyString())).thenCallRealMethod();
         List<Notice> all = IntStream.rangeClosed(1, 23)
                 .mapToObj(i -> new Notice("공지 " + i, "http://link/" + i, "2026-05-23", "", "컴퓨터학부", "학사"))
                 .toList();
@@ -357,6 +358,7 @@ class NoticeServiceTests {
     @Test
     void departmentFailureIsRememberedThenRetriedAfterFailureWindow() {
         DepartmentNoticeConnector departmentConnector = mock(DepartmentNoticeConnector.class);
+        when(departmentConnector.resolveDepartment(anyString())).thenCallRealMethod();
         when(departmentConnector.listDepartments()).thenReturn(List.of("컴퓨터학부"));
         when(departmentConnector.fetchAllByDepartment("컴퓨터학부"))
                 .thenThrow(new ConnectorUnavailableException())
@@ -379,6 +381,7 @@ class NoticeServiceTests {
     @Test
     void emptyDepartmentListIsFetchedAgainAfterTheFailureWindow() {
         DepartmentNoticeConnector departmentConnector = mock(DepartmentNoticeConnector.class);
+        when(departmentConnector.resolveDepartment(anyString())).thenCallRealMethod();
         Notice notice = new Notice("공지", "http://link/1", "2026-05-23", "", "컴퓨터학부", "학사");
         when(departmentConnector.listDepartments()).thenReturn(List.of("컴퓨터학부"));
         when(departmentConnector.fetchAllByDepartment("컴퓨터학부"))

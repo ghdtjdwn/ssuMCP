@@ -87,6 +87,31 @@ class SsufidDepartmentNoticeConnectorTest {
     }
 
     @Test
+    void readsEachDepartmentFromItsOwnSite() {
+        // These names used to return another department's notices.
+        java.util.Map.of(
+                "벤처중소기업학과", "ensb", "회계세무학과", "actx", "정보보호학과", "sec",
+                "사회복지학부", "mysoongsil", "기독교학과", "docs", "국제처", "study",
+                "글로벌미디어학부", "media", "건축학부", "soar").forEach((name, host) -> {
+            stubFor(get(urlEqualTo("/" + host + ".ssu.ac.kr/data.json")).willReturn(aResponse()
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("{\"title\": \"t\", \"items\": [{\"title\": \"" + host + "\"}]}")));
+
+            assertThat(connector.fetchAllByDepartment(name)).extracting(Notice::title).containsExactly(host);
+        });
+    }
+
+    @Test
+    void resolvesAliasesAndRejectsDepartmentsWithoutAFeed() {
+        assertThat(connector.resolveDepartment("컴퓨터 학부")).contains("컴퓨터학부");
+        assertThat(connector.resolveDepartment("유기신소재파이버공학과")).contains("신소재공학과");
+        assertThat(connector.resolveDepartment("미디어학부")).contains("글로벌미디어학부");
+        assertThat(connector.resolveDepartment("기계공학부")).isEmpty();
+        assertThat(connector.resolveDepartment("AI융합학부")).isEmpty();
+        assertThat(connector.listDepartments()).doesNotContain("기계공학부", "AI융합학부", "기숙사", "교무학사지원팀");
+    }
+
+    @Test
     void fetchAllByDepartmentWithUnsupportedNameReturnsEmpty() {
         assertThat(connector.fetchAllByDepartment("미지원학과")).isEmpty();
     }

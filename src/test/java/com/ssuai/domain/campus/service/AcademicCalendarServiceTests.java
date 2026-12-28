@@ -47,6 +47,13 @@ class AcademicCalendarServiceTests {
     }
 
     @Test
+    void yearOutOfRangeIsRejectedWithoutAFetch() {
+        assertThatThrownBy(() -> service.getCalendar(1))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("받은 값: 1");
+        verify(connector, times(0)).fetchCalendar(anyInt());
+    }
+
+    @Test
     void differentYearsAreCachedSeparatelyAndRefetchedAfterTtl() {
         when(connector.fetchCalendar(anyInt())).thenReturn(EVENTS);
 
