@@ -203,17 +203,22 @@ public class LibraryReservationWorker {
         }
     }
 
-    private void processSeatGroup(Long seatId, List<ReadyIntent> intents) {
+    private void processSeatGroup(Long seatId, List<ReadyIntent> group) {
+        List<ReadyIntent> intents = group;
         if (transactions.hasActiveCompletedImmediateAttemptForSeat(seatId)) {
             String reason = "Another recent immediate reservation intent already resolved this seat.";
-            for (ReadyIntent intent : intents) {
+            // Waits go on: the fresh read under the seat lock skips a taken seat and can pick another one.
+            intents = new ArrayList<>();
+            for (ReadyIntent intent : group) {
                 if (intent.intent().isImmediateReservation()) {
                     transactions.failSuppressed(intent.intentId(), seatId, reason);
                 } else {
-                    seatLost(intent, seatId, reason);
+                    intents.add(intent);
                 }
             }
-            return;
+            if (intents.isEmpty()) {
+                return;
+            }
         }
         ReadyIntent winner = intents.get(0);
         for (int index = 1; index < intents.size(); index++) {

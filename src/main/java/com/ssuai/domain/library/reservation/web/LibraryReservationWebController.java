@@ -487,7 +487,7 @@ public class LibraryReservationWebController {
         if (request.seatId() == null) {
             throw new IllegalArgumentException("seatId is required for RESERVE.");
         }
-        requireReservableLiveSeat(sessionKey, request.seatId());
+        LibraryAvailableSeatsService.LiveSeatLocation seat = requireReservableLiveSeat(sessionKey, request.seatId());
         ActionAudit action = actionService.createPendingAction(
                 sessionKey,
                 LibraryReservationMcpTool.ACTION_TYPE,
@@ -495,12 +495,12 @@ public class LibraryReservationWebController {
         return new LibraryReservationPrepareResponse(
                 action.getId(),
                 action.getActionType(),
-                "Reserve seat " + request.seatId() + " prepared.",
+                seat.roomName() + " " + seat.seat().label() + "번 좌석 예약",
                 action.getCreatedAt().plus(ActionService.ACTION_TTL));
     }
 
     /** Rejects ids that are not in the live seat list or not available now, instead of preparing a doomed action. */
-    private void requireReservableLiveSeat(String sessionKey, long seatId) {
+    private LibraryAvailableSeatsService.LiveSeatLocation requireReservableLiveSeat(String sessionKey, long seatId) {
         Integer hintRoomId = catalogService.findRoomIdByExternalSeatId(Long.toString(seatId)).orElse(null);
         LibraryAvailableSeatsService.LiveSeatLocation seat = availableSeatsService
                 .findSeat(seatId, sessionKey, hintRoomId)
@@ -510,6 +510,7 @@ public class LibraryReservationWebController {
             throw new IllegalArgumentException(
                     seat.roomName() + " " + seat.seat().label() + "번 좌석은 지금 예약할 수 없습니다.");
         }
+        return seat;
     }
 
     private LibraryReservationPrepareResponse prepareCancel(String sessionKey, String token) {

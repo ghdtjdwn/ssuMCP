@@ -121,7 +121,9 @@ calls because the worker tick split the burst. Same-tick grouping alone removes
 duplicates only inside one claim batch. PR2 therefore adds a narrow immediate
 confirm suppress rule: if a same-seat immediate intent has already reached
 `SUCCEEDED` or `FAILED_RACE` and its intent expiry has not passed, later claimed
-same-seat groups fail locally as `FAILED_RACE` without another Pyxis write. The
+same-seat immediate intents fail locally as `FAILED_RACE` without another Pyxis
+write. Waits are not refused by this rule (2026-12-28): they go on to the fresh
+seat read under the seat lock, which skips a taken seat and can pick another. The
 rule is intentionally scoped to `action_audit_id is not null` immediate confirms
 and expires with the action TTL. An intent refused by this rule itself keeps the
 `FAILED_RACE` status but records outcome code `FAILED_RACE_LOCAL` and is not

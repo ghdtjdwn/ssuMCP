@@ -192,7 +192,7 @@ class LibraryReservationWebControllerTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.actionId").value(ACTION_ID))
                 .andExpect(jsonPath("$.data.actionType").value("LIBRARY_SEAT_RESERVATION"))
-                .andExpect(jsonPath("$.data.summary").value("Reserve seat 3179 prepared."));
+                .andExpect(jsonPath("$.data.summary").value("마루열람실(6F) 1번 좌석 예약"));
     }
 
     @Test

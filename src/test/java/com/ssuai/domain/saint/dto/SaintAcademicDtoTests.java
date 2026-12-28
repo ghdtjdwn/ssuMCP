@@ -45,6 +45,33 @@ class SaintAcademicDtoTests {
     }
 
     @Test
+    void gpaCreditsAreExactDespiteTheTwoDecimalAverage() {
+        for (double credits = 0.5d; credits <= 160.0d; credits += 0.5d) {
+            for (int average = 150; average <= 450; average++) {
+                // GpaSummary rounds sum and average to two decimals, as u-SAINT shows them.
+                double sum = Math.round(credits * average) / 100.0d;
+                double gpa = sum / credits;
+                assertThat(new GpaSummary(credits + 12.0d, credits, sum, gpa, 0.0d, 12.0d).gpaCredits())
+                        .as("credits=%s sum=%s", credits, sum)
+                        .isEqualTo(credits);
+                // A failed 0.5-credit P/F course is attempted, but not in passFailCredits. The two-decimal
+                // average can tell half a credit apart only up to about 50 x average credits.
+                if (credits < 49.0d * average / 100.0d) {
+                    assertThat(new GpaSummary(credits + 12.5d, credits, sum, gpa, 0.0d, 12.0d).gpaCredits())
+                            .as("failed P/F, credits=%s sum=%s", credits, sum)
+                            .isEqualTo(credits);
+                }
+            }
+        }
+    }
+
+    @Test
+    void gpaCreditsLeaveOutRequestedCreditsUntilThereIsAnAverage() {
+        assertThat(new GpaSummary(18.0d, 3.0d, 0.0d, 0.0d, 0.0d, 3.0d).gpaCredits()).isEqualTo(0.0d);
+        assertThat(new GpaSummary(0.0d, 0.0d, 0.0d, 0.0d, 0.0d, 0.0d).gpaCredits()).isEqualTo(0.0d);
+    }
+
+    @Test
     void passFailOnlyTermNullsGpaEvenWhenUpstreamSendsZero() {
         TermGpa term = new TermGpa(2026, "summer", 3.0d, 3.0d, 3.0d, 0.0d, 0.0d, 0.0d,
                 "0/0", "0/0", false, false, false);

@@ -61,7 +61,7 @@ public class LmsDashboardService {
                         .sorted(Comparator.comparing(AssignmentItem::dueDate))
                         .toList();
 
-        // 3. Upcoming academic calendar events (next 60 days)
+        // 3. Running and upcoming academic calendar events (next 60 days)
         List<AcademicCalendarEvent> calendarEvents = fetchUpcomingCalendarEvents();
 
         // 4. Active notices
@@ -80,7 +80,7 @@ public class LmsDashboardService {
                 selection.availableTermTypes());
     }
 
-    // Helper — fetches academic calendar events for the next 60 days
+    // Helper — fetches academic calendar events running now or starting in the next 60 days
     private List<AcademicCalendarEvent> fetchUpcomingCalendarEvents() {
         ZoneId seoulZone = ZoneId.of("Asia/Seoul");
         LocalDate today = LocalDate.now(seoulZone);
@@ -114,7 +114,8 @@ public class LmsDashboardService {
                     }
                     try {
                         LocalDate eventDate = LocalDate.parse(event.date());
-                        return !eventDate.isBefore(today) && !eventDate.isAfter(sixtyDaysLater);
+                        LocalDate endDate = event.endDate() == null ? eventDate : LocalDate.parse(event.endDate());
+                        return !endDate.isBefore(today) && !eventDate.isAfter(sixtyDaysLater);
                     } catch (Exception e) {
                         return false;
                     }

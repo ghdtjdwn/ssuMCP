@@ -84,6 +84,24 @@ class LibraryReservationIntentTransactionsTests {
     }
 
     @Test
+    void latestForSessionShowsActiveWaitBeforeNewerFinishedReservation() {
+        LibraryReservationIntent wait = waitingIntent(1L, "session");
+        LibraryReservationIntent finished = LibraryReservationIntent.immediateReservation(
+                "session", "session", 3179L, 55L, NOW, NOW.plus(Duration.ofMinutes(5)));
+        ReflectionTestUtils.setField(finished, "id", 2L);
+        when(intentRepository.findTopByStudentIdOrderByCreatedAtDesc("session"))
+                .thenReturn(Optional.of(finished));
+        when(intentRepository.findTopByStudentIdAndStatusInOrderByCreatedAtDesc(
+                "session", LibraryReservationIntentMetrics.ACTIVE_STATUSES))
+                .thenReturn(Optional.of(wait))
+                .thenReturn(Optional.empty());
+
+        assertThat(transactions.latestForSession("session").orElseThrow().intentId()).isEqualTo(1L);
+        // Nothing active any more: the newest intent is shown, as before.
+        assertThat(transactions.latestForSession("session").orElseThrow().intentId()).isEqualTo(2L);
+    }
+
+    @Test
     void expireWaitingMarksExpiredAndAppendsOutbox() {
         LibraryReservationIntent intent = waitingIntent(3L, "session");
         when(intentRepository.findExpiredWaitingForUpdate(NOW, 10)).thenReturn(List.of(intent));
