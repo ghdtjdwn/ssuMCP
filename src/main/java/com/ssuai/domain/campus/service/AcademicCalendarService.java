@@ -21,6 +21,7 @@ public class AcademicCalendarService {
     static final Duration CACHE_TTL = Duration.ofHours(6);
     static final Duration FAILURE_TTL = Duration.ofMinutes(2);
     private static final int MAX_YEARS = 16;
+    private static final int MIN_YEAR = 2000;
 
     private final AcademicCalendarConnector connector;
     private final SingleFlightCache<Integer, Outcome> cache;
@@ -36,7 +37,12 @@ public class AcademicCalendarService {
     }
 
     public List<AcademicCalendarEvent> getCalendar(Integer year) {
-        int resolvedYear = year != null ? year : LocalDate.now(SEOUL_ZONE).getYear();
+        int thisYear = LocalDate.now(SEOUL_ZONE).getYear();
+        int resolvedYear = year != null ? year : thisYear;
+        if (resolvedYear < MIN_YEAR || resolvedYear > thisYear + 2) {
+            throw new IllegalArgumentException("year: " + MIN_YEAR + "년부터 " + (thisYear + 2)
+                    + "년까지 조회할 수 있습니다. 받은 값: " + resolvedYear + ".");
+        }
         Outcome outcome = cache.getWithEntry(resolvedYear, key -> {
             try {
                 List<AcademicCalendarEvent> events = List.copyOf(connector.fetchCalendar(key));

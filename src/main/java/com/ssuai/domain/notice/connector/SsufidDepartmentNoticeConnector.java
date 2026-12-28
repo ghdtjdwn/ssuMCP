@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.slf4j.Logger;
@@ -38,56 +39,69 @@ public class SsufidDepartmentNoticeConnector implements DepartmentNoticeConnecto
 
     private static final Logger log = LoggerFactory.getLogger(SsufidDepartmentNoticeConnector.class);
 
+    // Each name must match the site its feed is collected from: compare with the "title" of
+    // <base-url>/<slug>/data.json before adding one. A department without a feed is left out.
     private static final Map<String, List<String>> DEPT_SLUGS = Map.ofEntries(
         Map.entry("컴퓨터학부", List.of("cse.ssu.ac.kr/bachelor", "cse.ssu.ac.kr/graduate", "cse.ssu.ac.kr/employment")),
         Map.entry("소프트웨어학부", List.of("sw.ssu.ac.kr/bachelor", "sw.ssu.ac.kr/graduate")),
         Map.entry("경영학부", List.of("biz.ssu.ac.kr")),
         Map.entry("경제학과", List.of("eco.ssu.ac.kr")),
-        Map.entry("회계학부", List.of("accounting.ssu.ac.kr")),
+        Map.entry("회계학과", List.of("accounting.ssu.ac.kr")),
+        Map.entry("회계세무학과", List.of("actx.ssu.ac.kr")),
         Map.entry("금융학부", List.of("finance.ssu.ac.kr")),
-        Map.entry("IT경영학과", List.of("itrans.ssu.ac.kr")),
-        Map.entry("경영대학원", List.of("mediamba.ssu.ac.kr")),
+        Map.entry("벤처중소기업학과", List.of("ensb.ssu.ac.kr")),
+        Map.entry("국제무역학과", List.of("itrans.ssu.ac.kr")),
+        Map.entry("글로벌통상학과", List.of("gtrade.ssu.ac.kr")),
         Map.entry("전기공학부", List.of("ee.ssu.ac.kr")),
         Map.entry("전자정보공학부", List.of("infocom.ssu.ac.kr")),
         Map.entry("화학공학과", List.of("chemeng.ssu.ac.kr")),
-        Map.entry("유기신소재파이버공학과", List.of("materials.ssu.ac.kr")),
-        Map.entry("기계공학부", List.of("ensb.ssu.ac.kr")),
-        Map.entry("산업정보시스템공학부", List.of("iise.ssu.ac.kr")),
-        Map.entry("글로벌통상학과", List.of("gtrade.ssu.ac.kr")),
+        Map.entry("신소재공학과", List.of("materials.ssu.ac.kr")),
+        Map.entry("산업정보시스템공학과", List.of("iise.ssu.ac.kr")),
+        Map.entry("건축학부", List.of("soar.ssu.ac.kr")),
+        Map.entry("정보보호학과", List.of("sec.ssu.ac.kr")),
         Map.entry("법학과", List.of("law.ssu.ac.kr")),
-        Map.entry("법학전문대학원", List.of("lawyer.ssu.ac.kr")),
+        Map.entry("국제법무학과", List.of("lawyer.ssu.ac.kr")),
         Map.entry("정치외교학과", List.of("politics.ssu.ac.kr")),
         Map.entry("행정학부", List.of("pubad.ssu.ac.kr")),
-        Map.entry("미디어학부", List.of("media.ssu.ac.kr")),
-        Map.entry("사회복지학부", List.of("sls.ssu.ac.kr")),
+        Map.entry("정보사회학과", List.of("inso.ssu.ac.kr")),
+        Map.entry("언론홍보학과", List.of("masscom.ssu.ac.kr")),
+        Map.entry("평생교육학과", List.of("lifelongedu.ssu.ac.kr")),
+        Map.entry("사회복지학부", List.of("mysoongsil.ssu.ac.kr")),
+        Map.entry("글로벌미디어학부", List.of("media.ssu.ac.kr")),
+        Map.entry("디지털미디어학과", List.of("mediamba.ssu.ac.kr")),
         Map.entry("수학과", List.of("math.ssu.ac.kr")),
         Map.entry("물리학과", List.of("physics.ssu.ac.kr")),
         Map.entry("화학과", List.of("chem.ssu.ac.kr")),
-        Map.entry("바이오정보시스템학과", List.of("bioinfo.ssu.ac.kr")),
+        Map.entry("의생명시스템학부", List.of("bioinfo.ssu.ac.kr")),
         Map.entry("국어국문학과", List.of("korlan.ssu.ac.kr")),
         Map.entry("영어영문학과", List.of("englan.ssu.ac.kr")),
         Map.entry("독어독문학과", List.of("gerlan.ssu.ac.kr")),
-        Map.entry("프랑스어문학과", List.of("france.ssu.ac.kr")),
+        Map.entry("불어불문학과", List.of("france.ssu.ac.kr")),
         Map.entry("일어일문학과", List.of("japanstu.ssu.ac.kr")),
         Map.entry("중어중문학과", List.of("chilan.ssu.ac.kr")),
         Map.entry("철학과", List.of("philo.ssu.ac.kr")),
         Map.entry("사학과", List.of("history.ssu.ac.kr")),
-        Map.entry("기독교학과", List.of("path.ssu.ac.kr")),
+        Map.entry("기독교학과", List.of("docs.ssu.ac.kr")),
         Map.entry("스포츠학부", List.of("sports.ssu.ac.kr")),
         Map.entry("영화예술전공", List.of("ssfilm.ssu.ac.kr")),
-        Map.entry("문예창작학과", List.of("actx.ssu.ac.kr")),
-        Map.entry("벤처중소기업학과", List.of("inso.ssu.ac.kr")),
+        Map.entry("자유전공학부", List.of("sls.ssu.ac.kr")),
         Map.entry("창업지원단", List.of("startup.ssu.ac.kr")),
-        Map.entry("학생처", List.of("stu.ssu.ac.kr")),
-        Map.entry("기숙사", List.of("ssudorm.ssu.ac.kr")),
-        Map.entry("오아시스", List.of("oasis.ssu.ac.kr")),
-        Map.entry("SOAR", List.of("soar.ssu.ac.kr")),
-        Map.entry("미래교육원", List.of("lifelongedu.ssu.ac.kr")),
-        Map.entry("교무학사지원팀", List.of("study.ssu.ac.kr")),
-        Map.entry("베어드학부대학", List.of("docs.ssu.ac.kr")),
-        Map.entry("글로벌미디어학부", List.of("masscom.ssu.ac.kr")),
-        Map.entry("중등교육과정", List.of("sec.ssu.ac.kr")),
-        Map.entry("AI융합학부", List.of("mysoongsil.ssu.ac.kr"))
+        Map.entry("총학생회", List.of("stu.ssu.ac.kr")),
+        Map.entry("국제처", List.of("study.ssu.ac.kr")),
+        Map.entry("도서관", List.of("oasis.ssu.ac.kr")),
+        Map.entry("SSU-PATH", List.of("path.ssu.ac.kr"))
+    );
+
+    /** Other names people use for the same department. */
+    private static final Map<String, String> ALIASES = Map.ofEntries(
+        Map.entry("회계학부", "회계학과"),
+        Map.entry("유기신소재파이버공학과", "신소재공학과"),
+        Map.entry("산업정보시스템공학부", "산업정보시스템공학과"),
+        Map.entry("프랑스어문학과", "불어불문학과"),
+        Map.entry("미디어학부", "글로벌미디어학부"),
+        Map.entry("미디어경영학부", "디지털미디어학과"),
+        Map.entry("중앙도서관", "도서관"),
+        Map.entry("오아시스", "도서관")
     );
 
     private final String baseUrl;
@@ -193,6 +207,13 @@ public class SsufidDepartmentNoticeConnector implements DepartmentNoticeConnecto
         List<String> list = new ArrayList<>(DEPT_SLUGS.keySet());
         Collections.sort(list);
         return list;
+    }
+
+    @Override
+    public Optional<String> resolveDepartment(String name) {
+        String compact = name.replaceAll("\\s+", "");
+        String canonical = ALIASES.getOrDefault(compact, compact);
+        return DEPT_SLUGS.containsKey(canonical) ? Optional.of(canonical) : Optional.empty();
     }
 
     private String fetchJson(String url) {

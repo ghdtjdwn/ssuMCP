@@ -211,13 +211,12 @@ public class NoticeService {
             throw new IllegalArgumentException("학과/부서 이름을 입력해 주세요.");
         }
         int effectivePage = requirePage(page);
-        String name = department.trim();
-        List<String> supported = departmentConnector.listDepartments();
-        if (!supported.contains(name)) {
-            throw new IllegalArgumentException(
-                    "department: 지원하지 않는 학과/부서입니다. 가능한 값: " + String.join(", ", supported)
-                            + ". 받은 값: '" + name + "'.");
-        }
+        String requested = department.trim();
+        String name = departmentConnector.resolveDepartment(requested)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "department: 지원하지 않는 학과/부서입니다. 가능한 값: "
+                                + String.join(", ", departmentConnector.listDepartments())
+                                + ". 받은 값: '" + requested + "'."));
         // The upstream file is the whole department; every page is served from one cached copy.
         DepartmentOutcome outcome = departmentCache.getWithEntry(name, key -> {
             try {

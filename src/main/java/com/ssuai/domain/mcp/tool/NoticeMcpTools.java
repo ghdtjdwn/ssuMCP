@@ -125,10 +125,10 @@ public class NoticeMcpTools {
     @Tool(
             name = "get_department_notices",
             description = "특정 학과/부서 공지만 반환합니다. "
-                    + "예: '컴퓨터학부', '소프트웨어학부', '학생처', '교무학사지원팀'. 장학 공지는 get_recent_notices 의 category 장학을 사용하세요."
+                    + "예: '컴퓨터학부', '소프트웨어학부', '정보보호학과', '국제처'. 장학 공지는 get_recent_notices 의 category 장학을 사용하세요."
     )
     public NoticeListResponse getDepartmentNotices(
-            @ToolParam(description = "학과/부서 이름. 예: 컴퓨터학부, 소프트웨어학부, 학생처.")
+            @ToolParam(description = "학과/부서 이름. 예: 컴퓨터학부, 소프트웨어학부, 국제처.")
             String department,
             @ToolParam(description = "페이지 번호 (기본 1).", required = false)
             Integer page
