@@ -46,6 +46,7 @@ public class ScholarshipPolicyEvaluator {
 
     ScholarshipPolicyCheckResponse evaluate(
             String query,
+            String userQuery,
             List<String> facts,
             List<AcademicPolicyEvidence> evidence,
             List<String> briefCautions,
@@ -57,7 +58,7 @@ public class ScholarshipPolicyEvaluator {
             ScholarshipTierEvaluation tierEvaluation,
             AcademicPolicyBriefResponse brief) {
         List<MatchedRequirement> matchedRequirements = evaluateScholarshipRequirements(
-                query, evidence, gpa, earnedCredits, admissionYear, topikLevel, internationalStudent);
+                query, userQuery, evidence, gpa, earnedCredits, admissionYear, topikLevel, internationalStudent);
         Decision decision = aggregateScholarshipDecision(matchedRequirements);
         List<String> caveats = new ArrayList<>(briefCautions);
         caveats.add("장학금은 학기별 공지, 등록 상태, 국가장학금 신청 여부, 중복 수혜 제한에 따라 달라질 수 있습니다.");
@@ -85,6 +86,7 @@ public class ScholarshipPolicyEvaluator {
 
     private static List<MatchedRequirement> evaluateScholarshipRequirements(
             String query,
+            String userQuery,
             List<AcademicPolicyEvidence> evidence,
             Double gpa,
             Integer earnedCredits,
@@ -118,28 +120,49 @@ public class ScholarshipPolicyEvaluator {
                 earnedCredits,
                 extractIntegerThresholds(evidenceText, 0, 200, CREDITS_FORWARD, CREDITS_REVERSE),
                 mentionsAny(normalized, "취득학점", "취득 학점", "이수학점", "이수 학점"));
-        addMinimumIntegerRequirement(
-                requirements,
-                "입학연도 기준",
-                "admissionYear",
-                admissionYear,
-                extractIntegerThresholds(evidenceText, 2000, 2100, ADMISSION_YEAR_FORWARD, ADMISSION_YEAR_REVERSE),
-                mentionsAny(normalized, "입학연도", "입학 연도", "입학자", "입학생"));
-        addMinimumIntegerRequirement(
-                requirements,
-                "TOPIK 급수 기준",
-                "topikLevel",
-                topikLevel,
-                extractIntegerThresholds(evidenceText, 1, 6, TOPIK_FORWARD, TOPIK_REVERSE),
-                mentionsAny(normalized, "topik", "토픽", "한국어능력시험"));
+        List<Integer> admissionYears = extractIntegerThresholds(
+                evidenceText, 2000, 2100, ADMISSION_YEAR_FORWARD, ADMISSION_YEAR_REVERSE);
+        if (admissionYears.size() == 1 && admissionYear != null && admissionYear < admissionYears.getFirst()) {
+            // The year marks which cohort a table covers; earlier cohorts have their own table.
+            requirements.add(new MatchedRequirement(
+                    "입학연도 기준",
+                    "admissionYear >= " + admissionYears.getFirst(),
+                    admissionYear,
+                    RequirementResult.UNKNOWN));
+        } else {
+            addMinimumIntegerRequirement(
+                    requirements,
+                    "입학연도 기준",
+                    "admissionYear",
+                    admissionYear,
+                    admissionYears,
+                    mentionsAny(normalized, "입학연도", "입학 연도", "입학자", "입학생"));
+        }
 
-        if (mentionsAny(normalized, "외국인 유학생", "외국인유학생", "international student")) {
-            RequirementResult result = internationalStudent == null
+        boolean evidenceIsInternational =
+                mentionsAny(normalized, "외국인 유학생", "외국인유학생", "international student");
+        // userQuery, not query: the latter carries the appended "topikLevel=4" facts.
+        boolean asksInternational = Boolean.TRUE.equals(internationalStudent)
+                || mentionsAny(normalize(userQuery),
+                        "외국인", "유학생", "international student", "topik", "토픽", "한국어능력시험");
+        if (asksInternational) {
+            addMinimumIntegerRequirement(
+                    requirements,
+                    "TOPIK 급수 기준",
+                    "topikLevel",
+                    topikLevel,
+                    extractIntegerThresholds(evidenceText, 1, 6, TOPIK_FORWARD, TOPIK_REVERSE),
+                    mentionsAny(normalized, "topik", "토픽", "한국어능력시험"));
+        }
+
+        if (evidenceIsInternational) {
+            // Other scholarships' evidence must neither fail the student nor count as satisfied.
+            RequirementResult result = internationalStudent == null || !asksInternational
                     ? RequirementResult.UNKNOWN
                     : Boolean.TRUE.equals(internationalStudent) ? RequirementResult.OK : RequirementResult.FAIL;
             requirements.add(new MatchedRequirement(
                     "대상 학생 유형",
-                    "외국인 유학생",
+                    asksInternational ? "외국인 유학생" : "근거에 외국인 유학생 장학금 기준이 섞여 있어 확인 필요",
                     internationalStudent,
                     result));
         }

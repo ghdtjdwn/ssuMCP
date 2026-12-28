@@ -54,4 +54,18 @@ class AcademicQuestionClassifierTests {
         assertThat(english.intent()).isEqualTo(korean.intent()).isEqualTo("ACADEMIC_CALENDAR");
         assertThat(english.categories()).isEqualTo(korean.categories());
     }
+
+    @Test
+    void examQuestionRoutesToTheCalendar() {
+        assertThat(classifier.classify("기말고사").intent()).isEqualTo("ACADEMIC_CALENDAR");
+        assertThat(classifier.classify("중간고사 날짜").intent()).isEqualTo("ACADEMIC_CALENDAR");
+    }
+
+    @Test
+    void dateQuestionAboutAnotherTopicAlsoRecommendsTheCalendar() {
+        var response = classifier.classify("등록금 납부 언제야");
+
+        assertThat(response.intent()).isEqualTo("SCHOLARSHIP_POLICY");
+        assertThat(response.recommendedTools()).contains("check_scholarship_policy", "find_academic_calendar_events");
+    }
 }

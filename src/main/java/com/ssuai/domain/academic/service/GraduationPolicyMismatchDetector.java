@@ -91,7 +91,7 @@ public class GraduationPolicyMismatchDetector {
         Optional<GraduationRequirementItem> chapel = status.requirements().stream()
                 .filter(r -> r.name() != null && r.name().contains("채플"))
                 .findFirst();
-        if (chapel.isEmpty() || chapel.get().required() <= 0f) {
+        if (chapel.isEmpty() || chapel.get().required() == null || chapel.get().required() <= 0f) {
             return Optional.empty();
         }
         return singleNumber(CHAPEL, text).flatMap(policyValue -> {

@@ -46,6 +46,22 @@ class AcademicPolicyServiceTests {
     }
 
     @Test
+    void evidenceHeadingIsNotTheNextArticleThatOnlySharesAQueryWord() {
+        AcademicPolicySource source = source("academic", "학칙시행세칙");
+        String text = "제5조(휴학) " + "신청과 허가 절차를 정한다. ".repeat(50)
+                + "④ 미등록 휴학 기간은 1년으로 한다. ⑤ 창업 휴학 기간은 학칙 제46조에 따라 2년으로 한다. "
+                + "제6조(등록휴학자 복학 등록) <삭제 2017.07.17.> 제7조(복학) 복학 절차는 따로 정한다.";
+        when(corpusCache.embeddedCorpus(false)).thenReturn(EmbeddedCorpus.lexicalOnly(snapshot(source, text)));
+
+        var byTopic = service.search("휴학 기간", "academic", 1, false);
+        var byNumber = service.search("제7조", "academic", 1, false);
+
+        assertThat(byTopic.evidence().getFirst().snippet()).contains("창업 휴학 기간");
+        assertThat(byTopic.evidence().getFirst().heading()).isEqualTo("제5조(휴학)");
+        assertThat(byNumber.evidence().getFirst().heading()).isEqualTo("제7조(복학)");
+    }
+
+    @Test
     void searchReturnsScoredEvidenceFromOfficialSnapshot() {
         AcademicPolicySource source = source("graduation", "졸업사정 안내");
         AcademicPolicyCorpusSnapshot snapshot = snapshot(source, "졸업요건은 전공 학점, 교양 학점, 채플을 함께 확인한다.");
@@ -159,6 +175,41 @@ class AcademicPolicyServiceTests {
         assertThat(requirement(response, "GPA/평점 기준").userValue()).isEqualTo(3.2d);
         assertThat(requirement(response, "GPA/평점 기준").required()).isEqualTo("GPA >= 3.5");
         assertThat(requirement(response, "취득학점 기준").result()).isEqualTo(RequirementResult.OK);
+    }
+
+    @Test
+    void scholarshipCheckDoesNotFailAnEarlierInternationalCohortOnAnotherCohortsTable() {
+        AcademicPolicySource source = source("scholarship", "외국인 유학생 장학금 안내");
+        when(corpusCache.embeddedCorpus(false)).thenReturn(EmbeddedCorpus.lexicalOnly(snapshot(source,
+                "외국인 유학생 장학금 2025학년도 이후 입학자 기준: TOPIK 4급 이상. "
+                        + "2018~2024학년도 입학자: GPA 3.5 이상, TOPIK 4급 이상 수업료 60%.")));
+
+        var response = service.checkScholarshipPolicy(
+                "외국인 유학생 장학금", 3.6d, 15, 2023, 4, true, false, 5);
+
+        assertThat(response.decision()).isEqualTo(Decision.INSUFFICIENT_EVIDENCE);
+        assertThat(requirement(response, "입학연도 기준").required()).isEqualTo("admissionYear >= 2025");
+        assertThat(requirement(response, "입학연도 기준").result()).isEqualTo(RequirementResult.UNKNOWN);
+        assertThat(requirement(response, "TOPIK 급수 기준").result()).isEqualTo(RequirementResult.OK);
+    }
+
+    @Test
+    void scholarshipCheckDoesNotJudgeADomesticStudentByInternationalEvidence() {
+        AcademicPolicySource source = source("scholarship", "외국인 유학생 장학금 안내");
+        when(corpusCache.embeddedCorpus(false)).thenReturn(EmbeddedCorpus.lexicalOnly(snapshot(source,
+                "외국인 유학생 성적 장학금 2025학년도 이후 입학자 기준: GPA 3.0 이상, TOPIK 4급 이상.")));
+
+        // topikLevel is appended to the search query, which must not read as a TOPIK question.
+        var response = service.checkScholarshipPolicy(
+                "성적 장학금 받을 수 있어?", 4.3d, 18, 2023, 0, false, false, 5);
+
+        assertThat(response.decision()).isEqualTo(Decision.INSUFFICIENT_EVIDENCE);
+        assertThat(response.matchedRequirements())
+                .extracting(MatchedRequirement::result)
+                .doesNotContain(RequirementResult.FAIL);
+        assertThat(response.matchedRequirements())
+                .extracting(MatchedRequirement::requirement)
+                .doesNotContain("TOPIK 급수 기준");
     }
 
     @Test

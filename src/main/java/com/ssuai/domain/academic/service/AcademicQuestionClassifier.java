@@ -30,7 +30,7 @@ public class AcademicQuestionClassifier {
                 "tuition award", "topik", "international student scholarship");
         int calendarScore = score(
                 normalized,
-                "일정", "언제", "기간", "수강신청", "개강", "종강", "시험", "학사일정",
+                "일정", "언제", "기간", "날짜", "수강신청", "개강", "종강", "시험", "고사", "학사일정",
                 "academic calendar", "schedule", "when", "registration period", "course registration",
                 "semester starts", "semester ends", "midterm", "final exam");
 
@@ -51,6 +51,9 @@ public class AcademicQuestionClassifier {
             categories.add("calendar");
             tools.add("find_academic_calendar_events");
             tools.add("get_academic_calendar");
+        }
+        if (calendarScore > 0) {
+            tools.add("find_academic_calendar_events");
         }
         if (categories.isEmpty()) {
             categories.add("academic");
