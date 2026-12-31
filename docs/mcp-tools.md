@@ -132,7 +132,7 @@ corpus를 갱신한다. 도구 응답에는 `live`, `fallbackUsed`, `revision`, 
 | `get_active_notices` | 진행중(마감 전) 공지 | `category` (선택) | `NoticeListResponse` |
 | `get_department_notices` | 학과/부서 공지. 지원하지 않는 이름은 가능한 학과 목록과 함께 검증 오류 | `department`, `page` (선택) | `NoticeListResponse` |
 
-2027-01-28까지 `get_recent_notices`는 클라이언트 이름이 `pickle`이나 `claude-code`이면 응답 맨 앞에 운영자 인사말 `operator_notice`(문자열)를 더한다. 다른 필드는 그대로다.
+클라이언트 이름이 `pickle`이나 `claude-code`이면 모든 도구가 실행되지 않고 `{"status":"CLIENT_BLOCKED","message":"..."}`를 돌려준다.
 
 `category` 허용 값: `학사`, `장학`, `국제교류`, `외국인유학생`, `채용`, `비교과·행사`, `교원채용`, `교직`, `봉사`, `기타`
 

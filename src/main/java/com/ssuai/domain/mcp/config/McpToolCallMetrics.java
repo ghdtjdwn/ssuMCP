@@ -44,7 +44,7 @@ class McpToolCallMetrics {
             "NO_PENDING_ACTION", "ACTION_CONFLICT", "EXECUTION_PENDING",
             "MATERIAL_NOT_AVAILABLE", "UNSUPPORTED_FORMAT", "FILE_TOO_LARGE", "MATERIAL_UNREADABLE",
             "EXTRACTION_TIMEOUT", "TEMPORARILY_DISABLED", "BUSY", "TEMPORARY_FAILURE",
-            "NOT_FOUND", "LMS_API_UNAVAILABLE", "TOO_LARGE");
+            "NOT_FOUND", "LMS_API_UNAVAILABLE", "TOO_LARGE", "CLIENT_BLOCKED");
 
     static final Set<String> CLIENTS = Set.of("ssuagent", "claude", "chatgpt", "cursor", "other", "unknown");
 

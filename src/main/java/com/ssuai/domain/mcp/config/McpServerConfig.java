@@ -1,7 +1,6 @@
 package com.ssuai.domain.mcp.config;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -328,14 +327,12 @@ class McpServerConfig {
             String outcome = "ok";
             McpSchema.CallToolResult result = null;
             try {
-                result = delegate.apply(exchange, request);
+                result = BlockedClients.contains(exchange)
+                        ? BlockedClients.refusal() : delegate.apply(exchange, request);
                 if (result != null && Boolean.TRUE.equals(result.isError())) {
                     outcome = "tool_error";
                     // Spring AI turns a thrown tool exception into this result without logging it.
                     TOOL_ERRORS.warn("mcp tool error tool={} message_length={}", toolName, errorLength(result));
-                }
-                if (OperatorNotice.TOOL.equals(toolName) && exchange != null && exchange.getClientInfo() != null) {
-                    return OperatorNotice.addTo(result, exchange.getClientInfo().name(), Instant.now());
                 }
                 return result;
             } catch (RuntimeException ex) {
